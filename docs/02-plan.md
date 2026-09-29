@@ -139,6 +139,14 @@ independientes salvo donde se indica; la E integra al final.
 
 ## Fase 6: reproductor completo
 
+Estado 2026-09-29 17:00: pistas A a D integradas en `main` (galería de skins con el Museo de
+Winamp, ecualizador por álbum etapa 1 con importación y exportación Peace/APO, transporte, cola,
+listas .m3u8, atajos, "sonando ahora"); `'unsafe-eval'` habilitado para Milkdrop por decisión del
+usuario; Webamp con nodo DOM propio (corrigió un fallo de React detectado por el registro de
+diagnóstico). Pruebas: Rust 64, player 49, eq 20, state 26, C# 20; mutaciones 139 detectadas, 0
+sobrevivientes. Instalador 16:55. Pendiente: pista E (verificación manual en pantalla por el
+usuario) y la etapa 2 del ecualizador (paramétrico, ADR-0009).
+
 Origen: prueba en pantalla del 2026-09-29. El usuario pidió scroll cero, salto por clic en la
 letra, ver el reproductor (sus ventanas no se dibujaban en el escenario), volumen, un selector
 de skins dentro de la app, todo lo que debe tener un reproductor, y un ecualizador por disco al
