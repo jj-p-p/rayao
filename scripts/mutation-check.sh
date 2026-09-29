@@ -293,8 +293,8 @@ run_mutation "clampVolume does not clamp the top" src/player/webampHost.ts \
 run_mutation "clampVolume passes NaN through" src/player/webampHost.ts \
   'if (!Number.isFinite(n)) return fallback;' 'if (false) return fallback;' "$PLAYER"
 
-run_mutation "moveId never clamps to the end" src/player/queue/queue.ts \
-  'const to = Math.min(order.length - 1, Math.max(0, from + delta));' 'const to = Math.max(0, from + delta);' "$PLAYER"
+run_mutation "moveId drops the displaced neighbour" src/player/queue/queue.ts \
+  '  out.splice(to, 0, id);' '  out.splice(to, 1, id);' "$PLAYER"
 run_mutation "moveId ignores unknown ids badly" src/player/queue/queue.ts \
   'if (from < 0 || delta === 0) return order.slice();' 'if (delta === 0) return order.slice();' "$PLAYER"
 run_mutation "removeIds keeps the removed ids" src/player/queue/queue.ts \
@@ -310,7 +310,7 @@ run_mutation "parseM3u ignores EXTINF without comma" src/player/queue/m3u.ts \
 run_mutation "resolveEntryPath climbs past the drive" src/player/queue/m3u.ts \
   'if (out.length > 1 || (out.length === 1 && !/^[a-zA-Z]:$/.test(out[0]))) out.pop();' 'out.pop();' "$PLAYER"
 run_mutation "resolveEntryPath treats absolute as relative" src/player/queue/m3u.ts \
-  'if (isAbsolutePath(clean)) return clean.replace(/\//g, "\\\\");' 'if (false) return clean;' "$PLAYER"
+  'if (isAbsolutePath(clean)) return clean.replace(/\//g, "\\");' 'if (false) return clean;' "$PLAYER"
 run_mutation "shortcutFor acts inside Winamp" src/player/shortcuts.ts \
   'if (ev.insideWebamp || ev.editable) return null;' 'if (ev.editable) return null;' "$PLAYER"
 run_mutation "shortcutFor ignores text fields badly" src/player/shortcuts.ts \
