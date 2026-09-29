@@ -49,8 +49,9 @@ Rayao/
 
 ## Licencia
 
-Rayao se publica bajo GNU GPL v3, porque enlaza y redistribuye las librerías de
-CUETools, que son GPL v3. El código de CUETools no se modifica.
+Rayao se publica bajo GNU GPL-3.0 (`LICENSE`), porque enlaza y redistribuye las
+librerías de CUETools, que son GPL-2.0-or-later. El código de CUETools no se modifica y
+sus avisos de terceros están en `vendor/cuetools/License.txt`.
 
 ## Créditos
 

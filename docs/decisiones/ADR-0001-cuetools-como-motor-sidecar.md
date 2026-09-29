@@ -45,8 +45,13 @@ Las DLL se vendorizan sin modificar en `vendor/cuetools/`.
 
 - Rayao funciona solo en Windows y requiere .NET Framework 4.7.2 o superior, que
   Windows 10 (1803+) y 11 traen instalado.
-- CUETools es GPL v3. Si Rayao se distribuye, se publica bajo GPL v3. El código de
-  CUETools no se modifica; solo se enlaza y se redistribuye con su licencia.
+- CUETools es GPL-2.0-or-later (ver `vendor/cuetools/License.txt`). RayaoEngine enlaza
+  sus DLL directamente, así que es un trabajo derivado: Rayao se publica bajo GPL-3.0
+  (`LICENSE` en la raíz), compatible con "GPL v2 o posterior". El código de CUETools no
+  se modifica. El vendor se recortó al conjunto que Rayao usa (ripper SCSI, Bwg.*, Flake
+  y las DLL administradas del núcleo); quedaron fuera MAC_SDK y Unrar, cuyas licencias no
+  son libres, y todo el código nativo. Detalle en
+  `docs/seguridad/auditoria-dependencias-2026-09-28.md`, sección 5.
 - El motor es un proceso aparte: aislado, matable y probable desde consola.
 - Camino de migración gradual a Rust, si algún día se quiere eliminar el sidecar:
   1. checksums y consulta de AccurateRip (protocolo simple, un día de trabajo);

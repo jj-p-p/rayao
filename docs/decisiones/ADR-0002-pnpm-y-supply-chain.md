@@ -17,8 +17,7 @@ Adoptar esa política en Rayao, con dos endurecimientos:
 ```yaml
 # pnpm-workspace.yaml
 minimumReleaseAge: 10080   # 7 dias, no 24 horas
-allowBuilds:
-  esbuild: true            # unico postinstall aceptado (lo usa Vite)
+allowBuilds: {}            # ningun script de instalacion aprobado; Vite 8 usa rolldown, no esbuild
 ```
 
 - **Vetar antes de instalar.** Toda dependencia nueva (npm, crate, NuGet o binario
@@ -36,6 +35,16 @@ sin cooldown y sin vetado previo. Los scripts de instalación no corrieron porqu
 (npm, crates, NuGet y CUETools) está en
 `docs/seguridad/auditoria-dependencias-2026-09-28.md`. Tras el informe, el lockfile se
 regenera con la política activa.
+
+## Rust: cooldown equivalente para Cargo
+
+Cargo no tiene `minimumReleaseAge`. La política se aplica con
+`scripts/cargo-cooldown.py`: lee `src-tauri/Cargo.lock`, consulta en crates.io la fecha de
+publicación de cada versión bloqueada y, con `--apply`, baja cada crate con menos de 7 días
+a su versión compatible más nueva que sí cumpla (`cargo update -p ... --precise`),
+repitiendo hasta que el lock quede limpio. Se ejecuta en cada cambio de `Cargo.lock` y
+antes de cada release. No se toma ningún lock de otro proyecto como referencia: la
+resolución parte de cero (`cargo generate-lockfile`) y la política decide.
 
 ## Consecuencias
 
