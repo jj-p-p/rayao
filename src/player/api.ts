@@ -12,7 +12,8 @@ export const playerApi = {
   embeddedLyrics: (path: string) => invoke<EmbeddedLyrics | null>("track_lyrics_embedded", { path }),
   cacheGet: (key: string) => invoke<string | null>("lyrics_cache_get", { key }),
   cacheSet: (key: string, value: string) => invoke<void>("lyrics_cache_set", { key, value }),
-  readSkin: (path: string) => invoke<number[]>("read_skin_file", { path }),
+  /** Binary transfer (tauri::ipc::Response on the Rust side): no JSON array of numbers. */
+  readSkin: (path: string) => invoke<ArrayBuffer>("read_skin_file", { path }),
   saveLrc: (path: string, lrc: string) => invoke<void>("save_lrc_next_to_track", { path, lrc }),
 };
 

@@ -122,13 +122,13 @@ export class WebampHost {
     return el?.src || null;
   }
 
-  /** Loads a classic .wsz skin from raw bytes (read by the shell from a user-chosen file). */
-  setSkinFromBytes(bytes: Uint8Array | number[]) {
+  /**
+   * Loads a classic .wsz skin from raw bytes. The shell returns them as a binary
+   * IPC response (ArrayBuffer), so a 20 MB skin is never serialized as JSON.
+   */
+  setSkinFromBytes(bytes: ArrayBuffer | Uint8Array<ArrayBuffer>) {
     if (!this.webamp) return;
-    // Fresh copy: a plain ArrayBuffer-backed view, which is what Blob accepts.
-    const copy = new Uint8Array(bytes.length);
-    copy.set(bytes);
-    const blob = new Blob([copy], { type: "application/zip" });
+    const blob = skinBlob(bytes);
     if (this.skinObjectUrl) URL.revokeObjectURL(this.skinObjectUrl);
     this.skinObjectUrl = URL.createObjectURL(blob);
     this.webamp.setSkinFromUrl(this.skinObjectUrl);
@@ -151,6 +151,12 @@ export class WebampHost {
   isMilkdropOpen(): boolean {
     return this.milkdropOpen;
   }
+}
+
+/** Wraps skin bytes in a Blob without copying; exported for the tests. */
+export function skinBlob(bytes: ArrayBuffer | Uint8Array<ArrayBuffer>): Blob {
+  const view: Uint8Array<ArrayBuffer> = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  return new Blob([view], { type: "application/zip" });
 }
 
 export const webampHost = new WebampHost();

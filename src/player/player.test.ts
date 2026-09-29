@@ -6,7 +6,8 @@
 //   node src/player/player.test.ts
 
 import { activeLineIndex, formatLrc, parseLrc } from "./lrc.ts";
-import { cacheKey, LyricsResolver, nextDelayMs, parseCacheEntry, pickSearchHit, CACHE_TTL_MS, type Backend, type Http, type Clock, type LrclibHit } from "./lyrics.ts";
+import { cacheKey, LyricsResolver, nextDelayMs, parseCacheEntry, pickSearchHit, CACHE_TTL_MS, ERROR_TTL_MS, type Backend, type Http, type Clock, type LrclibHit } from "./lyrics.ts";
+import { skinBlob } from "./webampHost.ts";
 import { filterAlbums, findAlbumByFolder, groupByArtist, sortName, sortTracks, toWebampTracks, trackForUrl } from "./library.ts";
 import { mergeSettings, DEFAULT_SETTINGS } from "../settings.ts";
 import type { Album, LibraryIndex, Track } from "./types.ts";
@@ -83,8 +84,9 @@ it("parseLrc lee marcas múltiples, metadatos y centésimas o milésimas", () =>
   );
 });
 
-it("parseLrc aplica [offset:] y ordena por tiempo", () => {
-  const doc = parseLrc("[offset:-500]\n[00:05.00]B\n[00:02.00]A");
+it("parseLrc aplica [offset:] (positivo adelanta la letra) y ordena por tiempo", () => {
+  // Convención LRCLIB/MiniLyrics: tiempo efectivo = marca - offset.
+  const doc = parseLrc("[offset:+500]\n[00:05.00]B\n[00:02.00]A");
   eq(
     doc.lines.map((l) => [l.time, l.text]),
     [
@@ -92,7 +94,9 @@ it("parseLrc aplica [offset:] y ordena por tiempo", () => {
       [4.5, "B"],
     ],
   );
-  const neg = parseLrc("[offset:-5000]\n[00:02.00]A");
+  const late = parseLrc("[offset:-500]\n[00:02.00]A");
+  eq(late.lines[0].time, 2.5, "offset negativo retrasa");
+  const neg = parseLrc("[offset:5000]\n[00:02.00]A");
   eq(neg.lines[0].time, 0, "nunca negativo");
 });
 
@@ -169,7 +173,7 @@ it("pickSearchHit prefiere duración cercana y letra sincronizada", () => {
   eq(pickSearchHit([], { durationSeconds: 200 }), null);
 });
 
-function fakeWorld(opts: { embedded?: { plain: string | null; synced: string | null } | null; cache?: Record<string, string>; responses?: Array<{ status: number; body: unknown; retryAfter?: string }> }) {
+function fakeWorld(opts: { embedded?: { plain: string | null; synced: string | null } | null; cache?: Record<string, string>; responses?: Array<{ status: number; body: unknown; retryAfter?: string; throws?: boolean }> }) {
   const cache = new Map(Object.entries(opts.cache ?? {}));
   const calls: string[] = [];
   const sleeps: number[] = [];
@@ -186,6 +190,7 @@ function fakeWorld(opts: { embedded?: { plain: string | null; synced: string | n
     get: async (url) => {
       calls.push(url);
       const r = queue.shift() ?? { status: 404, body: null };
+      if (r.throws) throw new TypeError("Failed to fetch");
       return { status: r.status, headers: { get: (n: string) => (n === "Retry-After" ? (r.retryAfter ?? null) : null) }, json: async () => r.body };
     },
   };
@@ -250,6 +255,66 @@ it("LyricsResolver recuerda un 'no encontrado' y no vuelve a llamar salvo con fo
   eq(w.calls.length, 2, "sin nuevas llamadas");
   await r.resolve(track(), true);
   eq(w.calls.length, 4, "force vuelve a consultar");
+});
+
+it("LyricsResolver no confunde un fallo de red con un 'no encontrado'", async () => {
+  const w = fakeWorld({ responses: [{ status: 0, body: null, throws: true }] });
+  const r = new LyricsResolver(w.backend, w.http, w.clock, { useLrclib: true });
+  const res = await r.resolve(track());
+  eq(res.source, "error");
+  assert(res.error && res.error.includes("LRCLIB"), "explica el fallo");
+  eq(res.notFound, undefined, "no es un miss");
+  const cached = w.cache.get(cacheKey(track()));
+  assert(cached, "se recuerda brevemente");
+  const entry = JSON.parse(cached!) as { notFound: boolean; ttl: number; source: string };
+  eq(entry.notFound, false, "nunca se cachea como no encontrado");
+  eq(entry.source, "error");
+  eq(entry.ttl, ERROR_TTL_MS);
+  // Dentro del TTL corto se responde desde caché sin llamar; pasado, se reintenta solo.
+  eq(w.calls.length, 1);
+  const again = await r.resolve(track());
+  eq(again.source, "error");
+  eq(w.calls.length, 1, "sin llamada dentro del TTL de error");
+  assert(parseCacheEntry(cached!, 1_000_000 + ERROR_TTL_MS + 1) === null, "expira a los 10 minutos");
+  assert(ERROR_TTL_MS < CACHE_TTL_MS, "TTL de error mucho menor que el de un miss real");
+});
+
+it("LyricsResolver cachea un 404 real como no encontrado por 7 días", async () => {
+  const w = fakeWorld({ responses: [{ status: 404, body: null }, { status: 200, body: [] }] });
+  const r = new LyricsResolver(w.backend, w.http, w.clock, { useLrclib: true });
+  const res = await r.resolve(track());
+  eq(res.source, "none");
+  eq(res.notFound, true);
+  const entry = JSON.parse(w.cache.get(cacheKey(track()))!) as { notFound: boolean; ttl?: number };
+  eq(entry.notFound, true);
+  eq(entry.ttl, undefined, "TTL por defecto (7 días)");
+});
+
+it("LyricsResolver trata un 5xx persistente y un 429 agotado como fallo, no como miss", async () => {
+  const w = fakeWorld({ responses: [{ status: 503, body: null, retryAfter: "1" }, { status: 503, body: null }] });
+  const r = new LyricsResolver(w.backend, w.http, w.clock, { useLrclib: true });
+  const res = await r.resolve(track());
+  eq(res.source, "error");
+  assert(res.error && res.error.includes("503"), "menciona el estado");
+  eq(w.sleeps, [1000], "esperó Retry-After antes del reintento");
+  const entry = JSON.parse(w.cache.get(cacheKey(track()))!) as { notFound: boolean; ttl: number };
+  eq(entry.notFound, false);
+  eq(entry.ttl, ERROR_TTL_MS);
+
+  const w2 = fakeWorld({ responses: [{ status: 429, body: null, retryAfter: "2" }, { status: 429, body: null }] });
+  const r2 = new LyricsResolver(w2.backend, w2.http, w2.clock, { useLrclib: true });
+  const res2 = await r2.resolve(track());
+  eq(res2.source, "error");
+  assert(res2.error && res2.error.includes("esperar"), "explica el límite");
+});
+
+it("skinBlob envuelve ArrayBuffer y Uint8Array sin copiar a number[]", () => {
+  const buf = new Uint8Array([80, 75, 3, 4]).buffer;
+  const a = skinBlob(buf);
+  const b = skinBlob(new Uint8Array(buf));
+  eq(a.size, 4);
+  eq(b.size, 4);
+  eq(a.type, "application/zip");
 });
 
 it("LyricsResolver espera Retry-After ante un 429 y reintenta una vez", async () => {
