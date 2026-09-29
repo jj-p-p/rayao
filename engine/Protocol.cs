@@ -157,7 +157,14 @@ namespace Rayao.Engine
         public bool submitToCtdb = true;
         public bool eject = false;
         /// <summary>CUETools path template for the album folder + cue name, relative to outDir.</summary>
-        public string folderTemplate = "%artist%\\[%year% - ]%album%[ '('disc %discnumberandname%')']\\%artist% - %album%";
+        public string folderTemplate = DefaultFolderTemplate;
+
+        /// <summary>
+        /// %unique% appends " (1)", " (2)"... when the folder already holds a rip, so a
+        /// second rip of the same disc never overwrites the first (non-destructive default).
+        /// </summary>
+        public const string DefaultFolderTemplate =
+            "%artist%\\[%year% - ]%album%[ '('disc %discnumberandname%')'][ '('%unique%')']\\%artist% - %album%";
         /// <summary>CUETools template for each track file name.</summary>
         public string trackTemplate = "%tracknumber%. %title%";
         /// <summary>FLAC compression level 0..8 (libFLAC), default 5.</summary>
@@ -241,13 +248,21 @@ namespace Rayao.Engine
         public string ev = "stopped";
     }
 
-    /// <summary>Final event of the standalone `repair` command.</summary>
+    /// <summary>
+    /// Final event of the standalone `repair` command. Distinct from RipDone on
+    /// purpose: the UI must never have to guess which one it received.
+    /// </summary>
     public class RepairDone
     {
-        public string ev = "done";
+        public string ev = "repair-done";
         public bool repaired;
+        /// <summary>CUETools verification status after the attempt (AR/CTDB summary).</summary>
         public string status;
+        /// <summary>Human-readable reason when nothing was repaired.</summary>
+        public string repairStatus;
         public string cuePath;
+        /// <summary>Always false after an attempt: the parity either fixed it or it cannot.</summary>
+        public bool canRepair = false;
         public List<TrackResultDto> tracks;
     }
 
@@ -273,11 +288,16 @@ namespace Rayao.Engine
         public string logPath;
         public string logText;
         public int failedSectors;
+        /// <summary>AccurateRip found the disc and every track matched.</summary>
         public bool accurate;
+        /// <summary>CUETools DB found the disc and every track matched (independent of AccurateRip).</summary>
+        public bool ctdbAccurate;
         public bool canRepair;
         public bool repaired;
         public string repairStatus;
         public double elapsedSeconds;
+        /// <summary>Files whose tags could not be written (still locked after the retries). Audio is intact.</summary>
+        public List<string> untaggedFiles = new List<string>();
         public List<TrackResultDto> tracks = new List<TrackResultDto>();
     }
 }

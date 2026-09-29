@@ -3,7 +3,8 @@
 //   RayaoEngine drives
 //   RayaoEngine lookup --drive I
 //   RayaoEngine rip --request <json file>      (streams events; reads "stop"/"pause" on stdin)
-//   RayaoEngine repair --cue <path>
+//   RayaoEngine repair --cue <path> [--out <dir>]
+//   RayaoEngine verify --cue <path> [--retag]   (re-check an existing rip, optionally rewrite its tags)
 //
 // Everything on stdout is JSON lines (see Protocol.cs). Anything CUETools
 // might print goes to stderr so it can never corrupt the protocol stream.
@@ -61,6 +62,10 @@ namespace Rayao.Engine
                     case "repair":
                         StartControlThread();
                         Commands.Repair(Get(opts, "cue"), opts.ContainsKey("out") ? opts["out"] : null, emitDone: true);
+                        return 0;
+                    case "verify":
+                        StartControlThread();
+                        Commands.Verify(Get(opts, "cue"), opts.ContainsKey("retag"));
                         return 0;
                     default:
                         Out.Error("comando desconocido: " + args[0]);

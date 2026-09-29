@@ -43,6 +43,10 @@ namespace Rayao.Engine
             config.advanced.metadataSearch = CTDBMetadataSearch.Extensive;
             config.trackFilenameFormat = "%tracknumber%. %title%";
             config.ArLogFilenameFormat = "%filename%.accurip";
+            // Cue sheets in UTF-8 with BOM: CUETools' default writes ANSI (cp1252) when it
+            // can, which mangles titles with typographic quotes for any UTF-8 reader.
+            config.alwaysWriteUTF8CUEFile = true;
+            config.writeUTF8BOM = true;
             config.AlArtFilenameFormat = "folder.jpg";
             return config;
         }
@@ -65,7 +69,16 @@ namespace Rayao.Engine
         public static ICDRipper OpenDrive(char letter, out bool offsetKnown)
         {
             var ripper = NewRipper();
-            ripper.Open(letter);
+            try
+            {
+                ripper.Open(letter);
+            }
+            catch
+            {
+                // Open() failing (no disc, drive busy) must not leak the SCSI handle.
+                try { ripper.Close(); } catch { }
+                throw;
+            }
             int offset;
             offsetKnown = AccurateRipVerify.FindDriveReadOffset(ripper.ARName, out offset);
             ripper.DriveOffset = offsetKnown ? offset : 0;
