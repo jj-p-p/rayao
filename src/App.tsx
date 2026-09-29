@@ -11,6 +11,7 @@ import { ResultView } from "./components/ResultView.tsx";
 import { SettingsDrawer } from "./components/SettingsDrawer.tsx";
 import { Icon } from "./components/Icon.tsx";
 import { PlayerView } from "./player/PlayerView.tsx";
+import { ErrorBoundary } from "./components/ErrorBoundary.tsx";
 
 /** Color de texto legible sobre el acento (negro o blanco según luminancia). */
 function inkFor(hex: string): string {
@@ -349,15 +350,17 @@ export default function App() {
         onOpenSettings={() => setSettingsOpen(true)}
       />
       <main className={"main" + (listening ? " main-player" : "")}>
-        {listening ? null : body}
+        {listening ? null : <ErrorBoundary area="ripeo">{body}</ErrorBoundary>}
         {playerOpened && state.settingsLoaded ? (
-          <PlayerView
-            visible={listening}
-            settings={state.settings}
-            pendingFolder={pendingListenFolder}
-            onPendingHandled={() => setPendingListenFolder(null)}
-            onSettings={updateSettings}
-          />
+          <ErrorBoundary area="reproductor" onLeave={() => setMode("rip")} leaveLabel="Volver a Ripear">
+            <PlayerView
+              visible={listening}
+              settings={state.settings}
+              pendingFolder={pendingListenFolder}
+              onPendingHandled={() => setPendingListenFolder(null)}
+              onSettings={updateSettings}
+            />
+          </ErrorBoundary>
         ) : null}
       </main>
       <SettingsDrawer

@@ -263,6 +263,16 @@ mod tests {
     }
 
     #[test]
+    fn trim_log_keeps_the_newest_half_on_a_line_boundary() {
+        let text = "linea 1\nlinea 2\nlinea 3\nlinea 4\n";
+        let kept = trim_log(text);
+        assert!(kept.len() <= text.len() / 2 + 8);
+        assert!(kept.starts_with("linea "), "must start at a line: {kept:?}");
+        assert!(kept.ends_with("linea 4\n"));
+        assert_eq!(trim_log("sin salto de linea"), "");
+    }
+
+    #[test]
     fn event_line_wraps_non_json() {
         let v = parse_event_line("  Progress 12%  ").unwrap();
         assert_eq!(v["ev"], "raw");
@@ -316,6 +326,46 @@ pub struct EngineInfo {
     pub engine_present: bool,
     pub music_dir: String,
     pub settings_path: String,
+}
+
+/// Diagnostics log the frontend appends to (uncaught errors, CSP violations,
+/// boundary catches): `<app local data>/frontend.log`, capped at 1 MiB by
+/// keeping the newest half when it grows past that.
+fn frontend_log_path(app: &AppHandle) -> Result<PathBuf> {
+    let dir = app.path().app_local_data_dir().map_err(|e| AppError::Msg(e.to_string()))?;
+    std::fs::create_dir_all(&dir)?;
+    Ok(dir.join("frontend.log"))
+}
+
+const FRONTEND_LOG_MAX: u64 = 1024 * 1024;
+
+#[tauri::command]
+fn frontend_log(app: AppHandle, entry: String) -> Result<()> {
+    let path = frontend_log_path(&app)?;
+    if let Ok(meta) = std::fs::metadata(&path) {
+        if meta.len() > FRONTEND_LOG_MAX {
+            let text = std::fs::read_to_string(&path).unwrap_or_default();
+            std::fs::write(&path, trim_log(&text))?;
+        }
+    }
+    let mut file = std::fs::OpenOptions::new().create(true).append(true).open(&path)?;
+    file.write_all(entry.as_bytes())?;
+    file.write_all(b"\n")?;
+    Ok(())
+}
+
+/// Keeps the newest half of a log, cutting at a line boundary so no entry is torn.
+fn trim_log(text: &str) -> &str {
+    let half = text.len() / 2;
+    match text[half..].find('\n') {
+        Some(i) => &text[half + i + 1..],
+        None => "",
+    }
+}
+
+#[tauri::command]
+fn frontend_log_info(app: AppHandle) -> Result<String> {
+    Ok(frontend_log_path(&app)?.to_string_lossy().to_string())
 }
 
 #[tauri::command]
@@ -809,6 +859,8 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            frontend_log,
+            frontend_log_info,
             engine_info,
             load_settings,
             save_settings,
