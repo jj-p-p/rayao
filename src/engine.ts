@@ -1,0 +1,199 @@
+// Typed bridge to the Rust shell and, through it, to RayaoEngine.exe.
+// Types mirror engine/Protocol.cs.
+
+import { invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+
+export interface TrackDto {
+  number: number;
+  startMsf: string;
+  lengthMsf: string;
+  seconds: number;
+  isAudio: boolean;
+  preEmphasis: boolean;
+  isrc?: string;
+}
+
+export interface TocDto {
+  tocId: string;
+  musicBrainzId: string;
+  arId: string;
+  cddbId: string;
+  trackCount: number;
+  audioTracks: number;
+  firstAudio: number;
+  totalSeconds: number;
+  barcode?: string;
+  tracks: TrackDto[];
+}
+
+export interface DriveDto {
+  letter: string;
+  arName?: string;
+  eacName?: string;
+  offset: number;
+  offsetKnown: boolean;
+  hasDisc: boolean;
+  hasAudio: boolean;
+  error?: string;
+  toc?: TocDto;
+}
+
+export interface MetaTrackDto {
+  title: string;
+  artist: string;
+}
+
+export interface ReleaseDto {
+  source: string;
+  id?: string;
+  artist: string;
+  album: string;
+  year: string;
+  genre: string;
+  barcode?: string;
+  discNumber?: string;
+  totalDiscs?: string;
+  label?: string;
+  country?: string;
+  releaseDate?: string;
+  coverUrl?: string;
+  coverThumbUrl?: string;
+  coverThumb?: string;
+  tracks: MetaTrackDto[];
+}
+
+export interface DbEntryDto {
+  confidence: number;
+  hasParity: boolean;
+  crc: string;
+  hasErrors: boolean;
+  canRecover: boolean;
+  status: string;
+}
+
+export interface DbStatusDto {
+  found: boolean;
+  total: number;
+  status: string;
+  entries?: DbEntryDto[];
+}
+
+export interface LookupResult {
+  drive: DriveDto;
+  accurateRip: DbStatusDto;
+  ctdb: DbStatusDto;
+  releases: ReleaseDto[];
+}
+
+export interface TrackResultDto {
+  number: number;
+  title: string;
+  file?: string;
+  arConfidence: number;
+  arTotal: number;
+  arCrc: string;
+  ctdbConfidence: number;
+  ctdbTotal: number;
+  failedSectors: number;
+}
+
+export interface RipDone {
+  ev: "done";
+  status: string;
+  cuePath: string;
+  outDir: string;
+  logPath?: string;
+  logText?: string;
+  failedSectors: number;
+  accurate: boolean;
+  canRepair: boolean;
+  repaired: boolean;
+  repairStatus?: string;
+  elapsedSeconds: number;
+  tracks: TrackResultDto[];
+}
+
+export interface RipRequest {
+  drive: string;
+  outDir: string;
+  mode: 0 | 1 | 2;
+  speed: number;
+  testAndCopy: boolean;
+  style: "tracks" | "image";
+  autoRepair: boolean;
+  submitToCtdb: boolean;
+  eject: boolean;
+  folderTemplate: string;
+  trackTemplate: string;
+  flacLevel: number;
+  embedCover: boolean;
+  saveCoverFile: boolean;
+  embedLog: boolean;
+  writeLog: boolean;
+  meta: ReleaseDto;
+}
+
+export type EngineEvent =
+  | { ev: "status"; text: string }
+  | { ev: "speed"; requested: number; ok: boolean; problem?: string }
+  | { ev: "databases"; accurateRip: DbStatusDto; ctdb: DbStatusDto; offset: number; offsetKnown: boolean }
+  | { ev: "output"; cuePath: string; outDir: string }
+  | {
+      ev: "read";
+      action: string;
+      position: number;
+      passStart: number;
+      passEnd: number;
+      pass: number;
+      errors: number;
+      speed: number;
+      total: number;
+      quality: number;
+      track: number;
+    }
+  | { ev: "progress"; text: string; percent: number; input?: string; output?: string; phase?: string }
+  | { ev: "repair-start"; cuePath: string }
+  | { ev: "repair-entry"; confidence: number; choices: number }
+  | RipDone
+  | { ev: "stopped" }
+  | { ev: "error"; text: string; detail?: string }
+  | { ev: "stderr"; text: string }
+  | { ev: "raw"; text: string };
+
+export interface EngineInfo {
+  engine_path: string;
+  engine_present: boolean;
+  music_dir: string;
+  settings_path: string;
+}
+
+export const api = {
+  info: () => invoke<EngineInfo>("engine_info"),
+  loadSettings: () => invoke<unknown>("load_settings"),
+  saveSettings: (settings: unknown) => invoke<void>("save_settings", { settings }),
+  drives: async () => {
+    const r = await invoke<{ drives: DriveDto[] }>("engine_drives");
+    return r.drives;
+  },
+  lookup: (drive: string) => invoke<LookupResult>("engine_lookup", { drive }),
+  startRip: (request: RipRequest) => invoke<void>("start_rip", { request }),
+  startRepair: (cuePath: string) => invoke<void>("start_repair", { cuePath }),
+  control: (command: "stop" | "pause" | "kill") => invoke<void>("rip_control", { command }),
+  readText: (path: string) => invoke<string>("read_text_file", { path }),
+  listDir: (path: string) => invoke<string[]>("list_dir", { path }),
+};
+
+export function onEngine(handler: (e: EngineEvent) => void): Promise<UnlistenFn> {
+  return listen<EngineEvent>("rayao://engine", (evt) => handler(evt.payload));
+}
+
+export function onEngineExit(handler: (code: number | null) => void): Promise<UnlistenFn> {
+  return listen<{ code: number | null }>("rayao://engine-exit", (evt) => handler(evt.payload.code));
+}
+
+/** Detects the Defender "controlled folder access" symptom so the UI can guide the user. */
+export function isDeviceBlocked(error: string | undefined): boolean {
+  if (!error) return false;
+  return /IoctlFailed|Error querying drive/i.test(error);
+}

@@ -1,0 +1,369 @@
+// Pruebas del reducer, los selectores y la vista previa de plantillas.
+//
+// Sin dependencias: mini runner propio. Ejecutar desde la raíz del repo con
+//   node src/state.test.ts
+// (Node 24 quita los tipos por sí solo; en Node 22 usar --experimental-strip-types).
+
+import {
+  reducer,
+  initialState,
+  readProgress,
+  overallProgress,
+  etaSeconds,
+  trackStatuses,
+  verdict,
+  formatDuration,
+  dirname,
+  type State,
+} from "./state.ts";
+import { renderTemplate, cleanseFileName } from "./template.ts";
+import { mergeSettings, DEFAULT_SETTINGS } from "./settings.ts";
+import type { LookupResult, RipDone } from "./engine.ts";
+
+// Sin @types/node: solo necesitamos exit() para el código de salida.
+declare const process: { exit(code: number): never };
+
+let passed = 0;
+let failed = 0;
+
+function test(name: string, fn: () => void) {
+  try {
+    fn();
+    passed++;
+    console.log("ok   " + name);
+  } catch (err) {
+    failed++;
+    console.log("FAIL " + name);
+    console.log("     " + (err instanceof Error ? err.message : String(err)));
+  }
+}
+
+function assert(cond: unknown, msg = "assertion failed") {
+  if (!cond) throw new Error(msg);
+}
+
+function eq<T>(actual: T, expected: T, msg?: string) {
+  const a = JSON.stringify(actual);
+  const b = JSON.stringify(expected);
+  if (a !== b) throw new Error((msg ? msg + ": " : "") + `esperado ${b}, obtenido ${a}`);
+}
+
+function close(actual: number, expected: number, tol = 1e-6, msg?: string) {
+  if (Math.abs(actual - expected) > tol) throw new Error((msg ? msg + ": " : "") + `esperado ${expected}, obtenido ${actual}`);
+}
+
+const lookupSample: LookupResult = {
+  drive: {
+    letter: "I",
+    arName: "hp - HLDS DVDRW GUD1N",
+    offset: 6,
+    offsetKnown: true,
+    hasDisc: true,
+    hasAudio: true,
+    toc: {
+      tocId: "x",
+      musicBrainzId: "y",
+      arId: "z",
+      cddbId: "w",
+      trackCount: 3,
+      audioTracks: 3,
+      firstAudio: 1,
+      totalSeconds: 600,
+      tracks: [
+        { number: 1, startMsf: "00:00:00", lengthMsf: "03:00:00", seconds: 180, isAudio: true, preEmphasis: false },
+        { number: 2, startMsf: "03:00:00", lengthMsf: "03:00:00", seconds: 180, isAudio: true, preEmphasis: false },
+        { number: 3, startMsf: "06:00:00", lengthMsf: "04:00:00", seconds: 240, isAudio: true, preEmphasis: false },
+      ],
+    },
+  },
+  accurateRip: { found: true, total: 40, status: "encontrado" },
+  ctdb: { found: true, total: 12, status: "encontrado", entries: [] },
+  releases: [
+    {
+      source: "musicbrainz",
+      artist: "The Strokes",
+      album: "First Impressions of Earth",
+      year: "2006",
+      genre: "",
+      tracks: [
+        { title: "You Only Live Once", artist: "The Strokes" },
+        { title: "Juicebox", artist: "The Strokes" },
+        { title: "Heart in a Cage", artist: "The Strokes" },
+      ],
+    },
+    {
+      source: "freedb",
+      artist: "Various",
+      album: "Comp",
+      year: "",
+      genre: "",
+      tracks: [
+        { title: "A", artist: "X" },
+        { title: "B", artist: "Y" },
+        { title: "C", artist: "Various" },
+      ],
+    },
+  ],
+};
+
+function readyState(): State {
+  let s = reducer(initialState, { type: "drives", drives: [lookupSample.drive] });
+  s = reducer(s, { type: "scan-start" });
+  s = reducer(s, { type: "lookup", lookup: lookupSample });
+  return s;
+}
+
+// ---------------------------------------------------------------- reducer
+
+test("drives elige la unidad con audio", () => {
+  const s = reducer(initialState, {
+    type: "drives",
+    drives: [
+      { letter: "D", offset: 0, offsetKnown: false, hasDisc: false, hasAudio: false },
+      { letter: "I", offset: 0, offsetKnown: false, hasDisc: true, hasAudio: true },
+    ],
+  });
+  eq(s.selectedDrive, "I");
+});
+
+test("lookup pasa a ready y clona la primera edición", () => {
+  const s = readyState();
+  eq(s.phase, "ready");
+  assert(s.meta !== null);
+  assert(s.meta !== lookupSample.releases[0], "debe ser una copia, no la misma referencia");
+  eq(s.meta!.album, "First Impressions of Earth");
+  eq(s.variousArtists, false);
+});
+
+test("edit-meta del artista propaga a las pistas si no es varios artistas", () => {
+  let s = readyState();
+  s = reducer(s, { type: "edit-meta", patch: { artist: "Strokes" } });
+  eq(s.meta!.tracks.map((t) => t.artist), ["Strokes", "Strokes", "Strokes"]);
+  // Los datos originales del lookup no se tocan.
+  eq(lookupSample.releases[0].tracks[0].artist, "The Strokes");
+});
+
+test("select-release detecta varios artistas y edit-track es puntual", () => {
+  let s = readyState();
+  s = reducer(s, { type: "select-release", index: 1 });
+  eq(s.variousArtists, true);
+  s = reducer(s, { type: "edit-track", index: 1, patch: { title: "B2" } });
+  eq(s.meta!.tracks[1].title, "B2");
+  eq(s.meta!.tracks[0].title, "A");
+});
+
+test("various-artists en falso iguala los artistas de pista al del álbum", () => {
+  let s = readyState();
+  s = reducer(s, { type: "select-release", index: 1 });
+  s = reducer(s, { type: "various-artists", value: false });
+  eq(s.meta!.tracks.map((t) => t.artist), ["Various", "Various", "Various"]);
+});
+
+test("rip-start limpia el progreso y fija la fase", () => {
+  let s = readyState();
+  s = reducer(s, { type: "rip-start", at: 1000, testAndCopy: false });
+  eq(s.phase, "ripping");
+  eq(s.ripStartedAt, 1000);
+  eq(s.log.length, 0);
+});
+
+test("eventos del motor: status, speed, read, done", () => {
+  let s = readyState();
+  s = reducer(s, { type: "rip-start", at: 0, testAndCopy: false });
+  s = reducer(s, { type: "engine", at: 1, event: { ev: "status", text: "Abriendo unidad..." } });
+  eq(s.log.length, 1);
+  s = reducer(s, { type: "engine", at: 2, event: { ev: "speed", requested: 8, ok: true } });
+  eq(s.speedInfo?.ok, true);
+  s = reducer(s, {
+    type: "engine",
+    at: 3,
+    event: { ev: "read", action: "Ripping", position: 500, passStart: 0, passEnd: 1000, pass: 0, errors: 2, speed: 7.5, total: 4000, quality: 1, track: 1 },
+  });
+  eq(s.read?.track, 1);
+  const done: RipDone = {
+    ev: "done",
+    status: "AR: rip accurate (40/40)",
+    cuePath: "C:\\M\\a.cue",
+    outDir: "C:\\M",
+    failedSectors: 0,
+    accurate: true,
+    canRepair: false,
+    repaired: false,
+    elapsedSeconds: 300,
+    tracks: [],
+  };
+  s = reducer(s, { type: "engine", at: 4, event: done });
+  eq(s.phase, "done");
+  eq(s.done?.accurate, true);
+});
+
+test("done parcial de reparación se fusiona con el resultado previo", () => {
+  let s = readyState();
+  s = reducer(s, { type: "rip-start", at: 0, testAndCopy: false });
+  const done: RipDone = {
+    ev: "done",
+    status: "errores",
+    cuePath: "C:\\M\\a.cue",
+    outDir: "C:\\M",
+    failedSectors: 12,
+    accurate: false,
+    canRepair: true,
+    repaired: false,
+    elapsedSeconds: 300,
+    tracks: [{ number: 1, title: "t", arConfidence: 0, arTotal: 40, arCrc: "AA", ctdbConfidence: 0, ctdbTotal: 12, failedSectors: 12 }],
+  };
+  s = reducer(s, { type: "engine", at: 1, event: done });
+  s = reducer(s, { type: "repair-start", at: 2, cuePath: done.cuePath });
+  eq(s.phase, "repairing");
+  s = reducer(s, {
+    type: "engine",
+    at: 3,
+    event: { ev: "done", repaired: true, status: "AR: rip accurate (40/40)", cuePath: "C:\\M\\a.cue", tracks: [] } as unknown as RipDone,
+  });
+  eq(s.phase, "done");
+  eq(s.done?.repaired, true);
+  eq(s.done?.failedSectors, 0);
+  eq(s.done?.canRepair, false);
+  eq(s.done?.tracks.length, 1, "conserva las pistas previas si la reparación no trae");
+  eq(s.done?.tracks[0].failedSectors, 0);
+});
+
+test("stopped vuelve a ready; error fija la fase error; engine-exit distinto de 0 es error", () => {
+  let s = readyState();
+  s = reducer(s, { type: "rip-start", at: 0, testAndCopy: false });
+  const stopped = reducer(s, { type: "engine", at: 1, event: { ev: "stopped" } });
+  eq(stopped.phase, "ready");
+  const err = reducer(s, { type: "engine", at: 1, event: { ev: "error", text: "boom" } });
+  eq(err.phase, "error");
+  eq(err.error, "boom");
+  const crash = reducer(s, { type: "engine-exit", code: 1, at: 2 });
+  eq(crash.phase, "error");
+  const clean = reducer(s, { type: "engine-exit", code: 0, at: 2 });
+  eq(clean.phase, "ready");
+});
+
+test("engine-exit fuera de un ripeo no cambia nada", () => {
+  const s = readyState();
+  const after = reducer(s, { type: "engine-exit", code: 1, at: 1 });
+  eq(after.phase, "ready");
+});
+
+test("pause-toggle solo durante ripeo", () => {
+  let s = readyState();
+  eq(reducer(s, { type: "pause-toggle" }).paused, false);
+  s = reducer(s, { type: "rip-start", at: 0, testAndCopy: false });
+  s = reducer(s, { type: "pause-toggle" });
+  eq(s.paused, true);
+});
+
+test("el log se recorta a MAX_LOG_LINES", () => {
+  let s = readyState();
+  s = reducer(s, { type: "rip-start", at: 0, testAndCopy: false });
+  for (let i = 0; i < 450; i++) s = reducer(s, { type: "engine", at: i, event: { ev: "status", text: "l" + i } });
+  eq(s.log.length, 400);
+  eq(s.log[0].text, "l50");
+});
+
+// ---------------------------------------------------------------- selectores
+
+test("readProgress: mitad de la primera pasada en modo seguro", () => {
+  // quality 1 => dos pasadas; pass 0 a mitad => 25% del rango.
+  close(readProgress({ ev: "read", action: "", position: 500, passStart: 0, passEnd: 1000, pass: 0, errors: 0, speed: 0, total: 1000, quality: 1, track: 1 }), 0.25);
+  // pass 1 completa => 100%.
+  close(readProgress({ ev: "read", action: "", position: 1000, passStart: 0, passEnd: 1000, pass: 1, errors: 0, speed: 0, total: 1000, quality: 1, track: 1 }), 1);
+  // los reintentos por encima de quality no retroceden el progreso.
+  close(readProgress({ ev: "read", action: "", position: 0, passStart: 0, passEnd: 1000, pass: 5, errors: 0, speed: 0, total: 1000, quality: 1, track: 1 }), 0.5);
+});
+
+test("readProgress: pista intermedia en modo rápido", () => {
+  close(readProgress({ ev: "read", action: "", position: 3000, passStart: 2000, passEnd: 4000, pass: 0, errors: 0, speed: 0, total: 4000, quality: 0, track: 2 }), 0.75);
+});
+
+test("overallProgress con Test & Copy cuenta dos vueltas", () => {
+  let s = readyState();
+  s = reducer(s, { type: "rip-start", at: 0, testAndCopy: true });
+  const ev = (position: number, passStart: number, passEnd: number) =>
+    ({ ev: "read", action: "", position, passStart, passEnd, pass: 0, errors: 0, speed: 0, total: 4000, quality: 0, track: 1 }) as const;
+  s = reducer(s, { type: "engine", at: 1, event: ev(4000, 3000, 4000) });
+  close(overallProgress(s), 0.5, 1e-6, "fin de la primera vuelta");
+  s = reducer(s, { type: "engine", at: 2, event: ev(0, 0, 1000) });
+  eq(s.lap, 1);
+  s = reducer(s, { type: "engine", at: 3, event: ev(2000, 1000, 3000) });
+  close(overallProgress(s), 0.75, 1e-6, "mitad de la segunda vuelta");
+});
+
+test("etaSeconds proyecta a partir del ritmo", () => {
+  let s = readyState();
+  s = reducer(s, { type: "rip-start", at: 0, testAndCopy: false });
+  eq(etaSeconds(s, 10_000), null);
+  s = reducer(s, {
+    type: "engine",
+    at: 1,
+    event: { ev: "read", action: "", position: 1000, passStart: 0, passEnd: 4000, pass: 0, errors: 0, speed: 0, total: 4000, quality: 0, track: 1 },
+  });
+  // 25% en 10 s => faltan 30 s.
+  close(etaSeconds(s, 10_000)!, 30, 1e-6);
+});
+
+test("trackStatuses marca hecha, leyendo y pendiente", () => {
+  let s = readyState();
+  s = reducer(s, { type: "rip-start", at: 0, testAndCopy: false });
+  eq(trackStatuses(s, 3), ["pending", "pending", "pending"]);
+  s = reducer(s, {
+    type: "engine",
+    at: 1,
+    event: { ev: "read", action: "", position: 100, passStart: 0, passEnd: 500, pass: 0, errors: 0, speed: 0, total: 4000, quality: 0, track: 2 },
+  });
+  eq(trackStatuses(s, 3), ["done", "reading", "pending"]);
+});
+
+test("verdict cubre los cuatro casos", () => {
+  const base: RipDone = {
+    ev: "done", status: "", cuePath: "", outDir: "", failedSectors: 0, accurate: true, canRepair: false, repaired: false, elapsedSeconds: 0, tracks: [],
+  };
+  const dbs = { accurateRip: { found: true, total: 1, status: "" }, ctdb: { found: true, total: 1, status: "" }, offset: 0, offsetKnown: true };
+  eq(verdict(base, dbs), "exact");
+  eq(verdict({ ...base, repaired: true }, dbs), "repaired");
+  eq(verdict({ ...base, accurate: false, failedSectors: 3 }, dbs), "errors");
+  const none = { ...dbs, accurateRip: { found: false, total: 0, status: "" }, ctdb: { found: false, total: 0, status: "" } };
+  eq(verdict({ ...base, accurate: false }, none), "unverified");
+  eq(verdict({ ...base, accurate: false }, dbs), "mismatch");
+});
+
+test("formatDuration y dirname", () => {
+  eq(formatDuration(59), "0:59");
+  eq(formatDuration(600), "10:00");
+  eq(formatDuration(3661), "1:01:01");
+  eq(dirname("C:\\Music\\a\\b.cue"), "C:\\Music\\a");
+  eq(dirname("b.cue"), "");
+});
+
+// ---------------------------------------------------------------- plantillas
+
+test("renderTemplate sustituye variables y grupos opcionales", () => {
+  const vars = { artist: "A", album: "B", year: "2006" };
+  eq(renderTemplate("%artist%\\[%year% - ]%album%", vars), "A\\2006 - B");
+  eq(renderTemplate("%artist%\\[%year% - ]%album%", { ...vars, year: "" }), "A\\B");
+  eq(renderTemplate("%album%[ '('disc %discnumberandname%')']", { album: "B", discnumberandname: "" }), "B");
+  eq(renderTemplate("%album%[ '('disc %discnumberandname%')']", { album: "B", discnumberandname: "1: Live" }), "B (disc 1: Live)");
+  eq(renderTemplate("it''s %title%", { title: "T" }), "it's T");
+  eq(renderTemplate("%unknown%-%title%", { title: "T" }), "-T");
+});
+
+test("cleanseFileName quita caracteres inválidos", () => {
+  eq(cleanseFileName('a:b/c*d?"e'), "a_b_c_d__e");
+});
+
+// ---------------------------------------------------------------- settings
+
+test("mergeSettings ignora claves con tipo incorrecto y rellena la carpeta", () => {
+  const s = mergeSettings({ speed: "rápido", flacLevel: 8, accent: 5 }, "C:\\Music");
+  eq(s.speed, DEFAULT_SETTINGS.speed);
+  eq(s.flacLevel, 8);
+  eq(s.accent, DEFAULT_SETTINGS.accent);
+  eq(s.outDir, "C:\\Music");
+  eq(mergeSettings(null, "D:\\M").outDir, "D:\\M");
+});
+
+console.log(`\n${passed} pruebas ok, ${failed} fallidas`);
+if (failed > 0) process.exit(1);
