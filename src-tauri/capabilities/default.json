@@ -1,0 +1,26 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Capability for the main window",
+  "windows": ["main"],
+  "permissions": [
+    "core:default",
+    "dialog:default",
+    "opener:default",
+    "opener:allow-reveal-item-in-dir",
+    {
+      "identifier": "opener:allow-open-path",
+      "allow": [{ "path": "**" }]
+    },
+    {
+      "identifier": "opener:allow-open-url",
+      "allow": [
+        { "url": "https://cue.tools/*" },
+        { "url": "http://cue.tools/*" },
+        { "url": "https://www.accuraterip.com/*" },
+        { "url": "http://www.accuraterip.com/*" },
+        { "url": "https://musicbrainz.org/*" }
+      ]
+    }
+  ]
+}
