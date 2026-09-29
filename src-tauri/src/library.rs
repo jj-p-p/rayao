@@ -63,17 +63,28 @@ pub struct ScanProgress {
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct RootsFile {
     roots: Vec<String>,
+    /// True once the user has chosen roots (even none). Files written before
+    /// this flag existed lack it, and an empty list there still means defaults.
+    #[serde(default)]
+    explicit: bool,
 }
 
 // ------------------------------------------------------------ roots
 
-/// Roots saved by the user, or the defaults when none were saved yet.
+/// Roots to scan. The backend is the single owner: what the user saved wins,
+/// including an explicitly empty list; the defaults apply only on first run
+/// (no file yet) or for a legacy file without the `explicit` flag.
 pub fn load_roots(path: &Path, defaults: Vec<String>) -> Vec<String> {
     let saved: Option<RootsFile> = std::fs::read_to_string(path)
         .ok()
         .and_then(|t| serde_json::from_str(&t).ok());
+    resolve_roots(saved, defaults)
+}
+
+/// Pure part of `load_roots`.
+fn resolve_roots(saved: Option<RootsFile>, defaults: Vec<String>) -> Vec<String> {
     match saved {
-        Some(f) if !f.roots.is_empty() => f.roots,
+        Some(f) if f.explicit || !f.roots.is_empty() => f.roots,
         _ => defaults,
     }
 }
@@ -84,8 +95,18 @@ pub fn save_roots(path: &Path, roots: &[String]) -> std::io::Result<()> {
     }
     let file = RootsFile {
         roots: roots.to_vec(),
+        explicit: true,
     };
     std::fs::write(path, serde_json::to_string_pretty(&file).map_err(std::io::Error::other)?)
+}
+
+/// The index of a library with no roots: nothing scanned, nothing listed.
+pub fn empty_index() -> LibraryIndex {
+    LibraryIndex {
+        scanned_at: iso_timestamp_now(),
+        roots: Vec::new(),
+        albums: Vec::new(),
+    }
 }
 
 /// The user's Music folder plus the rip output folder from settings, deduplicated,
@@ -239,12 +260,21 @@ pub fn cover_extension(mime: &str) -> Option<&'static str> {
     }
 }
 
+/// Tracks of one folder plus the cover already written for it, so no image
+/// bytes are ever retained across files.
+#[derive(Debug, Default)]
+struct FolderEntry {
+    tracks: Vec<Track>,
+    cover_path: Option<String>,
+}
+
 /// Builds the index from the files, grouping tracks by folder into albums.
 ///
 /// `read_meta` returns the parsed metadata for a file (None = skip it), so tests
 /// can feed synthetic metadata; `progress` is called every 20 files and at the
-/// end. Covers are written to `covers_dir/<album id>.<ext>` (first track that
-/// carries one wins).
+/// end. Covers are written to `covers_dir/<album id>.<ext>` the moment the
+/// first track of a folder that carries one is met; later covers in the same
+/// folder are ignored and their bytes dropped with the metadata.
 pub fn build_index<F, P>(
     roots: &[String],
     files: &[PathBuf],
@@ -256,7 +286,7 @@ where
     F: FnMut(&Path) -> Option<FlacMeta>,
     P: FnMut(ScanProgress),
 {
-    let mut by_folder: BTreeMap<String, Vec<(Track, Option<(String, Vec<u8>)>)>> = BTreeMap::new();
+    let mut by_folder: BTreeMap<String, FolderEntry> = BTreeMap::new();
     for (i, file) in files.iter().enumerate() {
         if i % 20 == 0 {
             progress(ScanProgress {
@@ -267,14 +297,20 @@ where
         }
         let Some(meta) = read_meta(file) else { continue };
         let track = track_from_meta(file, &meta);
-        let cover = meta
-            .cover()
-            .and_then(|p| cover_extension(&p.mime).map(|ext| (ext.to_string(), p.data.clone())));
         let folder = file
             .parent()
             .map(|p| p.to_string_lossy().to_string())
             .unwrap_or_default();
-        by_folder.entry(folder).or_default().push((track, cover));
+        let entry = by_folder.entry(folder.clone()).or_default();
+        if entry.cover_path.is_none() {
+            if let Some(p) = meta.cover() {
+                if let Some(ext) = cover_extension(&p.mime) {
+                    entry.cover_path = write_cover(covers_dir, &stable_id(&folder), ext, &p.data);
+                }
+            }
+        }
+        entry.tracks.push(track);
+        // `meta` (and any cover bytes in it) is dropped here, before the next file.
     }
     progress(ScanProgress {
         scanned: files.len(),
@@ -283,20 +319,17 @@ where
     });
 
     let mut albums = Vec::new();
-    for (folder, mut entries) in by_folder {
-        entries.sort_by(|a, b| {
-            (a.0.disc_number.unwrap_or(1), a.0.track_number.unwrap_or(u32::MAX), &a.0.path)
-                .cmp(&(b.0.disc_number.unwrap_or(1), b.0.track_number.unwrap_or(u32::MAX), &b.0.path))
+    for (folder, entry) in by_folder {
+        let FolderEntry { mut tracks, cover_path } = entry;
+        tracks.sort_by(|a, b| {
+            (a.disc_number.unwrap_or(1), a.track_number.unwrap_or(u32::MAX), &a.path)
+                .cmp(&(b.disc_number.unwrap_or(1), b.track_number.unwrap_or(u32::MAX), &b.path))
         });
         let id = stable_id(&folder);
-        let first = &entries[0].0;
+        let first = &tracks[0];
         let artist = first.album_artist.clone().unwrap_or_else(|| first.artist.clone());
         let title = first.album.clone();
         let year = first.year.clone().unwrap_or_default();
-        let cover_path = entries
-            .iter()
-            .find_map(|(_, c)| c.as_ref())
-            .and_then(|(ext, data)| write_cover(covers_dir, &id, ext, data));
         albums.push(Album {
             id,
             artist,
@@ -304,7 +337,7 @@ where
             year,
             folder,
             cover_path,
-            tracks: entries.into_iter().map(|(t, _)| t).collect(),
+            tracks,
         });
     }
     albums.sort_by(|a, b| {
@@ -420,7 +453,8 @@ mod tests {
     use std::io::Cursor;
 
     fn meta(pairs: &[(&str, &str)], cover: Option<(&str, &[u8])>) -> FlacMeta {
-        let mut blocks = vec![(0u8, fb::streaminfo(44100, 2, 16, 44100 * 200)), (4u8, fb::vorbis_comment(pairs))];
+        let pairs: Vec<(&str, &str)> = pairs.to_vec();
+        let mut blocks = vec![(0u8, fb::streaminfo(44100, 2, 16, 44100 * 200)), (4u8, fb::vorbis_comment(&pairs))];
         if let Some((mime, data)) = cover {
             blocks.push((6u8, fb::picture(3, mime, data)));
         }
@@ -517,6 +551,34 @@ mod tests {
     }
 
     #[test]
+    fn one_cover_file_per_folder_and_the_first_wins() {
+        let dir = std::env::temp_dir().join(format!("rayao-cov-{}", std::process::id()));
+        let covers = dir.join("covers");
+        let files: Vec<PathBuf> = (1..=4)
+            .map(|i| PathBuf::from(format!(r"C:\M\Band\Album\{i:02}. t.flac")))
+            .collect();
+        let index = build_index(
+            &["C:\\M".to_string()],
+            &files,
+            &covers,
+            |p| {
+                let n = p.file_name().unwrap().to_string_lossy().to_string();
+                let data: &[u8] = if n.starts_with("01") { b"NONE" } else if n.starts_with("02") { b"SECOND" } else { b"LATER" };
+                // Track 1 has no usable cover (gif); tracks 2..4 carry jpeg covers.
+                let cover = if n.starts_with("01") { Some(("image/gif", data)) } else { Some(("image/jpeg", data)) };
+                Some(meta(&[("TITLE", &n), ("ARTIST", "Band"), ("ALBUM", "Album"), ("TRACKNUMBER", &n[..2])], cover))
+            },
+            |_| {},
+        );
+        assert_eq!(index.albums.len(), 1);
+        let written: Vec<_> = std::fs::read_dir(&covers).unwrap().flatten().collect();
+        assert_eq!(written.len(), 1, "exactly one cover file per folder");
+        let cover = index.albums[0].cover_path.clone().expect("cover cached");
+        assert_eq!(std::fs::read(&cover).unwrap(), b"SECOND", "the first usable cover wins");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn index_round_trips_through_json_in_camel_case() {
         let index = LibraryIndex { scanned_at: "2026-09-29T00:00:00Z".into(), roots: vec![], albums: vec![] };
         let text = serde_json::to_string(&index).unwrap();
@@ -535,11 +597,20 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("library.json");
         let defaults = vec![dir.to_string_lossy().to_string()];
-        assert_eq!(load_roots(&path, defaults.clone()), defaults);
+        assert_eq!(load_roots(&path, defaults.clone()), defaults, "no file yet: defaults");
         save_roots(&path, &["D:\\x".to_string()]).unwrap();
         assert_eq!(load_roots(&path, defaults.clone()), vec!["D:\\x".to_string()]);
         save_roots(&path, &[]).unwrap();
-        assert_eq!(load_roots(&path, defaults.clone()), defaults, "empty saved list falls back to defaults");
+        assert_eq!(load_roots(&path, defaults.clone()), Vec::<String>::new(), "an explicitly empty list is respected");
+        // A legacy file without the flag and an empty list still means defaults.
+        std::fs::write(&path, r#"{"roots":[]}"#).unwrap();
+        assert_eq!(load_roots(&path, defaults.clone()), defaults);
+        std::fs::write(&path, r#"{"roots":["E:\\y"]}"#).unwrap();
+        assert_eq!(load_roots(&path, defaults.clone()), vec!["E:\\y".to_string()]);
+        // Garbage falls back to defaults.
+        std::fs::write(&path, "{nope").unwrap();
+        assert_eq!(load_roots(&path, defaults.clone()), defaults);
+        assert!(empty_index().albums.is_empty() && empty_index().roots.is_empty());
         // default_roots keeps only existing folders and deduplicates ignoring case.
         let d = default_roots(Some(dir.clone()), Some(dir.to_string_lossy().to_uppercase()));
         assert_eq!(d.len(), 1);
