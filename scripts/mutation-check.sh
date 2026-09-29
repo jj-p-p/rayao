@@ -315,7 +315,7 @@ run_mutation "museum client never waits between requests" src/player/skins/museu
 run_mutation "museum download accepts any HTTP status" src/player/skins/museum.ts \
   'if (!res.ok) throw new Error(`El museo respondió ${res.status}`);' 'if (false) throw new Error("x");' "$PLAYER"
 run_mutation "defaultSkin validator allows path separators" src/settings.ts \
-  'defaultSkin: (v) => v === null || (typeof v === "string" && v.trim() !== "" && !/[\\\\/]/.test(v)),' \
+  'defaultSkin: (v) => v === null || (typeof v === "string" && v.trim() !== "" && !/[\\/]/.test(v)),' \
   'defaultSkin: (v) => v === null || (typeof v === "string" && v.trim() !== ""),' "$PLAYER"
 run_mutation "formatSize reports bytes as MB" src/player/skins/museum.ts \
   'if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;' 'if (false) return "";' "$PLAYER"
