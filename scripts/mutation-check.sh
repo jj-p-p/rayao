@@ -76,7 +76,7 @@ run_mutation "EscapeTemplate keeps trailing separators" engine/Commands.cs \
 run_mutation "ParseDrive does not uppercase" engine/Session.cs \
   'return char.ToUpperInvariant(drive.Trim()[0]);' 'return drive.Trim()[0];' "$CS"
 run_mutation "ParseDrive accepts empty input" engine/Session.cs \
-  'if (string.IsNullOrEmpty(drive))' 'if (drive == null)' "$CS"
+  'if (string.IsNullOrWhiteSpace(drive))' 'if (drive == null)' "$CS"
 run_mutation "RipRequest default mode changed" engine/Protocol.cs \
   'public int mode = 1;' 'public int mode = 0;' "$CS"
 run_mutation "RipDone loses its ev discriminator" engine/Protocol.cs \

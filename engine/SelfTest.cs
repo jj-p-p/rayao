@@ -60,11 +60,20 @@ namespace Rayao.Engine
             Check("ParseDrive normaliza la letra",
                 () => Session.ParseDrive(" i: ") == 'I' && Session.ParseDrive("E") == 'E');
 
-            Check("ParseDrive rechaza vacío",
+            Check("ParseDrive rechaza vacío con el mensaje esperado",
                 () =>
                 {
-                    try { Session.ParseDrive(""); return false; }
-                    catch (Exception) { return true; }
+                    foreach (var bad in new[] { "", "   ", null })
+                    {
+                        try { Session.ParseDrive(bad); return false; }
+                        catch (Exception ex)
+                        {
+                            // Any other exception (index out of range, null reference) means
+                            // the input validation is gone, not that it works.
+                            if (ex.Message != "Falta la letra de la unidad.") return false;
+                        }
+                    }
+                    return true;
                 });
 
             Console.Error.WriteLine("selftest: {0} ok, {1} fallidas", _passed, _failed);

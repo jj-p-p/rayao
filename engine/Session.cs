@@ -56,7 +56,7 @@ namespace Rayao.Engine
 
         public static char ParseDrive(string drive)
         {
-            if (string.IsNullOrEmpty(drive))
+            if (string.IsNullOrWhiteSpace(drive))
                 throw new Exception("Falta la letra de la unidad.");
             return char.ToUpperInvariant(drive.Trim()[0]);
         }
