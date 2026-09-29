@@ -1,0 +1,65 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    RayaoEngine: console sidecar that drives the CUETools libraries
+    (secure ripping, AccurateRip, CUETools DB verify/repair, FLAC encoding)
+    and talks to the Tauri shell over JSON lines on stdout.
+
+    Targets .NET Framework 4.7.2 because the CUETools 2.2.6 binaries are
+    built for .NET Framework 4.7; Windows 10/11 ship the runtime, so the
+    user installs nothing.
+  -->
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net472</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <AssemblyName>RayaoEngine</AssemblyName>
+    <RootNamespace>Rayao.Engine</RootNamespace>
+    <PlatformTarget>x64</PlatformTarget>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <AutoGenerateBindingRedirects>true</AutoGenerateBindingRedirects>
+    <GenerateBindingRedirectsOutputType>true</GenerateBindingRedirectsOutputType>
+    <!-- The vendored CUETools tree is copied next to the exe by the Copy target below. -->
+    <OutDir>$(MSBuildProjectDirectory)\bin\$(Configuration)\</OutDir>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+    <NoWarn>CS1591;CS0618</NoWarn>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <CueToolsDir>$(MSBuildProjectDirectory)\..\vendor\cuetools</CueToolsDir>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Reference Include="CUETools.Processor"><HintPath>$(CueToolsDir)\CUETools.Processor.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="CUETools.Codecs"><HintPath>$(CueToolsDir)\CUETools.Codecs.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="CUETools.CDImage"><HintPath>$(CueToolsDir)\CUETools.CDImage.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="CUETools.AccurateRip"><HintPath>$(CueToolsDir)\CUETools.AccurateRip.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="CUETools.CTDB"><HintPath>$(CueToolsDir)\CUETools.CTDB.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="CUETools.CTDB.Types"><HintPath>$(CueToolsDir)\CUETools.CTDB.Types.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="CUETools.Ripper"><HintPath>$(CueToolsDir)\CUETools.Ripper.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="CUETools.Parity"><HintPath>$(CueToolsDir)\CUETools.Parity.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="TagLibSharp"><HintPath>$(CueToolsDir)\TagLibSharp.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Newtonsoft.Json"><HintPath>$(CueToolsDir)\Newtonsoft.Json.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Bwg.Scsi"><HintPath>$(CueToolsDir)\plugins\Bwg.Scsi.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Bwg.Logging"><HintPath>$(CueToolsDir)\plugins\Bwg.Logging.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="System.Net.Http" />
+    <Reference Include="System.Web" />
+  </ItemGroup>
+
+  <!--
+    Copy the whole vendored CUETools tree next to RayaoEngine.exe. The CUETools
+    plugin loader looks for a `plugins` folder beside CUETools.Processor.dll, so
+    the layout must be preserved exactly.
+  -->
+  <Target Name="CopyCueTools" AfterTargets="Build">
+    <ItemGroup>
+      <CueToolsFiles Include="$(CueToolsDir)\**\*.*" Exclude="$(CueToolsDir)\*.exe;$(CueToolsDir)\*.exe.config;$(CueToolsDir)\de-DE\**;$(CueToolsDir)\ru-RU\**;$(CueToolsDir)\interop\**" />
+    </ItemGroup>
+    <Copy SourceFiles="@(CueToolsFiles)" DestinationFiles="@(CueToolsFiles->'$(OutDir)%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+  </Target>
+
+</Project>
