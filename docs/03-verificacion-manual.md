@@ -112,7 +112,7 @@ Comando: `RayaoEngine.exe verify --cue "<ruta al .cue>" --retag`.
 | Sin red | `lookup` responde con `accurateRip.found: false` y `ctdb.found: false`, y el rip sigue siendo posible. |
 | Defender bloqueando | La UI muestra la pantalla de guía con el comando exacto. |
 
-## 7. Disco dañado: errores duros de lectura (ADR-0007)
+## 8. Disco dañado: errores duros de lectura (ADR-0007)
 
 Disco: First Impressions of Earth (The Strokes), esquina saltada. Primer intento
 (2026-09-29 02:41, app Tauri, seguro a 8x, destino Música): 11 de 14 pistas escritas y
@@ -130,7 +130,7 @@ desconectada del sistema tras el fallo. Con el ripper parcheado se espera:
 Si `failedSectors` es muy alto y CTDB no puede reparar, el resultado se informa como "con
 errores" y los archivos se conservan igual: nunca se descarta audio leído.
 
-## 8. Corrida en pantalla del 2026-09-29 (build de release e instalador)
+## 9. Corrida en pantalla del 2026-09-29 (build de release e instalador)
 
 | Hora | Qué pasó | Causa | Estado |
 |---|---|---|---|
