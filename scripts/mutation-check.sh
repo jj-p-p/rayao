@@ -23,6 +23,8 @@ caught=0
 # run_mutation <label> <file> <python-replace-src> <python-replace-dst> <test command that must FAIL>
 run_mutation() {
   local label="$1" file="$2" src="$3" dst="$4" cmd="$5"
+  # MUTATION_FILTER=<regex> runs only the mutations whose label matches (quick re-checks).
+  if [ -n "${MUTATION_FILTER:-}" ] && ! [[ "$label" =~ $MUTATION_FILTER ]]; then return; fi
   python - "$file" "$src" "$dst" <<'EOF'
 import sys
 path, src, dst = sys.argv[1:4]
@@ -86,9 +88,13 @@ run_mutation "ParseDrive accepts empty input" engine/Session.cs \
   'if (string.IsNullOrWhiteSpace(drive))' 'if (drive == null)' "$CS"
 run_mutation "RipRequest default mode changed" engine/Protocol.cs \
   'public int mode = 1;' 'public int mode = 0;' "$CS"
-run_mutation "AlbumFiles ignores the audio files named by the cue" engine/Commands.cs \
-  'if (File.Exists(audio) && !files.Contains(audio)) files.Add(audio);' \
-  'if (false) files.Add(audio);' "$CS"
+run_mutation "CueAudioFiles ignores the audio files named by the cue" engine/Commands.cs \
+  'if (!audio.Contains(path)) audio.Add(path);' \
+  'if (false) audio.Add(path);' "$CS"
+run_mutation "CueAudioFiles skips missing files silently" engine/Commands.cs \
+  '                    if (!File.Exists(path))
+                        throw new FileNotFoundException("El cue nombra un archivo que no existe: " + m.Groups[1].Value, path);' \
+  '                    if (!File.Exists(path)) continue;' "$CS"
 run_mutation "SwapInPlace never rolls back" engine/Commands.cs \
   'for (int i = moved.Count - 1; i >= 0; i--)' 'for (int i = -1; i >= 0; i--)' "$CS"
 run_mutation "SwapInPlace overwrites colliding files" engine/Commands.cs \
@@ -180,7 +186,7 @@ run_mutation "mergeSettings accepts fractional speeds" src/settings.ts \
   'speed: (v) => Number.isInteger(v) && (v as number) >= 0,' \
   'speed: (v) => typeof v === "number" && (v as number) >= 0,' "$TS"
 run_mutation "default folder template loses %unique%" src/settings.ts \
-  """[ '('%unique%')']\\\\%artist% - %album%",""" """\\\\%artist% - %album%",""" "$TS"
+  '%unique%' '%uniq%' "$TS"
 
 PLAYER="node src/player/player.test.ts >/dev/null 2>&1"
 

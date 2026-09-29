@@ -27,7 +27,6 @@ export interface Settings {
   showAdvancedStats: boolean;
   /** Reproductor (Fase 5). */
   uiMode: UiMode;
-  libraryRoots: string[];
   milkdropOnStart: boolean;
   useLrclib: boolean;
   webampScale: 1 | 2;
@@ -58,7 +57,6 @@ export const DEFAULT_SETTINGS: Settings = {
   compactTracks: false,
   showAdvancedStats: false,
   uiMode: "rip",
-  libraryRoots: [],
   milkdropOnStart: false,
   useLrclib: false,
   webampScale: 1,
@@ -108,7 +106,6 @@ const VALIDATORS: Partial<Record<keyof Settings, (v: unknown) => boolean>> = {
   style: (v) => v === "tracks" || v === "image",
   uiMode: (v) => v === "rip" || v === "listen",
   webampScale: (v) => v === 1 || v === 2,
-  libraryRoots: isStringArray,
   recentSkins: isStringArray,
 };
 

@@ -10,6 +10,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Collections.Generic;
 using Newtonsoft.Json;
 
@@ -196,16 +197,24 @@ namespace Rayao.Engine
                     }, timeoutMs: 10000);
                     if (calls != 3 || retries != 2) return false;
 
+                    // A non-sharing error must propagate at once: one call, no sleeping.
+                    int otherCalls = 0;
                     bool otherPropagated = false;
-                    try { Tagger.RetryWhileLocked(() => { throw new IOException("disco lleno", unchecked((int)0x80070070)); }, 10000); }
+                    var quick = System.Diagnostics.Stopwatch.StartNew();
+                    try { Tagger.RetryWhileLocked(() => { otherCalls++; throw new IOException("disco lleno", unchecked((int)0x80070070)); }, 10000); }
                     catch (IOException) { otherPropagated = true; }
-                    if (!otherPropagated) return false;
+                    if (!otherPropagated || otherCalls != 1 || quick.ElapsedMilliseconds > 1000) return false;
 
+                    // The timeout must be honored; run it on a thread so a retry loop that never
+                    // gives up is reported as a failure instead of hanging the self-test.
                     bool timedOut = false;
-                    var clock = System.Diagnostics.Stopwatch.StartNew();
-                    try { Tagger.RetryWhileLocked(() => { throw new IOException("en uso", unchecked((int)0x80070020)); }, timeoutMs: 600); }
-                    catch (IOException) { timedOut = true; }
-                    return timedOut && clock.ElapsedMilliseconds < 5000;
+                    var worker = new Thread(() =>
+                    {
+                        try { Tagger.RetryWhileLocked(() => { throw new IOException("en uso", unchecked((int)0x80070020)); }, timeoutMs: 600); }
+                        catch (IOException) { timedOut = true; }
+                    }) { IsBackground = true };
+                    worker.Start();
+                    return worker.Join(5000) && timedOut;
                 });
 
             Check("ExtractPath saca la ruta entre comillas del mensaje de Windows",

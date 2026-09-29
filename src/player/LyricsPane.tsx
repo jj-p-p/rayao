@@ -22,6 +22,7 @@ const SOURCE_LABEL: Record<LyricsSource, string> = {
   cache: "letra guardada en caché",
   lrclib: "letra de LRCLIB",
   none: "sin letra",
+  error: "no se pudo consultar LRCLIB",
 };
 
 export function LyricsPane({ track, resolver, useLrclib, getPosition, active: paneActive, onSaveLrc }: Props) {
@@ -113,11 +114,13 @@ export function LyricsPane({ track, resolver, useLrclib, getPosition, active: pa
 
       {track && result && !doc ? (
         <p className="small dim">
-          {result.notFound
-            ? useLrclib
-              ? "LRCLIB no tiene esta canción. Puedes intentar de nuevo más tarde."
-              : "Sin letra incrustada. Activa LRCLIB en ajustes para buscarla en línea."
-            : "Sin letra."}
+          {result.source === "error"
+            ? "No se pudo consultar LRCLIB" + (result.error ? ": " + result.error : "") + ". Se reintenta en unos minutos o con el botón de buscar."
+            : result.notFound
+              ? useLrclib
+                ? "LRCLIB no tiene esta canción. Puedes intentar de nuevo más tarde."
+                : "Sin letra incrustada. Activa LRCLIB en ajustes para buscarla en línea."
+              : "Sin letra."}
         </p>
       ) : null}
 

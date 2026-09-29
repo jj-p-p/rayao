@@ -396,15 +396,13 @@ it("trackForUrl encuentra la pista de la biblioteca a partir de la url de Webamp
 // ---------------------------------------------------------------- ajustes
 
 it("mergeSettings valida los ajustes del reproductor", () => {
-  const good = mergeSettings({ uiMode: "listen", libraryRoots: ["C:\\a"], webampScale: 2, useLrclib: false, recentSkins: ["s.wsz"] }, "M");
+  const good = mergeSettings({ uiMode: "listen", webampScale: 2, useLrclib: false, recentSkins: ["s.wsz"] }, "M");
   eq(good.uiMode, "listen");
-  eq(good.libraryRoots, ["C:\\a"]);
   eq(good.webampScale, 2);
   eq(good.useLrclib, false);
   eq(good.recentSkins, ["s.wsz"]);
-  const bad = mergeSettings({ uiMode: "x", libraryRoots: ["a", 3], webampScale: 3, recentSkins: [""] }, "M");
+  const bad = mergeSettings({ uiMode: "x", webampScale: 3, recentSkins: [""] }, "M");
   eq(bad.uiMode, DEFAULT_SETTINGS.uiMode);
-  eq(bad.libraryRoots, []);
   eq(bad.webampScale, 1);
   eq(bad.recentSkins, []);
 });
