@@ -35,6 +35,9 @@ export interface Settings {
   volume: number;
   /** Album without EQ profile: apply the global profile or leave the EQ as it is. */
   eqFallback: "global" | "leave";
+  showQueue: boolean;
+  showNowPlaying: boolean;
+  showLyrics: boolean;
 }
 
 export type UiMode = "rip" | "listen";
@@ -67,6 +70,9 @@ export const DEFAULT_SETTINGS: Settings = {
   recentSkins: [],
   volume: 75,
   eqFallback: "leave",
+  showQueue: true,
+  showNowPlaying: true,
+  showLyrics: true,
 };
 
 export const SPEED_PRESETS: { value: number; label: string; hint: string }[] = [

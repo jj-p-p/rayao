@@ -10,7 +10,7 @@
 set -u
 cd "$(dirname "$0")/.."
 
-for f in src-tauri/src/lib.rs engine/Commands.cs engine/Session.cs engine/Protocol.cs engine/Tagger.cs src/state.ts src/template.ts src/settings.ts src/player/lrc.ts src/player/lyrics.ts src/player/library.ts src/player/webampHost.ts src-tauri/src/flac.rs src-tauri/src/library.rs src-tauri/src/lyrics_cache.rs; do
+for f in src-tauri/src/lib.rs engine/Commands.cs engine/Session.cs engine/Protocol.cs engine/Tagger.cs src/state.ts src/template.ts src/settings.ts src/player/lrc.ts src/player/lyrics.ts src/player/library.ts src/player/webampHost.ts src/player/queue/queue.ts src/player/queue/m3u.ts src/player/shortcuts.ts src/player/format.ts src-tauri/src/flac.rs src-tauri/src/library.rs src-tauri/src/lyrics_cache.rs; do
   if ! git diff --quiet -- "$f"; then
     echo "Working tree has uncommitted changes in $f; commit or stash first." >&2
     exit 2
@@ -331,6 +331,34 @@ run_mutation "applyProfile never turns the EQ on" src/player/eq/webampEq.ts \
   'if (!isFlat(profile)) store.dispatch({ type: "SET_EQ_ON" });' 'if (false) store.dispatch({ type: "SET_EQ_ON" });' "$EQ"
 run_mutation "readProfile ignores the preamp slider" src/player/eq/webampEq.ts \
   'preamp: sliderToDb(sliders["preamp"] ?? 50),' 'preamp: 0,' "$EQ"
+run_mutation "moveId drops the displaced neighbour" src/player/queue/queue.ts \
+  '  out.splice(to, 0, id);' '  out.splice(to, 1, id);' "$PLAYER"
+run_mutation "moveId ignores unknown ids badly" src/player/queue/queue.ts \
+  'if (from < 0 || delta === 0) return order.slice();' 'if (delta === 0) return order.slice();' "$PLAYER"
+run_mutation "removeIds keeps the removed ids" src/player/queue/queue.ts \
+  'return order.filter((id) => !gone.has(id));' 'return order.filter((id) => gone.has(id) || true);' "$PLAYER"
+run_mutation "pathFromAssetUrl accepts any URL" src/player/queue/queue.ts \
+  'const m = /^(?:https?:\/\/asset\.localhost|asset:\/\/localhost)\/(.+)$/i.exec(url);' 'const m = /^(?:[a-z]+:\/\/[^/]+)\/(.+)$/i.exec(url);' "$PLAYER"
+run_mutation "serializeM3u drops the duration" src/player/queue/m3u.ts \
+  'lines.push(`#EXTINF:${dur},${label}`);' 'lines.push(`#EXTINF:-1,${label}`);' "$PLAYER"
+run_mutation "parseM3u keeps comments as entries" src/player/queue/m3u.ts \
+  'if (line.startsWith("#")) continue;' 'if (false) continue;' "$PLAYER"
+run_mutation "parseM3u ignores EXTINF without comma" src/player/queue/m3u.ts \
+  'const durText = (comma >= 0 ? body.slice(0, comma) : body).trim().split(/\s+/)[0];' 'const durText = (comma >= 0 ? body.slice(0, comma) : "").trim().split(/\s+/)[0];' "$PLAYER"
+run_mutation "resolveEntryPath climbs past the drive" src/player/queue/m3u.ts \
+  'if (out.length > 1 || (out.length === 1 && !/^[a-zA-Z]:$/.test(out[0]))) out.pop();' 'out.pop();' "$PLAYER"
+run_mutation "resolveEntryPath treats absolute as relative" src/player/queue/m3u.ts \
+  'if (isAbsolutePath(clean)) return clean.replace(/\//g, "\\");' 'if (false) return clean;' "$PLAYER"
+run_mutation "shortcutFor acts inside Winamp" src/player/shortcuts.ts \
+  'if (ev.insideWebamp || ev.editable) return null;' 'if (ev.editable) return null;' "$PLAYER"
+run_mutation "shortcutFor ignores text fields badly" src/player/shortcuts.ts \
+  'if (ev.targetTag && TEXT_TAGS.has(ev.targetTag)) return null;' 'if (false) return null;' "$PLAYER"
+run_mutation "shortcutFor swaps ctrl arrows" src/player/shortcuts.ts \
+  'return ctrl ? { type: "track", delta: 1 } : { type: "seek", seconds: 5 };' 'return ctrl ? { type: "seek", seconds: 5 } : { type: "track", delta: 1 };' "$PLAYER"
+run_mutation "shortcutFor allows alt modifier" src/player/shortcuts.ts \
+  'if (ev.altKey || ev.metaKey) return null;' 'if (ev.metaKey) return null;' "$PLAYER"
+run_mutation "formatFormat mislabels stereo" src/player/format.ts \
+  'const ch = t.channels === 1 ? "mono" : t.channels === 2 ? "estéreo" : t.channels > 2 ? t.channels + " canales" : null;' 'const ch = t.channels === 1 ? "mono" : t.channels === 2 ? "mono" : t.channels > 2 ? t.channels + " canales" : null;' "$PLAYER"
 
 echo
 echo "caught: $caught  survived: $survived"

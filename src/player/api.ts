@@ -21,6 +21,9 @@ export const playerApi = {
   eqProfilesSet: (profiles: EqProfiles) => invoke<void>("eq_profiles_set", { profiles }),
   eqExportApo: (path: string, text: string) => invoke<void>("eq_export_apo", { path, text }),
   eqImportFile: (path: string) => invoke<string>("eq_import_file", { path }),
+  /** `overwrite` is only sent true after the user confirmed replacing an existing list. */
+  playlistWrite: (path: string, text: string, overwrite: boolean) => invoke<void>("playlist_write", { path, text, overwrite }),
+  playlistRead: (path: string) => invoke<string>("playlist_read", { path }),
 };
 
 export function onLibraryProgress(handler: (p: LibraryProgress) => void): Promise<UnlistenFn> {

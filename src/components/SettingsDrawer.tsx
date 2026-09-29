@@ -5,6 +5,7 @@ import { DEFAULT_SETTINGS, MODE_PRESETS, SPEED_PRESETS, TEMPLATE_VARS, type Read
 import { cleanseFileName, exampleVars, renderTemplate, type TemplateVars } from "../template.ts";
 import { Icon } from "./Icon.tsx";
 import { Toggle } from "./Toggle.tsx";
+import { SHORTCUT_HELP } from "../player/shortcuts.ts";
 
 interface Props {
   open: boolean;
@@ -278,6 +279,20 @@ export function SettingsDrawer({ open: isOpen, settings, musicDir, meta, onClose
                 hint="Servicio abierto y gratuito. Solo se envían artista, título, álbum y duración de la pista; nunca rutas ni identificadores. Las letras incrustadas en el archivo siempre tienen prioridad."
               />
               <Toggle checked={false} onChange={() => undefined} disabled label="Musixmatch" hint="Próximamente, requiere clave propia. Sus términos exigen atribución y un píxel de seguimiento por cada letra (ADR-0006)." />
+              <Toggle checked={draft.showNowPlaying} onChange={(v) => set({ showNowPlaying: v })} label='Tarjeta "Sonando ahora"' hint="Carátula grande y datos de la pista sobre el panel de letras." />
+              <Toggle checked={draft.showLyrics} onChange={(v) => set({ showLyrics: v })} label="Panel de letras" hint="También se alterna con la tecla L." />
+              <Toggle checked={draft.showQueue} onChange={(v) => set({ showQueue: v })} label="Panel de cola" hint="También se alterna con la tecla Q." />
+              <div className="field" style={{ marginTop: "0.75rem" }}>
+                <span className="label">Atajos de teclado</span>
+                <ul className="shortcut-help small dim">
+                  {SHORTCUT_HELP.map(([keys, what]) => (
+                    <li key={keys}>
+                      <kbd>{keys}</kbd> {what}
+                    </li>
+                  ))}
+                </ul>
+                <p className="help">No actúan mientras escribes en un campo ni dentro de las ventanas de Winamp.</p>
+              </div>
             </div>
           </section>
         </div>

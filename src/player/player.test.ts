@@ -8,6 +8,10 @@
 import { activeLineIndex, formatLrc, parseLrc } from "./lrc.ts";
 import { cacheKey, LyricsResolver, nextDelayMs, parseCacheEntry, pickSearchHit, CACHE_TTL_MS, ERROR_TTL_MS, type Backend, type Http, type Clock, type LrclibHit } from "./lyrics.ts";
 import { clampVolume, layoutWindows, skinBlob } from "./webampHost.ts";
+import { fileNameFromUrl, fromPlaylist, moveId, pathFromAssetUrl, removeIds, totalDuration } from "./queue/queue.ts";
+import { dirOf, isAbsolutePath, parseM3u, resolveEntryPath, serializeM3u } from "./queue/m3u.ts";
+import { shortcutFor } from "./shortcuts.ts";
+import { formatFormat } from "./format.ts";
 import { filterAlbums, findAlbumByFolder, groupByArtist, sortName, sortTracks, toWebampTracks, trackForUrl } from "./library.ts";
 import { mergeSettings, DEFAULT_SETTINGS } from "../settings.ts";
 import type { Album, LibraryIndex, Track } from "./types.ts";
@@ -437,4 +441,112 @@ it("clampVolume acota a 0..100 y rechaza valores no numéricos", () => {
   eq(clampVolume(33.6), 34);
   eq(clampVolume("abc"), 75);
   eq(clampVolume(Number.NaN, 20), 20);
+});
+
+// ---------------------------------------------------------------- cola
+
+it("moveId desplaza dentro de la lista y acota en los extremos", () => {
+  eq(moveId([1, 2, 3, 4], 3, -1), [1, 3, 2, 4]);
+  eq(moveId([1, 2, 3, 4], 1, 1), [2, 1, 3, 4]);
+  eq(moveId([1, 2, 3, 4], 1, -5), [1, 2, 3, 4], "arriba del todo no cambia");
+  eq(moveId([1, 2, 3, 4], 4, 9), [1, 2, 3, 4], "abajo del todo no cambia");
+  eq(moveId([1, 2, 3, 4], 2, 10), [1, 3, 4, 2], "se acota al final");
+  eq(moveId([1, 2, 3], 42, 1), [1, 2, 3], "id desconocido: sin cambios");
+});
+
+it("removeIds conserva el orden y totalDuration ignora las no medidas", () => {
+  eq(removeIds([5, 6, 7, 8], [6, 8]), [5, 7]);
+  const items = fromPlaylist([
+    { id: 1, url: "http://asset.localhost/C%3A%5CM%5Ca.flac", title: "A", artist: "X", defaultName: null, duration: 100 },
+    { id: 2, url: "http://asset.localhost/C%3A%5CM%5Cb.flac", defaultName: "b", duration: null },
+  ]);
+  eq(items[1].title, "b");
+  eq(items[1].artist, "");
+  eq(totalDuration(items), 100);
+});
+
+it("pathFromAssetUrl decodifica la ruta y rechaza otros esquemas", () => {
+  eq(pathFromAssetUrl("http://asset.localhost/C%3A%5CMusic%5CA%5C01.%20Uno.flac"), "C:\\Music\\A\\01. Uno.flac");
+  eq(pathFromAssetUrl("asset://localhost/D%3A%5Cx.flac"), "D:\\x.flac");
+  eq(pathFromAssetUrl("blob:http://tauri.localhost/abc"), null);
+  eq(pathFromAssetUrl("https://example.com/song.mp3"), null);
+  eq(fileNameFromUrl("http://asset.localhost/C%3A%5CM%5C02.%20Dos.flac"), "02. Dos");
+});
+
+// ---------------------------------------------------------------- m3u
+
+it("serializeM3u escribe EXTINF con duración y etiqueta artista - título", () => {
+  const text = serializeM3u([
+    { path: "C:\\M\\a.flac", title: "A", artist: "X", duration: 200.4 },
+    { path: "C:\\M\\b.flac", title: "B" },
+    { path: "C:\\M\\c.flac" },
+  ]);
+  eq(text.split("\n"), ["#EXTM3U", "#EXTINF:200,X - A", "C:\\M\\a.flac", "#EXTINF:-1,B", "C:\\M\\b.flac", "#EXTINF:-1,c", "C:\\M\\c.flac", ""]);
+});
+
+it("parseM3u tolera BOM, comentarios, líneas vacías y EXTINF sin duración o sin coma", () => {
+  const text = "\uFEFF#EXTM3U\r\n\r\n# comentario\r\n#EXTINF:123,Artista - Título con - guion\r\nC:\\M\\a.flac\r\n#EXTINF:-1,Solo título\r\nsub\\b.flac\r\n#EXTINF:5\r\n..\\c.flac\r\nd.flac\r\n";
+  const entries = parseM3u(text, "C:\\Listas\\rock");
+  eq(entries.length, 4);
+  eq(entries[0], { duration: 123, artist: "Artista", title: "Título con - guion", path: "C:\\M\\a.flac" });
+  eq(entries[1], { title: "Solo título", path: "C:\\Listas\\rock\\sub\\b.flac" });
+  eq(entries[2], { duration: 5, path: "C:\\Listas\\c.flac" });
+  eq(entries[3], { path: "C:\\Listas\\rock\\d.flac" });
+});
+
+it("parseM3u y serializeM3u hacen ida y vuelta", () => {
+  const entries = [
+    { path: "C:\\M\\a.flac", title: "A", artist: "X", duration: 10 },
+    { path: "C:\\M\\dos palabras.flac", title: "B", artist: "Y", duration: 20 },
+  ];
+  const norm = (e: { path: string; title?: string; artist?: string; duration?: number }) => ({ path: e.path, title: e.title, artist: e.artist, duration: e.duration });
+  eq(parseM3u(serializeM3u(entries), "C:\\").map(norm), entries.map(norm));
+});
+
+it("resolveEntryPath resuelve relativas, absolutas, file: y barras", () => {
+  eq(isAbsolutePath("C:\\x"), true);
+  eq(isAbsolutePath("\\\\srv\\share\\x"), true);
+  eq(isAbsolutePath("rel\\x"), false);
+  eq(resolveEntryPath("file:///C:/M/a.flac", "D:\\ignored"), "C:\\M\\a.flac");
+  eq(resolveEntryPath("./x/y.flac", "C:\\base"), "C:\\base\\x\\y.flac");
+  eq(resolveEntryPath("..\\..\\z.flac", "C:\\a\\b"), "C:\\z.flac");
+  eq(resolveEntryPath("..\\..\\..\\z.flac", "C:\\a"), "C:\\z.flac", "no sube más allá de la unidad");
+  eq(dirOf("C:\\a\\b\\lista.m3u8"), "C:\\a\\b");
+  eq(dirOf("lista.m3u8"), "");
+});
+
+// ---------------------------------------------------------------- atajos
+
+it("shortcutFor mapea las teclas y respeta los modificadores", () => {
+  eq(shortcutFor({ key: " " }), { type: "play-pause" });
+  eq(shortcutFor({ key: "ArrowRight" }), { type: "seek", seconds: 5 });
+  eq(shortcutFor({ key: "ArrowLeft" }), { type: "seek", seconds: -5 });
+  eq(shortcutFor({ key: "ArrowRight", ctrlKey: true }), { type: "track", delta: 1 });
+  eq(shortcutFor({ key: "ArrowLeft", ctrlKey: true }), { type: "track", delta: -1 });
+  eq(shortcutFor({ key: "ArrowUp" }), { type: "volume", delta: 5 });
+  eq(shortcutFor({ key: "ArrowDown" }), { type: "volume", delta: -5 });
+  eq(shortcutFor({ key: "m" }), { type: "mute" });
+  eq(shortcutFor({ key: "L" }), { type: "toggle-lyrics" });
+  eq(shortcutFor({ key: "q" }), { type: "toggle-queue" });
+  eq(shortcutFor({ key: "x" }), null);
+  eq(shortcutFor({ key: " ", ctrlKey: true }), null);
+  eq(shortcutFor({ key: "m", altKey: true }), null);
+  eq(shortcutFor({ key: "m", metaKey: true }), null);
+});
+
+it("shortcutFor no actúa en campos de texto, editables ni dentro de Winamp", () => {
+  eq(shortcutFor({ key: " ", targetTag: "INPUT" }), null);
+  eq(shortcutFor({ key: " ", targetTag: "TEXTAREA" }), null);
+  eq(shortcutFor({ key: " ", targetTag: "SELECT" }), null);
+  eq(shortcutFor({ key: " ", targetTag: "DIV", editable: true }), null);
+  eq(shortcutFor({ key: " ", targetTag: "DIV", insideWebamp: true }), null);
+  eq(shortcutFor({ key: " ", targetTag: "BUTTON" }), { type: "play-pause" });
+});
+
+// ---------------------------------------------------------------- sonando ahora
+
+it("formatFormat describe la resolución del archivo", () => {
+  eq(formatFormat(track({ sampleRate: 44100, bitsPerSample: 16, channels: 2 })), "44,1 kHz · 16 bit · estéreo");
+  eq(formatFormat(track({ sampleRate: 96000, bitsPerSample: 24, channels: 1 })), "96 kHz · 24 bit · mono");
+  eq(formatFormat(track({ sampleRate: 0, bitsPerSample: 0, channels: 6 })), "6 canales");
 });
