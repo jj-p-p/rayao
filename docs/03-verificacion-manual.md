@@ -2,6 +2,25 @@
 
 Equipo de referencia: lectora externa USB hp HLDS DVDRW GUD1N (letra `I:`), Windows 11.
 Disco de prueba: The Strokes, First Impressions of Earth, con una esquina dañada.
+Disco de prueba sano: The Smiths, The Queen Is Dead, reedición 2017 (código de barras
+0190295783365), disco 2 de 2.
+
+## Resultado de la corrida del 2026-09-28
+
+Disco: The Queen Is Dead, disco 2 de 2 (versión completa y demos), 13 pistas, 54,4 min.
+
+| Paso | Resultado |
+|---|---|
+| Defender | Autorizado `RayaoEngine.exe` con `Add-MpPreference`; antes fallaba con `IoctlFailed`. |
+| `drives` | `I:`, hp HLDS GUD1N, offset +6 conocido, `hasAudio: true`. |
+| `lookup` | AccurateRip encontrado, 158 referencias. CTDB encontrado, 505, con paridad (entrada principal confianza 496). 13 ediciones de metadatos, carátula de MusicBrainz. |
+| Velocidad | Evento `speed` con `ok: true` a 8x; velocidad efectiva entre 4x y 8x por la doble lectura del modo seguro. |
+| Ripeo | Modo seguro, unos 25 minutos, 0 sectores fallidos, `pass` 1 solo como segunda lectura de verificación. |
+| Archivos | 13 FLAC (367,6 MB), `.cue`, `.log`, `folder.jpg`. Nombres según plantilla, carpeta `The Smiths\1986 - The Queen Is Dead (disc 2 of 2)`. |
+| Etiquetado | Falló en la pista 9: "el archivo está siendo utilizado por otro proceso". Spotify, con archivos locales activados, indexaba la carpeta. Pistas 1 a 8 con tags y carátula; 9 a 13 sin tags. Resuelto: el motor etiqueta por su cuenta con reintentos y `verify --cue --retag` completa un rip interrumpido. |
+| Reparación | No aplicó (sin sectores fallidos). Pendiente de probar con el disco dañado. |
+
+Pendiente: repetir el paso 3 con First Impressions of Earth a 4x en modo paranoico.
 
 Antes de empezar: `RayaoEngine.exe` debe estar autorizado en el acceso controlado a
 carpetas de Defender (ver ADR-0004). Si no, todo falla con `IoctlFailed`.
@@ -72,6 +91,17 @@ Solo aplica si el paso 3 dejó `failedSectors` mayor que 0 y `canRepair: true`.
 |---|---|
 | Pausar durante el rip | Evento `progress` con "Paused"; la unidad deja de leer; reanuda al pulsar de nuevo. |
 | Detener | Evento `stopped`; el proceso del motor termina; la unidad queda libre para `lookup`. |
+
+## 6b. Verificación y re-etiquetado de un rip existente
+
+Comando: `RayaoEngine.exe verify --cue "<ruta al .cue>" --retag`.
+
+| Observar | Aprobado si |
+|---|---|
+| Eventos `progress` con `phase: "verify"` | Avanzan hasta 100 sin tocar la lectora. |
+| `done.accurate` o `done.ctdbAccurate` | `true` para un rip que ya verificó bien. |
+| `done.untaggedFiles` | Lista vacía; si no, los archivos listados siguen bloqueados por otro programa. |
+| Tags | Las 13 pistas con título, artista, álbum, carátula, `LOG`, `CTDBTRACKCONFIDENCE` y `ACCURATERIPCOUNT`. |
 
 ## 7. Casos negativos
 
