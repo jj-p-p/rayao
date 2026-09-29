@@ -1,0 +1,105 @@
+--- a/CUETools.Ripper.SCSI/SCSIDrive.cs (tag v2.2.6)
++++ b/CUETools.Ripper.SCSI/SCSIDrive.cs (Rayao)
+@@ -63,6 +63,12 @@
+ 		public long[] byte2long;
+ 		BitArray m_failedSectors;
+         byte[] m_retryCount;
++        // Rayao patch: how many times the drive itself refused each sector (medium error,
++        // timeout...). After HardFailLimit refusals the sector is no longer re-read: it stays
++        // flagged as suspect and the correction passes mark it as failed, so a damaged outer
++        // edge costs seconds instead of hours and never aborts the rip.
++        byte[] m_hardFail;
++        const int HardFailLimit = 2;
+ 		AudioBuffer currentData = new AudioBuffer(AudioPCMConfig.RedBook, MSECTORS * 588);
+ 		short[] _valueScore = new short[256];
+ 		bool _debugMessages = false;
+@@ -1020,6 +1026,10 @@
+ 		private unsafe Device.CommandStatus FetchSectors(int sector, int Sectors2Read, bool abort)
+ 		{
+ 			Device.CommandStatus st;
++			// Rayao patch: a block that contains sectors the drive already refused is read one
++			// sector at a time from the start, skipping the known-bad ones.
++			if (abort && Sectors2Read > 1 && HasHardFailed(sector, Sectors2Read))
++				return FetchSectorsOneByOne(sector, Sectors2Read);
+ 			fixed (byte* data = _readBuffer)
+ 			{
+ 				if (_debugMessages)
+@@ -1042,27 +1052,50 @@
+ 
+ 			if (!abort)
+ 				return st;
+-			SCSIException ex = new SCSIException(Resource1.ReadCDError, m_device, st);
+-			if (sector != 0 && Sectors2Read > 1 && st == Device.CommandStatus.DeviceFailed && m_device.GetSenseAsc() == 0x64 && m_device.GetSenseAscq() == 0x00)
++			// Rayao patch: upstream only retried sector by sector for ASC 0x64 and threw for
++			// everything else (medium error, unrecovered read error, timeout), aborting the
++			// whole rip. Any refused block is now read sector by sector and a sector the drive
++			// cannot deliver is marked suspect instead of thrown; the correction passes retry
++			// it up to the usual limit and then report it in FailedSectors.
++			if (_debugMessages)
++				System.Console.WriteLine("\n{0}: retrying one sector at a time", new SCSIException(Resource1.ReadCDError, m_device, st).Message);
++			if (Sectors2Read > 1)
++				return FetchSectorsOneByOne(sector, Sectors2Read);
++			MarkSectorLost(sector);
++			return Device.CommandStatus.Success;
++		}
++
++		// Rayao patch helpers -------------------------------------------------
++
++		private bool HasHardFailed(int sector, int Sectors2Read)
++		{
++			if (m_hardFail == null) return false;
++			int end = Math.Min(sector + Sectors2Read, m_hardFail.Length);
++			for (int s = sector; s < end; s++)
++				if (m_hardFail[s] >= HardFailLimit) return true;
++			return false;
++		}
++
++		private unsafe Device.CommandStatus FetchSectorsOneByOne(int sector, int Sectors2Read)
++		{
++			for (int iSector = 0; iSector < Sectors2Read; iSector++)
+ 			{
+-				if (_debugMessages)
+-					System.Console.WriteLine("\n{0}: retrying one sector at a time", ex.Message);
+-				int iErrors = 0;
+-				for (int iSector = 0; iSector < Sectors2Read; iSector++)
+-				{
+-					if (FetchSectors(sector + iSector, 1, false) != Device.CommandStatus.Success)
+-					{
+-						iErrors ++;
+-						for (int i = 0; i < 294; i++)
+-							C2Count[sector + iSector - _currentStart, i] ++;
+-						if (_debugMessages)
+-							System.Console.WriteLine("\nSector lost");
+-					}
+-				}
+-				if (iErrors < Sectors2Read)
+-					return Device.CommandStatus.Success;
+-			}
+-			throw ex;
++				int s = sector + iSector;
++				bool skip = m_hardFail != null && s < m_hardFail.Length && m_hardFail[s] >= HardFailLimit;
++				if (skip || FetchSectors(s, 1, false) != Device.CommandStatus.Success)
++					MarkSectorLost(s);
++			}
++			return Device.CommandStatus.Success;
++		}
++
++		private void MarkSectorLost(int s)
++		{
++			if (m_hardFail != null && s < m_hardFail.Length && m_hardFail[s] < 255)
++				m_hardFail[s]++;
++			for (int i = 0; i < 294; i++)
++				C2Count[s - _currentStart, i]++;
++			if (_debugMessages)
++				System.Console.WriteLine("\nSector lost: {0}", s);
+ 		}
+ 
+ 		private unsafe void CorrectSectors(int pass, int sector, int Sectors2Read)
+@@ -1292,6 +1325,7 @@
+                 m_retryCount = new byte[(int)_toc.AudioLength];
+                 for (int i = 0; i < m_retryCount.Length; i++)
+                     m_retryCount[i] = (byte)(_correctionQuality + 1);
++                m_hardFail = new byte[(int)_toc.AudioLength];
+                 m_failedSectors = null;
+ 				_sampleOffset = (int)value + _driveOffset;
+ 			}

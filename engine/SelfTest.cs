@@ -22,6 +22,16 @@ namespace Rayao.Engine
 
         public static int Run()
         {
+            Check("El plugin del ripper que carga el motor es la build parcheada de Rayao (ADR-0007)",
+                () =>
+                {
+                    var type = CUETools.Processor.CUEProcessorPlugins.ripper;
+                    if (type == null) return false;
+                    var info = System.Diagnostics.FileVersionInfo.GetVersionInfo(type.Assembly.Location);
+                    return type.FullName == "CUETools.Ripper.SCSI.CDDriveReader"
+                        && info.ProductVersion != null && info.ProductVersion.StartsWith("2.2.6-rayao");
+                });
+
             Check("EscapeTemplate deja rutas simples intactas",
                 () => Commands.EscapeTemplate(@"C:\Users\kakas\Music\") == @"C:\Users\kakas\Music");
 

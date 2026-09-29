@@ -8,7 +8,9 @@
     "build": "tsc && vite build",
     "preview": "vite preview",
     "tauri": "tauri",
-    "engine": "dotnet build engine/RayaoEngine.csproj -c Release"
+    "ripper": "dotnet build vendor/cuetools-src/CUETools.Ripper.SCSI/Rayao.Ripper.SCSI.csproj -c Release",
+    "engine": "dotnet build vendor/cuetools-src/CUETools.Ripper.SCSI/Rayao.Ripper.SCSI.csproj -c Release && dotnet build engine/RayaoEngine.csproj -c Release",
+    "engine:selftest": "engine/bin/Release/RayaoEngine.exe selftest"
   },
   "dependencies": {
     "@tauri-apps/api": "^2",

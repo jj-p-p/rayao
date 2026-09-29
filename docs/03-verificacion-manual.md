@@ -111,3 +111,21 @@ Comando: `RayaoEngine.exe verify --cue "<ruta al .cue>" --retag`.
 | Disco de datos | `lookup` responde error "no tiene pistas de audio". |
 | Sin red | `lookup` responde con `accurateRip.found: false` y `ctdb.found: false`, y el rip sigue siendo posible. |
 | Defender bloqueando | La UI muestra la pantalla de guía con el comando exacto. |
+
+## 7. Disco dañado: errores duros de lectura (ADR-0007)
+
+Disco: First Impressions of Earth (The Strokes), esquina saltada. Primer intento
+(2026-09-29 02:41, app Tauri, seguro a 8x, destino Música): 11 de 14 pistas escritas y
+abortó en la pista 12 con `medium error: UNRECOVERED READ ERROR`; la lectora USB quedó
+desconectada del sistema tras el fallo. Con el ripper parcheado se espera:
+
+| Paso | Qué observar | Aprobado si |
+|---|---|---|
+| Reconectar la lectora, `drives` | Aparece I: con 14 pistas | `hasAudio: true` |
+| `rip` en modo seguro a 4x | Al llegar a la zona dañada el log de estado muestra sectores perdidos, pero el ripeo continúa | No hay evento `error`; llega `done` |
+| Resultado | `failedSectors` mayor que 0 concentrado en las pistas 12 a 14; `canRepair` según CTDB | Las pistas 1 a 11 con AccurateRip correcto |
+| Reparación automática | Si CTDB tiene una entrada recuperable, `repair-start` y `repaired: true` | AccurateRip coincide tras reparar |
+| Tiempo | La zona dañada no debe costar más de unos minutos (límite de dos rechazos por sector) | Ripeo completo en menos de 1 hora |
+
+Si `failedSectors` es muy alto y CTDB no puede reparar, el resultado se informa como "con
+errores" y los archivos se conservan igual: nunca se descarta audio leído.

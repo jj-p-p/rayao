@@ -6,3 +6,5 @@ engine/bin
 engine/obj
 src-tauri/binaries
 *.log
+vendor/cuetools-src/**/obj
+vendor/cuetools-src/**/bin
