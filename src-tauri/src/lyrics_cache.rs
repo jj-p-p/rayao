@@ -1,6 +1,12 @@
 //! Small persistent key/value cache for lyrics fetched from the network, so a
 //! track asked once never hits a provider again. Plain JSON on disk, bounded
 //! to a few megabytes by evicting the oldest entries.
+//!
+//! Eviction is O(log n): entries are indexed by insertion sequence and the
+//! byte total is kept incrementally, so a cache near its budget does not scan
+//! every entry on each insert. Persistence is the caller's business (lib.rs
+//! debounces the writes); `dirty` tells whether anything changed since the
+//! last save.
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -8,6 +14,9 @@ use std::path::Path;
 
 /// Upper bound for the serialized cache; old entries are evicted past it.
 pub const MAX_BYTES: usize = 5 * 1024 * 1024;
+
+/// Fixed per-entry overhead assumed on top of key + value lengths.
+const ENTRY_OVERHEAD: usize = 32;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Entry {
@@ -20,22 +29,59 @@ struct Entry {
 pub struct LyricsCache {
     next_seq: u64,
     entries: BTreeMap<String, Entry>,
+    /// seq -> key, oldest first. Rebuilt on load, kept in step by set().
+    #[serde(skip)]
+    order: BTreeMap<u64, String>,
+    /// Approximate serialized size, maintained incrementally.
+    #[serde(skip)]
+    total_bytes: usize,
+    #[serde(skip)]
+    dirty: bool,
 }
 
 impl LyricsCache {
     pub fn load(path: &Path) -> LyricsCache {
-        std::fs::read_to_string(path)
+        let mut cache: LyricsCache = std::fs::read_to_string(path)
             .ok()
             .and_then(|text| serde_json::from_str(&text).ok())
-            .unwrap_or_default()
+            .unwrap_or_default();
+        cache.rebuild_index();
+        cache
     }
 
-    pub fn save(&self, path: &Path) -> std::io::Result<()> {
+    /// Recomputes the order index and the byte total from the entries (after
+    /// deserializing, which skips both).
+    fn rebuild_index(&mut self) {
+        self.order = self
+            .entries
+            .iter()
+            .map(|(k, e)| (e.seq, k.clone()))
+            .collect();
+        self.total_bytes = self
+            .entries
+            .iter()
+            .map(|(k, e)| Self::cost(k, &e.value))
+            .sum();
+        self.dirty = false;
+    }
+
+    fn cost(key: &str, value: &str) -> usize {
+        key.len() + value.len() + ENTRY_OVERHEAD
+    }
+
+    pub fn save(&mut self, path: &Path) -> std::io::Result<()> {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
         let text = serde_json::to_string(self).map_err(std::io::Error::other)?;
-        std::fs::write(path, text)
+        std::fs::write(path, text)?;
+        self.dirty = false;
+        Ok(())
+    }
+
+    /// True when set() ran since the last save() (or since load()).
+    pub fn is_dirty(&self) -> bool {
+        self.dirty
     }
 
     pub fn get(&self, key: &str) -> Option<&str> {
@@ -46,10 +92,22 @@ impl LyricsCache {
         self.entries.len()
     }
 
+    /// Approximate serialized size, as tracked incrementally.
+    pub fn approx_bytes(&self) -> usize {
+        self.total_bytes
+    }
+
     /// Inserts or replaces a value, then evicts the oldest entries until the
-    /// cache fits in `max_bytes` (approximated by key + value lengths).
+    /// cache fits in `max_bytes` (approximated by key + value lengths). A
+    /// single entry over budget is kept: evicting it would leave nothing.
     pub fn set(&mut self, key: String, value: String, max_bytes: usize) {
+        if let Some(old) = self.entries.remove(&key) {
+            self.order.remove(&old.seq);
+            self.total_bytes = self.total_bytes.saturating_sub(Self::cost(&key, &old.value));
+        }
         self.next_seq += 1;
+        self.total_bytes += Self::cost(&key, &value);
+        self.order.insert(self.next_seq, key.clone());
         self.entries.insert(
             key,
             Entry {
@@ -57,32 +115,29 @@ impl LyricsCache {
                 value,
             },
         );
-        while self.approx_bytes() > max_bytes && self.entries.len() > 1 {
-            let oldest = self
-                .entries
-                .iter()
-                .min_by_key(|(_, e)| e.seq)
-                .map(|(k, _)| k.clone());
-            match oldest {
-                Some(k) => {
-                    self.entries.remove(&k);
-                }
-                None => break,
+        while self.total_bytes > max_bytes && self.entries.len() > 1 {
+            let Some((&seq, _)) = self.order.iter().next() else { break };
+            let Some(oldest_key) = self.order.remove(&seq) else { break };
+            if let Some(gone) = self.entries.remove(&oldest_key) {
+                self.total_bytes = self
+                    .total_bytes
+                    .saturating_sub(Self::cost(&oldest_key, &gone.value));
             }
         }
-    }
-
-    fn approx_bytes(&self) -> usize {
-        self.entries
-            .iter()
-            .map(|(k, e)| k.len() + e.value.len() + 32)
-            .sum()
+        self.dirty = true;
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn recomputed_bytes(c: &LyricsCache) -> usize {
+        c.entries
+            .iter()
+            .map(|(k, e)| k.len() + e.value.len() + ENTRY_OVERHEAD)
+            .sum()
+    }
 
     #[test]
     fn get_returns_what_set_stored_and_replaces_on_same_key() {
@@ -92,6 +147,7 @@ mod tests {
         assert_eq!(c.get("a"), Some("dos"));
         assert_eq!(c.get("b"), None);
         assert_eq!(c.len(), 1);
+        assert_eq!(c.order.len(), 1, "replacing a key must not leave a stale order slot");
     }
 
     #[test]
@@ -108,10 +164,48 @@ mod tests {
     }
 
     #[test]
+    fn re_setting_a_key_makes_it_the_newest() {
+        let mut c = LyricsCache::default();
+        for i in 0..3 {
+            c.set(i.to_string(), "x".repeat(100), MAX_BYTES);
+        }
+        c.set("0".into(), "y".repeat(100), MAX_BYTES);
+        // Budget for two entries: "1" is now the oldest and must go, "0" stays.
+        c.set("3".into(), "z".repeat(100), 2 * 140);
+        assert_eq!(c.get("1"), None);
+        assert!(c.get("0").is_some());
+        assert!(c.get("3").is_some());
+    }
+
+    #[test]
     fn a_single_oversized_entry_is_kept() {
         let mut c = LyricsCache::default();
         c.set("big".into(), "y".repeat(10_000), 100);
         assert_eq!(c.len(), 1);
+    }
+
+    #[test]
+    fn byte_total_is_tracked_incrementally_and_matches_a_full_recount() {
+        let mut c = LyricsCache::default();
+        for i in 0..50 {
+            c.set(format!("k{i}"), "v".repeat(i * 7), 1_000);
+        }
+        c.set("k3".into(), "replaced".into(), 1_000);
+        assert_eq!(c.approx_bytes(), recomputed_bytes(&c));
+        assert!(c.approx_bytes() <= 1_000 || c.len() == 1);
+    }
+
+    #[test]
+    fn dirty_flag_follows_set_and_save() {
+        let dir = std::env::temp_dir().join(format!("rayao-lyrics-dirty-{}", std::process::id()));
+        let path = dir.join("cache.json");
+        let mut c = LyricsCache::default();
+        assert!(!c.is_dirty());
+        c.set("k".into(), "v".into(), MAX_BYTES);
+        assert!(c.is_dirty());
+        c.save(&path).unwrap();
+        assert!(!c.is_dirty());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -120,9 +214,15 @@ mod tests {
         let path = dir.join("cache.json");
         let mut c = LyricsCache::default();
         c.set("k".into(), "[00:01.00]hola".into(), MAX_BYTES);
+        c.set("j".into(), "otra".into(), MAX_BYTES);
         c.save(&path).unwrap();
-        let back = LyricsCache::load(&path);
+        let mut back = LyricsCache::load(&path);
         assert_eq!(back.get("k"), Some("[00:01.00]hola"));
+        assert_eq!(back.approx_bytes(), recomputed_bytes(&back), "load must rebuild the byte total");
+        // The rebuilt order must still evict the oldest first.
+        back.set("n".into(), "x".repeat(200), 1);
+        assert_eq!(back.len(), 1);
+        assert!(back.get("n").is_some());
         std::fs::write(&path, "{not json").unwrap();
         assert_eq!(LyricsCache::load(&path).len(), 0);
         let _ = std::fs::remove_dir_all(&dir);

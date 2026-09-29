@@ -16,7 +16,8 @@ use serde::{Deserialize, Serialize};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::collections::BTreeSet;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Manager, State};
 
@@ -48,6 +49,11 @@ pub struct AppState {
     /// Player library: saved roots, cached index, cover cache and lyrics cache.
     library: LibraryPaths,
     lyrics: Mutex<LyricsCache>,
+    /// A debounced save of the lyrics cache is already scheduled.
+    lyrics_save_pending: AtomicBool,
+    /// Folders currently opened in the asset:// scope, so removing a library
+    /// root can revoke exactly what was granted (the scope has no listing API).
+    allowed_roots: Mutex<BTreeSet<String>>,
 }
 
 #[derive(Debug, Clone)]
@@ -354,13 +360,37 @@ fn current_roots(state: &AppState) -> Vec<String> {
     library::load_roots(&state.library.roots_file, defaults)
 }
 
-/// Lets the webview stream files under the library roots through `asset://`.
-/// The scope is widened at runtime only for folders the user chose.
-fn allow_asset_roots(app: &AppHandle, roots: &[String]) {
+/// What to open and what to revoke so the asset:// scope holds exactly
+/// `wanted`. Comparison is exact on the normalized strings the roots use.
+fn scope_diff(current: &BTreeSet<String>, wanted: &BTreeSet<String>) -> (Vec<String>, Vec<String>) {
+    let allow = wanted.difference(current).cloned().collect();
+    let forbid = current.difference(wanted).cloned().collect();
+    (allow, forbid)
+}
+
+/// Makes the asset:// scope match the library roots (plus the cover cache,
+/// which must always be reachable): folders the user removed are revoked, not
+/// just no longer re-added.
+fn sync_asset_roots(app: &AppHandle, state: &AppState, roots: &[String]) {
+    let mut wanted: BTreeSet<String> = roots.iter().cloned().collect();
+    wanted.insert(state.library.covers_dir.to_string_lossy().to_string());
     let scope = app.asset_protocol_scope();
-    for root in roots {
-        if let Err(e) = scope.allow_directory(root, true) {
-            eprintln!("asset scope: no se pudo permitir {root}: {e}");
+    let mut current = state.allowed_roots.lock().unwrap();
+    let (allow, forbid) = scope_diff(&current, &wanted);
+    for root in forbid {
+        match scope.forbid_directory(&root, true) {
+            Ok(()) => {
+                current.remove(&root);
+            }
+            Err(e) => eprintln!("asset scope: no se pudo revocar {root}: {e}"),
+        }
+    }
+    for root in allow {
+        match scope.allow_directory(&root, true) {
+            Ok(()) => {
+                current.insert(root);
+            }
+            Err(e) => eprintln!("asset scope: no se pudo permitir {root}: {e}"),
         }
     }
 }
@@ -389,15 +419,21 @@ fn library_roots_set(app: AppHandle, state: State<AppState>, roots: Vec<String>)
         }
     }
     library::save_roots(&state.library.roots_file, &cleaned)?;
-    allow_asset_roots(&app, &current_roots(&state));
+    sync_asset_roots(&app, &state, &current_roots(&state));
     Ok(())
 }
 
 #[tauri::command]
 async fn library_scan(app: AppHandle, state: State<'_, AppState>) -> Result<LibraryIndex> {
     let roots = current_roots(&state);
-    allow_asset_roots(&app, &roots);
+    sync_asset_roots(&app, &state, &roots);
     let paths = state.library.clone();
+    if roots.is_empty() {
+        // Nothing to scan: an explicitly empty library is a valid state.
+        let index = library::empty_index();
+        library::save_index(&paths.index_file, &index)?;
+        return Ok(index);
+    }
     let emitter = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let files = library::collect_flac_files(&roots);
@@ -433,12 +469,46 @@ fn lyrics_cache_get(state: State<AppState>, key: String) -> Option<String> {
     state.lyrics.lock().unwrap().get(&key).map(|s| s.to_string())
 }
 
+/// How long writes to the lyrics cache are coalesced before hitting the disk.
+const LYRICS_SAVE_DEBOUNCE: std::time::Duration = std::time::Duration::from_secs(2);
+
 #[tauri::command]
-fn lyrics_cache_set(state: State<AppState>, key: String, value: String) -> Result<()> {
-    let mut cache = state.lyrics.lock().unwrap();
-    cache.set(key, value, lyrics_cache::MAX_BYTES);
-    cache.save(&state.library.lyrics_file)?;
+fn lyrics_cache_set(app: AppHandle, state: State<AppState>, key: String, value: String) -> Result<()> {
+    state
+        .lyrics
+        .lock()
+        .unwrap()
+        .set(key, value, lyrics_cache::MAX_BYTES);
+    schedule_lyrics_save(app);
     Ok(())
+}
+
+/// Persists the cache at most once per debounce window, off the command
+/// thread; `flush_lyrics_cache` covers app exit.
+fn schedule_lyrics_save(app: AppHandle) {
+    let state = app.state::<AppState>();
+    if state
+        .lyrics_save_pending
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return;
+    }
+    std::thread::spawn(move || {
+        std::thread::sleep(LYRICS_SAVE_DEBOUNCE);
+        let state = app.state::<AppState>();
+        state.lyrics_save_pending.store(false, Ordering::SeqCst);
+        flush_lyrics_cache(&state);
+    });
+}
+
+fn flush_lyrics_cache(state: &AppState) {
+    let mut cache = state.lyrics.lock().unwrap();
+    if cache.is_dirty() {
+        if let Err(e) = cache.save(&state.library.lyrics_file) {
+            eprintln!("caché de letras: no se pudo guardar: {e}");
+        }
+    }
 }
 
 /// Largest skin archive the UI may load (classic .wsz files are a few hundred KB).
@@ -454,17 +524,22 @@ fn is_skin_file(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
-#[tauri::command]
-fn read_skin_file(path: String) -> Result<Vec<u8>> {
-    let p = Path::new(&path);
-    if !is_skin_file(p) {
+fn read_skin_bytes(path: &Path) -> Result<Vec<u8>> {
+    if !is_skin_file(path) {
         return Err(AppError::Msg("Solo se aceptan skins .wsz o .zip.".into()));
     }
-    let size = std::fs::metadata(p)?.len();
+    let size = std::fs::metadata(path)?.len();
     if size > MAX_SKIN_BYTES {
         return Err(AppError::Msg("La skin supera el máximo de 20 MB.".into()));
     }
-    Ok(std::fs::read(p)?)
+    Ok(std::fs::read(path)?)
+}
+
+/// Returns the archive as a binary IPC response (the UI reads an ArrayBuffer),
+/// never as a JSON array of numbers.
+#[tauri::command]
+fn read_skin_file(path: String) -> Result<tauri::ipc::Response> {
+    Ok(tauri::ipc::Response::new(read_skin_bytes(Path::new(&path))?))
 }
 
 /// Writes `<track>.lrc` beside the audio file. Never overwrites: an existing
@@ -537,11 +612,23 @@ mod library_command_tests {
         std::fs::create_dir_all(&dir).unwrap();
         let flac = dir.join("x.flac");
         std::fs::write(&flac, "x").unwrap();
-        assert!(read_skin_file(flac.to_string_lossy().to_string()).is_err());
+        assert!(read_skin_bytes(&flac).is_err());
         let skin = dir.join("s.wsz");
         std::fs::write(&skin, b"PK..").unwrap();
-        assert_eq!(read_skin_file(skin.to_string_lossy().to_string()).unwrap(), b"PK..");
+        assert_eq!(read_skin_bytes(&skin).unwrap(), b"PK..");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn scope_diff_opens_new_roots_and_revokes_removed_ones() {
+        let current: BTreeSet<String> = ["C:\\Music", "D:\\Private", "C:\\covers"].iter().map(|s| s.to_string()).collect();
+        let wanted: BTreeSet<String> = ["C:\\Music", "E:\\New", "C:\\covers"].iter().map(|s| s.to_string()).collect();
+        let (allow, forbid) = scope_diff(&current, &wanted);
+        assert_eq!(allow, vec!["E:\\New".to_string()]);
+        assert_eq!(forbid, vec!["D:\\Private".to_string()]);
+        // Nothing to do when both sides agree.
+        let (a, f) = scope_diff(&wanted, &wanted);
+        assert!(a.is_empty() && f.is_empty());
     }
 }
 
@@ -710,14 +797,15 @@ pub fn run() {
                 active: Mutex::new(None),
                 library,
                 lyrics,
+                lyrics_save_pending: AtomicBool::new(false),
+                allowed_roots: Mutex::new(BTreeSet::new()),
             });
             // The library folders and the cover cache must be reachable through
             // asset:// from the first frame.
             let state = app.state::<AppState>();
-            let mut roots = current_roots(&state);
             let _ = std::fs::create_dir_all(&state.library.covers_dir);
-            roots.push(state.library.covers_dir.to_string_lossy().to_string());
-            allow_asset_roots(&handle, &roots);
+            let roots = current_roots(&state);
+            sync_asset_roots(&handle, &state, &roots);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -739,6 +827,12 @@ pub fn run() {
             read_skin_file,
             save_lrc_next_to_track,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Rayao");
+        .build(tauri::generate_context!())
+        .expect("error while building Rayao")
+        .run(|app, event| {
+            // Whatever the debounce thread has not written yet goes to disk now.
+            if let tauri::RunEvent::Exit = event {
+                flush_lyrics_cache(&app.state::<AppState>());
+            }
+        });
 }

@@ -14,11 +14,15 @@ use std::path::Path;
 const BLOCK_STREAMINFO: u8 = 0;
 const BLOCK_VORBIS_COMMENT: u8 = 4;
 const BLOCK_PICTURE: u8 = 6;
-/// Cover art larger than this is ignored (a corrupt length field would otherwise
-/// make us allocate gigabytes).
-const MAX_PICTURE_BYTES: u32 = 32 * 1024 * 1024;
-const MAX_COMMENT_BYTES: u32 = 16 * 1024 * 1024;
+/// A metadata block length is a 24-bit field, so a single block can never
+/// exceed 16 MiB - 1. These limits bound what a library scan is willing to
+/// hold in memory per file: a comment block past 4 MiB or a picture past
+/// 12 MiB is skipped (the file still indexes, just without that block).
+pub const MAX_COMMENT_BYTES: u32 = 4 * 1024 * 1024;
+pub const MAX_PICTURE_BYTES: u32 = 12 * 1024 * 1024;
 const PICTURE_TYPE_FRONT_COVER: u32 = 3;
+/// Size of an ID3v2 header (and of its optional footer).
+const ID3V2_HEADER_LEN: u64 = 10;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct StreamInfo {
@@ -102,10 +106,38 @@ pub fn read_file(path: &Path) -> Result<FlacMeta, FlacError> {
 
 /// Parses the metadata blocks from any seekable reader positioned at the start.
 pub fn read<R: Read + Seek>(reader: &mut R) -> Result<FlacMeta, FlacError> {
+    read_with_limits(reader, MAX_COMMENT_BYTES, MAX_PICTURE_BYTES)
+}
+
+/// Like `read`, with explicit per-block size limits (tests exercise the
+/// skipping path with small values).
+pub fn read_with_limits<R: Read + Seek>(
+    reader: &mut R,
+    max_comment_bytes: u32,
+    max_picture_bytes: u32,
+) -> Result<FlacMeta, FlacError> {
     let mut marker = [0u8; 4];
     reader
         .read_exact(&mut marker)
         .map_err(|_| FlacError::NotFlac)?;
+    if &marker[..3] == b"ID3" {
+        // Some taggers prepend an ID3v2 tag to FLAC files; the reference decoder
+        // skips it, so do we. Header: "ID3", version (2), flags (1), size (4,
+        // syncsafe), plus a 10-byte footer when flag bit 4 is set.
+        let mut rest = [0u8; 6];
+        reader
+            .read_exact(&mut rest)
+            .map_err(|_| FlacError::NotFlac)?;
+        let flags = rest[1];
+        let size = syncsafe_u32(&rest[2..6]).ok_or(FlacError::NotFlac)?;
+        let footer = if flags & 0x10 != 0 { ID3V2_HEADER_LEN } else { 0 };
+        reader
+            .seek(SeekFrom::Current(u64::from(size) as i64 + footer as i64))
+            .map_err(|_| FlacError::NotFlac)?;
+        reader
+            .read_exact(&mut marker)
+            .map_err(|_| FlacError::NotFlac)?;
+    }
     if &marker != b"fLaC" {
         return Err(FlacError::NotFlac);
     }
@@ -129,14 +161,14 @@ pub fn read<R: Read + Seek>(reader: &mut R) -> Result<FlacMeta, FlacError> {
                     .map_err(|_| FlacError::Corrupt("STREAMINFO truncado"))?;
                 meta.stream_info = Some(parse_streaminfo(&buf));
             }
-            BLOCK_VORBIS_COMMENT if length <= MAX_COMMENT_BYTES => {
+            BLOCK_VORBIS_COMMENT if length <= max_comment_bytes => {
                 let mut buf = vec![0u8; length as usize];
                 reader
                     .read_exact(&mut buf)
                     .map_err(|_| FlacError::Corrupt("VORBIS_COMMENT truncado"))?;
                 parse_vorbis_comment(&buf, &mut meta.tags)?;
             }
-            BLOCK_PICTURE if length <= MAX_PICTURE_BYTES => {
+            BLOCK_PICTURE if length <= max_picture_bytes => {
                 let mut buf = vec![0u8; length as usize];
                 reader
                     .read_exact(&mut buf)
@@ -159,6 +191,16 @@ pub fn read<R: Read + Seek>(reader: &mut R) -> Result<FlacMeta, FlacError> {
         return Err(FlacError::Corrupt("sin STREAMINFO"));
     }
     Ok(meta)
+}
+
+/// ID3v2 sizes use 7 bits per byte (the high bit is always clear).
+fn syncsafe_u32(b: &[u8]) -> Option<u32> {
+    if b.len() != 4 || b.iter().any(|x| x & 0x80 != 0) {
+        return None;
+    }
+    Some(
+        (u32::from(b[0]) << 21) | (u32::from(b[1]) << 14) | (u32::from(b[2]) << 7) | u32::from(b[3]),
+    )
 }
 
 fn parse_streaminfo(b: &[u8]) -> StreamInfo {
@@ -323,6 +365,25 @@ pub(crate) mod test_support {
         b
     }
 
+    /// An ID3v2.3 tag of `body_len` zero bytes, with or without the footer flag.
+    pub fn id3v2(body_len: usize, footer: bool) -> Vec<u8> {
+        let mut b = b"ID3".to_vec();
+        b.extend_from_slice(&[3, 0, if footer { 0x10 } else { 0 }]);
+        let n = body_len as u32;
+        b.extend_from_slice(&[
+            ((n >> 21) & 0x7f) as u8,
+            ((n >> 14) & 0x7f) as u8,
+            ((n >> 7) & 0x7f) as u8,
+            (n & 0x7f) as u8,
+        ]);
+        b.extend(std::iter::repeat(0u8).take(body_len));
+        if footer {
+            b.extend_from_slice(b"3DI");
+            b.extend_from_slice(&[3, 0, 0x10, 0, 0, 0, 0]);
+        }
+        b
+    }
+
     /// A complete FLAC prefix: marker + blocks (last flagged) + a few fake audio bytes.
     pub fn file(blocks: &[(u8, Vec<u8>)]) -> Vec<u8> {
         let mut out = b"fLaC".to_vec();
@@ -440,6 +501,54 @@ mod tests {
         payload[n..n + 4].copy_from_slice(&1_000_000u32.to_le_bytes());
         let data = file(&[(BLOCK_STREAMINFO, streaminfo(44100, 2, 16, 1)), (BLOCK_VORBIS_COMMENT, payload)]);
         assert!(matches!(read(&mut Cursor::new(data)), Err(FlacError::Corrupt(_))));
+    }
+
+    #[test]
+    fn skips_a_leading_id3v2_tag_with_and_without_footer() {
+        for footer in [false, true] {
+            let mut data = id3v2(300, footer);
+            data.extend(simple());
+            let meta = read(&mut Cursor::new(data)).unwrap();
+            assert_eq!(meta.tag("TITLE"), Some("Cemetry Gates"), "footer={footer}");
+            assert_eq!(meta.stream_info.unwrap().sample_rate, 44100);
+        }
+        // A truncated ID3 header is not a FLAC file either.
+        assert!(matches!(read(&mut Cursor::new(b"ID3\x03\x00".to_vec())), Err(FlacError::NotFlac)));
+        // The size is syncsafe: a byte with the high bit set is invalid.
+        let mut bad = b"ID3\x03\x00\x00\x00\x00\x00\x80".to_vec();
+        bad.extend(simple());
+        assert!(matches!(read(&mut Cursor::new(bad)), Err(FlacError::NotFlac)));
+    }
+
+    #[test]
+    fn syncsafe_sizes_decode_seven_bits_per_byte() {
+        assert_eq!(syncsafe_u32(&[0, 0, 0x02, 0x01]), Some(257));
+        assert_eq!(syncsafe_u32(&[0, 0x01, 0, 0]), Some(16_384));
+        assert_eq!(syncsafe_u32(&[0x80, 0, 0, 0]), None);
+        assert_eq!(syncsafe_u32(&[0, 0, 0]), None);
+    }
+
+    #[test]
+    fn oversized_comment_and_picture_blocks_are_skipped_not_fatal() {
+        // With tiny limits, the comment (well over 16 bytes) and the picture are
+        // skipped, but the file still yields its STREAMINFO and the later block.
+        let data = file(&[
+            (BLOCK_STREAMINFO, streaminfo(44100, 2, 16, 10)),
+            (BLOCK_VORBIS_COMMENT, vorbis_comment(&[("TITLE", "a long enough title")])),
+            (BLOCK_PICTURE, picture(3, "image/jpeg", &[0u8; 64])),
+            (BLOCK_VORBIS_COMMENT, vorbis_comment(&[("X", "y")])),
+        ]);
+        let meta = read_with_limits(&mut Cursor::new(data.clone()), 32, 16).unwrap();
+        assert_eq!(meta.tag("TITLE"), None, "oversized comment block skipped");
+        assert!(meta.pictures.is_empty(), "oversized picture skipped");
+        assert_eq!(meta.tag("X"), Some("y"), "parsing continues after a skipped block");
+        assert!(meta.stream_info.is_some());
+        // The production limits keep both blocks.
+        let full = read(&mut Cursor::new(data)).unwrap();
+        assert_eq!(full.tag("TITLE"), Some("a long enough title"));
+        assert_eq!(full.pictures.len(), 1);
+        // And they are below what a 24-bit length field can express.
+        assert!(MAX_COMMENT_BYTES < (1 << 24) && MAX_PICTURE_BYTES < (1 << 24));
     }
 
     #[test]

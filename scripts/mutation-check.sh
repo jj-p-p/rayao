@@ -10,7 +10,7 @@
 set -u
 cd "$(dirname "$0")/.."
 
-for f in src-tauri/src/lib.rs engine/Commands.cs engine/Session.cs engine/Protocol.cs engine/Tagger.cs src/state.ts src/template.ts src/settings.ts src/player/lrc.ts src/player/lyrics.ts src/player/library.ts src/player/webampHost.ts; do
+for f in src-tauri/src/lib.rs engine/Commands.cs engine/Session.cs engine/Protocol.cs engine/Tagger.cs src/state.ts src/template.ts src/settings.ts src/player/lrc.ts src/player/lyrics.ts src/player/library.ts src/player/webampHost.ts src-tauri/src/flac.rs src-tauri/src/library.rs src-tauri/src/lyrics_cache.rs; do
   if ! git diff --quiet -- "$f"; then
     echo "Working tree has uncommitted changes in $f; commit or stash first." >&2
     exit 2
@@ -73,6 +73,34 @@ run_mutation "control error ignores that the engine exited" src-tauri/src/lib.rs
         AppError::Msg("El motor ya terminó.".into())'   'if false {
         AppError::Msg("El motor ya terminó.".into())' "$RUST"
 run_mutation "reader thread takes any job in the slot" src-tauri/src/lib.rs   'slot_id == Some(mine)' 'slot_id.is_some()' "$RUST"
+
+echo "== Rust: player backend (flac.rs, library.rs, lyrics_cache.rs, asset scope)"
+run_mutation "scope_diff never revokes" src-tauri/src/lib.rs \
+  'let forbid = current.difference(wanted).cloned().collect();' 'let forbid = Vec::new();' "$RUST"
+run_mutation "ID3v2 footer not skipped" src-tauri/src/flac.rs \
+  'let footer = if flags & 0x10 != 0 { ID3V2_HEADER_LEN } else { 0 };' 'let footer = 0;' "$RUST"
+run_mutation "syncsafe accepts high bits" src-tauri/src/flac.rs \
+  'if b.len() != 4 || b.iter().any(|x| x & 0x80 != 0) {' 'if b.len() != 4 {' "$RUST"
+run_mutation "comment size limit ignored" src-tauri/src/flac.rs \
+  'BLOCK_VORBIS_COMMENT if length <= max_comment_bytes => {' 'BLOCK_VORBIS_COMMENT => {' "$RUST"
+run_mutation "picture size limit ignored" src-tauri/src/flac.rs \
+  'BLOCK_PICTURE if length <= max_picture_bytes => {' 'BLOCK_PICTURE => {' "$RUST"
+run_mutation "later covers overwrite the first" src-tauri/src/library.rs \
+  'if entry.cover_path.is_none() {' 'if true {' "$RUST"
+run_mutation "explicit empty roots fall back to defaults" src-tauri/src/library.rs \
+  'Some(f) if f.explicit || !f.roots.is_empty() => f.roots,' 'Some(f) if !f.roots.is_empty() => f.roots,' "$RUST"
+run_mutation "save_roots forgets the explicit flag" src-tauri/src/library.rs \
+  'explicit: true,' 'explicit: false,' "$RUST"
+run_mutation "byte total ignores replaced entries" src-tauri/src/lyrics_cache.rs \
+  'self.total_bytes = self.total_bytes.saturating_sub(Self::cost(&key, &old.value));' 'self.total_bytes = self.total_bytes;' "$RUST"
+run_mutation "eviction takes the newest entry" src-tauri/src/lyrics_cache.rs \
+  'let Some((&seq, _)) = self.order.iter().next() else { break };' 'let Some((&seq, _)) = self.order.iter().next_back() else { break };' "$RUST"
+run_mutation "load does not rebuild the index" src-tauri/src/lyrics_cache.rs \
+  'cache.rebuild_index();
+        cache' 'cache' "$RUST"
+run_mutation "set never marks the cache dirty" src-tauri/src/lyrics_cache.rs \
+  '        self.dirty = true;
+    }' '    }' "$RUST"
 
 echo "== C#: engine"
 run_mutation "EscapeTemplate never quotes" engine/Commands.cs \
