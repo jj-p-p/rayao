@@ -8,7 +8,13 @@ import { findAlbumByFolder, sortTracks, toWebampTracks, trackForUrl } from "./li
 import { LibraryPane } from "./LibraryPane.tsx";
 import { LyricsPane } from "./LyricsPane.tsx";
 import { browserHttp, LyricsResolver, realClock } from "./lyrics.ts";
-import { webampHost } from "./webampHost.ts";
+import { clampVolume, webampHost } from "./webampHost.ts";
+import { Transport } from "./Transport.tsx";
+import { NowPlaying } from "./NowPlaying.tsx";
+import { QueuePane } from "./queue/QueuePane.tsx";
+import type { M3uEntry } from "./queue/m3u.ts";
+import { useShortcuts, type ShortcutAction } from "./shortcuts.ts";
+import type { WebampTrack } from "./library.ts";
 import type { Album, LibraryIndex, LibraryProgress, Track } from "./types.ts";
 
 interface Props {
@@ -33,6 +39,7 @@ export function PlayerView({ visible, settings, pendingFolder, onPendingHandled,
   const [current, setCurrent] = useState<Track | null>(null);
   const [mounted, setMounted] = useState(webampHost.ready);
   const [milkdrop, setMilkdrop] = useState(webampHost.isMilkdropOpen());
+  const [muted, setMuted] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const indexRef = useRef(index);
   indexRef.current = index;
@@ -167,10 +174,60 @@ export function PlayerView({ visible, settings, pendingFolder, onPendingHandled,
     webampHost.setDesktopVisible(visible);
   }, [mounted, visible]);
 
-  // Volume: applied on mount and persisted in settings.
+  // Volume: applied on mount and persisted in settings; mute is session-only.
   useEffect(() => {
-    if (mounted) webampHost.setVolume(settings.volume);
-  }, [mounted, settings.volume]);
+    if (mounted) webampHost.setVolume(muted ? 0 : settings.volume);
+  }, [mounted, settings.volume, muted]);
+
+  const currentAlbum = useMemo(() => {
+    if (!current || !index) return null;
+    return index.albums.find((a) => a.tracks.some((t) => t.path === current.path)) ?? null;
+  }, [current, index]);
+
+  // A playlist file names paths; known ones keep their library metadata.
+  const loadEntries = useCallback((entries: M3uEntry[]) => {
+    const byPath = new Map<string, Track>();
+    for (const a of indexRef.current?.albums ?? []) for (const t of a.tracks) byPath.set(t.path.toLowerCase(), t);
+    const tracks: WebampTrack[] = entries.map((e) => {
+      const known = byPath.get(e.path.toLowerCase());
+      if (known) return toWebampTracks([known], convertFileSrc)[0];
+      return { url: convertFileSrc(e.path), duration: e.duration ?? 0, metaData: { artist: e.artist ?? "", title: e.title ?? e.path.split(/[\\/]/).pop() ?? e.path } };
+    });
+    webampHost.setTracksToPlay(tracks);
+  }, []);
+
+  const onShortcut = useCallback(
+    (a: ShortcutAction) => {
+      switch (a.type) {
+        case "play-pause":
+          if (webampHost.status() === "PLAYING") webampHost.pause();
+          else webampHost.play();
+          break;
+        case "seek":
+          webampHost.seekBy(a.seconds);
+          break;
+        case "track":
+          if (a.delta > 0) webampHost.next();
+          else webampHost.previous();
+          break;
+        case "volume":
+          setMuted(false);
+          onSettings({ volume: clampVolume(settings.volume + a.delta) });
+          break;
+        case "mute":
+          setMuted((m) => !m);
+          break;
+        case "toggle-lyrics":
+          onSettings({ showLyrics: !settings.showLyrics });
+          break;
+        case "toggle-queue":
+          onSettings({ showQueue: !settings.showQueue });
+          break;
+      }
+    },
+    [onSettings, settings.volume, settings.showLyrics, settings.showQueue],
+  );
+  useShortcuts(visible && mounted, onShortcut);
 
   const playAlbum = useCallback((album: Album, from?: Track) => {
     const tracks = sortTracks(album.tracks);
@@ -287,6 +344,17 @@ export function PlayerView({ visible, settings, pendingFolder, onPendingHandled,
             </span>
           ) : null}
         </div>
+        <Transport
+          active={visible && mounted}
+          current={current}
+          volume={settings.volume}
+          muted={muted}
+          onVolume={(v) => {
+            setMuted(false);
+            onSettings({ volume: v });
+          }}
+          onMute={() => setMuted((m) => !m)}
+        />
         <div ref={stageRef} className="webamp-stage">
           {!mounted ? (
             <div className="stage-loading">
@@ -300,8 +368,12 @@ export function PlayerView({ visible, settings, pendingFolder, onPendingHandled,
             {error}
           </p>
         ) : null}
+        {settings.showQueue ? <QueuePane active={visible && mounted} onLoadPaths={loadEntries} /> : null}
       </section>
 
+      <div className="side">
+        {settings.showNowPlaying ? <NowPlaying track={current} album={currentAlbum} onGoToAlbum={(a) => setSelectedAlbumId(a.id)} /> : null}
+        {settings.showLyrics ? (
       <LyricsPane
         track={current}
         resolver={resolver}
@@ -311,6 +383,8 @@ export function PlayerView({ visible, settings, pendingFolder, onPendingHandled,
         onSaveLrc={(t, lrc) => playerApi.saveLrc(t.path, lrc)}
         onSeek={seekTo}
       />
+        ) : null}
+      </div>
     </div>
   );
 }

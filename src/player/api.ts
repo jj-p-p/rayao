@@ -15,6 +15,9 @@ export const playerApi = {
   /** Binary transfer (tauri::ipc::Response on the Rust side): no JSON array of numbers. */
   readSkin: (path: string) => invoke<ArrayBuffer>("read_skin_file", { path }),
   saveLrc: (path: string, lrc: string) => invoke<void>("save_lrc_next_to_track", { path, lrc }),
+  /** `overwrite` is only sent true after the user confirmed replacing an existing list. */
+  playlistWrite: (path: string, text: string, overwrite: boolean) => invoke<void>("playlist_write", { path, text, overwrite }),
+  playlistRead: (path: string) => invoke<string>("playlist_read", { path }),
 };
 
 export function onLibraryProgress(handler: (p: LibraryProgress) => void): Promise<UnlistenFn> {

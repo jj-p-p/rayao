@@ -33,6 +33,9 @@ export interface Settings {
   recentSkins: string[];
   /** Playback volume, 0..100. */
   volume: number;
+  showQueue: boolean;
+  showNowPlaying: boolean;
+  showLyrics: boolean;
 }
 
 export type UiMode = "rip" | "listen";
@@ -64,6 +67,9 @@ export const DEFAULT_SETTINGS: Settings = {
   webampScale: 1,
   recentSkins: [],
   volume: 75,
+  showQueue: true,
+  showNowPlaying: true,
+  showLyrics: true,
 };
 
 export const SPEED_PRESETS: { value: number; label: string; hint: string }[] = [

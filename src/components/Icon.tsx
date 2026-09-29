@@ -25,6 +25,14 @@ export type IconName =
   | "eject"
   | "plus"
   | "headphones"
+  | "prev"
+  | "next"
+  | "shuffle"
+  | "repeat"
+  | "queue"
+  | "save"
+  | "mute"
+  | "volume"
   | "spinner";
 
 interface Props {
@@ -64,6 +72,64 @@ const paths: Record<IconName, React.ReactNode> = {
     </>
   ),
   stop: <rect x="6" y="6" width="12" height="12" rx="1.5" />,
+  prev: (
+    <>
+      <path d="M6 5v14" />
+      <path d="M18 5L8 12l10 7z" />
+    </>
+  ),
+  next: (
+    <>
+      <path d="M18 5v14" />
+      <path d="M6 5l10 7-10 7z" />
+    </>
+  ),
+  shuffle: (
+    <>
+      <path d="M3 7h3.5c1.6 0 3 .8 3.9 2.1l3.2 5.8A4.5 4.5 0 0 0 17.5 17H21" />
+      <path d="M3 17h3.5c1.6 0 3-.8 3.9-2.1" />
+      <path d="M13.6 9.1A4.5 4.5 0 0 1 17.5 7H21" />
+      <path d="M18 4l3 3-3 3" />
+      <path d="M18 14l3 3-3 3" />
+    </>
+  ),
+  repeat: (
+    <>
+      <path d="M17 2l4 4-4 4" />
+      <path d="M3 11V9a4 4 0 0 1 4-4h14" />
+      <path d="M7 22l-4-4 4-4" />
+      <path d="M21 13v2a4 4 0 0 1-4 4H3" />
+    </>
+  ),
+  queue: (
+    <>
+      <path d="M4 6h12" />
+      <path d="M4 12h12" />
+      <path d="M4 18h8" />
+      <path d="M17 15l4 3-4 3z" />
+    </>
+  ),
+  save: (
+    <>
+      <path d="M5 3h11l3 3v15H5z" />
+      <path d="M8 3v6h8V3" />
+      <rect x="8" y="14" width="8" height="7" />
+    </>
+  ),
+  mute: (
+    <>
+      <path d="M4 10v4h4l5 4V6L8 10z" />
+      <path d="M16 9l5 6" />
+      <path d="M21 9l-5 6" />
+    </>
+  ),
+  volume: (
+    <>
+      <path d="M4 10v4h4l5 4V6L8 10z" />
+      <path d="M16.5 8.5a5 5 0 0 1 0 7" />
+      <path d="M19.5 5.5a9 9 0 0 1 0 13" />
+    </>
+  ),
   check: <path d="M5 12.5l4.5 4.5L19 7.5" />,
   alert: (
     <>

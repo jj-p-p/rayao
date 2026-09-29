@@ -1475,3 +1475,176 @@ details.adv summary {
   width: 110px;
   accent-color: var(--accent);
 }
+
+/* ---------------------------------------------------------- transporte */
+.transport {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex-wrap: wrap;
+}
+.transport .time {
+  min-width: 3.2em;
+  text-align: center;
+}
+.transport .seek {
+  flex: 1;
+  min-width: 120px;
+  height: 10px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ink) 12%, transparent);
+  position: relative;
+  cursor: pointer;
+  overflow: hidden;
+}
+.transport .seek-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: var(--accent);
+  border-radius: 999px;
+}
+.transport .volume-range {
+  width: 100px;
+  accent-color: var(--accent);
+}
+.btn.icon.primary {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+/* ---------------------------------------------------------- cola */
+.queue {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  max-height: 38%;
+  min-height: 0;
+}
+.queue-head {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+.queue-head h3 {
+  margin: 0;
+}
+.queue-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  min-height: 0;
+}
+.queue-list li {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  border-radius: 8px;
+}
+.queue-list li.current {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+}
+.queue-list li.current .t {
+  color: var(--accent);
+  font-weight: 600;
+}
+.queue-main {
+  all: unset;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex: 1;
+  min-width: 0;
+  padding: 0.3rem 0.5rem;
+  cursor: default;
+}
+.queue-main .grow {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.queue-main .n {
+  width: 1.6em;
+  text-align: right;
+}
+.queue-actions {
+  display: inline-flex;
+  gap: 0;
+  opacity: 0.35;
+}
+.queue-list li:hover .queue-actions,
+.queue-list li:focus-within .queue-actions {
+  opacity: 1;
+}
+
+/* ---------------------------------------------------------- sonando ahora */
+.side {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  min-height: 0;
+}
+.side > .lyrics {
+  flex: 1;
+  min-height: 0;
+}
+.now-playing {
+  display: flex;
+  gap: 0.75rem;
+  align-items: flex-start;
+}
+.now-playing.empty {
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  color: var(--ink-3);
+}
+.now-playing .cover {
+  width: 96px;
+  height: 96px;
+  border-radius: 10px;
+  object-fit: cover;
+  flex: 0 0 auto;
+  background: var(--bg-2);
+}
+.now-playing .cover.placeholder {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ink-3);
+}
+.now-playing .meta {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+.now-playing .meta h3,
+.now-playing .meta p {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.now-playing .artist {
+  color: var(--ink-2);
+}
+.shortcut-help {
+  margin: 0.25rem 0 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 0.25rem;
+}
+.shortcut-help kbd {
+  display: inline-block;
+  min-width: 2em;
+  padding: 0 0.35em;
+  border: 1px solid var(--line);
+  border-bottom-width: 2px;
+  border-radius: 5px;
+  background: var(--bg-2);
+  margin-right: 0.3em;
+}

@@ -9,6 +9,7 @@
 pub mod flac;
 pub mod library;
 pub mod lyrics_cache;
+pub mod playlists;
 
 use library::{EmbeddedLyrics, LibraryIndex, ScanProgress};
 use lyrics_cache::LyricsCache;
@@ -610,6 +611,16 @@ fn save_lrc_next_to_track(path: String, lrc: String) -> Result<()> {
     Ok(())
 }
 
+#[tauri::command]
+fn playlist_write(path: String, text: String, overwrite: bool) -> Result<()> {
+    playlists::write_playlist(Path::new(&path), &text, overwrite).map_err(|e| AppError::Msg(e.to_string()))
+}
+
+#[tauri::command]
+fn playlist_read(path: String) -> Result<String> {
+    playlists::read_playlist(Path::new(&path)).map_err(|e| AppError::Msg(e.to_string()))
+}
+
 fn lrc_path_for(track: &Path) -> PathBuf {
     track.with_extension("lrc")
 }
@@ -878,6 +889,8 @@ pub fn run() {
             lyrics_cache_set,
             read_skin_file,
             save_lrc_next_to_track,
+            playlist_write,
+            playlist_read,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Rayao")

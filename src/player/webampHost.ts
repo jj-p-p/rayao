@@ -7,6 +7,7 @@
 
 import type Webamp from "webamp/butterchurn";
 import type { WebampTrack } from "./library.ts";
+import type { PlaylistTrackLike } from "./queue/queue.ts";
 
 export type MediaStatus = "PLAYING" | "STOPPED" | "PAUSED";
 
@@ -147,6 +148,78 @@ export class WebampHost {
   /** 0..100 */
   setVolume(volume: number) {
     this.webamp?.setVolume(clampVolume(volume));
+  }
+
+  stop() {
+    this.webamp?.stop();
+  }
+
+  seekBy(seconds: number) {
+    if (!this.webamp) return;
+    if (seconds >= 0) this.webamp.seekForward(seconds);
+    else this.webamp.seekBackward(-seconds);
+  }
+
+  isShuffle(): boolean {
+    return this.webamp?.isShuffleEnabled() ?? false;
+  }
+
+  toggleShuffle() {
+    this.webamp?.toggleShuffle();
+  }
+
+  isRepeat(): boolean {
+    return this.webamp?.isRepeatEnabled() ?? false;
+  }
+
+  toggleRepeat() {
+    this.webamp?.toggleRepeat();
+  }
+
+  /** Zero-based index in the current playlist order. */
+  setCurrentTrack(index: number) {
+    this.webamp?.setCurrentTrack(index);
+  }
+
+  playlist(): PlaylistTrackLike[] {
+    return this.webamp ? (this.webamp.getPlaylistTracks() as unknown as PlaylistTrackLike[]) : [];
+  }
+
+  /** Id of the track Webamp considers current, or null. */
+  currentTrackId(): number | null {
+    return this.state()?.playlist?.currentTrack ?? null;
+  }
+
+  /**
+   * Queue edits. Webamp's public API only appends or replaces, so these use the
+   * store actions its own playlist window dispatches; the playing track is not
+   * interrupted by any of them.
+   */
+  removeTracks(ids: number[]) {
+    if (ids.length) this.dispatch({ type: "REMOVE_TRACKS", ids });
+  }
+
+  setTrackOrder(ids: number[]) {
+    this.dispatch({ type: "SET_TRACK_ORDER", trackOrder: ids });
+  }
+
+  clearPlaylist() {
+    this.dispatch({ type: "REMOVE_ALL_TRACKS" });
+  }
+
+  /** Runs `cb` whenever Webamp's state changes; returns the unsubscribe. */
+  subscribe(cb: () => void): () => void {
+    const store = this.webamp?.store as { subscribe?: (cb: () => void) => () => void } | undefined;
+    return store?.subscribe ? store.subscribe(cb) : () => {};
+  }
+
+  private dispatch(action: unknown) {
+    (this.webamp?.store as { dispatch?: (a: unknown) => void } | undefined)?.dispatch?.(action);
+  }
+
+  private state(): { playlist?: { currentTrack: number | null } } | null {
+    const store = this.webamp?.store as { getState?: () => unknown } | undefined;
+    return store?.getState ? (store.getState() as { playlist?: { currentTrack: number | null } }) : null;
   }
 
   onTrackChange(cb: (t: TrackChange) => void): () => void {
