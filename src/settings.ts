@@ -30,7 +30,8 @@ export interface Settings {
   milkdropOnStart: boolean;
   useLrclib: boolean;
   webampScale: 1 | 2;
-  recentSkins: string[];
+  /** Installed skin file applied when the player mounts; null = Webamp's classic skin. */
+  defaultSkin: string | null;
   /** Playback volume, 0..100. */
   volume: number;
   /** Album without EQ profile: apply the global profile or leave the EQ as it is. */
@@ -67,7 +68,7 @@ export const DEFAULT_SETTINGS: Settings = {
   milkdropOnStart: false,
   useLrclib: false,
   webampScale: 1,
-  recentSkins: [],
+  defaultSkin: null,
   volume: 75,
   eqFallback: "leave",
   showQueue: true,
@@ -118,14 +119,11 @@ const VALIDATORS: Partial<Record<keyof Settings, (v: unknown) => boolean>> = {
   style: (v) => v === "tracks" || v === "image",
   uiMode: (v) => v === "rip" || v === "listen",
   webampScale: (v) => v === 1 || v === 2,
-  recentSkins: isStringArray,
+  defaultSkin: (v) => v === null || (typeof v === "string" && v.trim() !== "" && !/[\\/]/.test(v)),
   volume: (v) => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 100,
   eqFallback: (v) => v === "global" || v === "leave",
 };
 
-function isStringArray(v: unknown): boolean {
-  return Array.isArray(v) && v.every((x) => typeof x === "string" && x.trim() !== "");
-}
 
 export function mergeSettings(raw: unknown, musicDir: string): Settings {
   const base: Settings = { ...DEFAULT_SETTINGS, outDir: musicDir };
@@ -134,7 +132,9 @@ export function mergeSettings(raw: unknown, musicDir: string): Settings {
   const out: Settings = { ...base };
   for (const key of Object.keys(DEFAULT_SETTINGS) as (keyof Settings)[]) {
     const v = r[key];
-    if (v === undefined || v === null || typeof v !== typeof DEFAULT_SETTINGS[key]) continue;
+    if (v === undefined) continue;
+    const nullable = DEFAULT_SETTINGS[key] === null;
+    if (v === null ? !nullable : nullable ? typeof v !== "string" : typeof v !== typeof DEFAULT_SETTINGS[key]) continue;
     const validate = VALIDATORS[key];
     if (validate && !validate(v)) continue;
     (out as unknown as Record<string, unknown>)[key] = v;

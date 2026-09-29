@@ -11,6 +11,7 @@ pub mod flac;
 pub mod library;
 pub mod lyrics_cache;
 pub mod playlists;
+pub mod skins;
 
 use library::{EmbeddedLyrics, LibraryIndex, ScanProgress};
 use lyrics_cache::LyricsCache;
@@ -56,6 +57,8 @@ pub struct AppState {
     /// Folders currently opened in the asset:// scope, so removing a library
     /// root can revoke exactly what was granted (the scope has no listing API).
     allowed_roots: Mutex<BTreeSet<String>>,
+    /// Installed Winamp skins (ADR-0008).
+    skins: skins::SkinStore,
 }
 
 #[derive(Debug, Clone)]
@@ -623,6 +626,65 @@ fn read_skin_file(path: String) -> Result<tauri::ipc::Response> {
     Ok(tauri::ipc::Response::new(read_skin_bytes(Path::new(&path))?))
 }
 
+// ------------------------------------------------------------ skins (ADR-0008)
+
+fn skin_err(e: skins::SkinError) -> AppError {
+    AppError::Msg(e.to_string())
+}
+
+#[tauri::command]
+fn skins_list(state: State<AppState>) -> Vec<skins::SkinInfo> {
+    state.skins.list()
+}
+
+#[tauri::command]
+fn skins_trash_list(state: State<AppState>) -> Vec<skins::SkinInfo> {
+    state.skins.list_trash()
+}
+
+/// The skin arrives as the raw request body (the UI downloaded it with fetch);
+/// `name` and `md5` travel as percent-encoded headers.
+#[tauri::command]
+fn skins_save(state: State<AppState>, request: tauri::ipc::Request<'_>) -> Result<skins::SkinInfo> {
+    let headers = request.headers();
+    let name = headers
+        .get("name")
+        .and_then(|v| v.to_str().ok())
+        .map(skins::percent_decode)
+        .unwrap_or_default();
+    let md5 = headers.get("md5").and_then(|v| v.to_str().ok()).map(|s| s.to_string());
+    let bytes = match request.body() {
+        tauri::ipc::InvokeBody::Raw(b) => b.as_slice(),
+        _ => return Err(AppError::Msg("La skin debe enviarse como cuerpo binario.".into())),
+    };
+    state.skins.save_bytes(&name, md5.as_deref(), bytes).map_err(skin_err)
+}
+
+#[tauri::command]
+fn skins_import(state: State<AppState>, path: String) -> Result<skins::SkinInfo> {
+    state.skins.import(Path::new(&path)).map_err(skin_err)
+}
+
+#[tauri::command]
+fn skins_read(state: State<AppState>, file: String) -> Result<tauri::ipc::Response> {
+    Ok(tauri::ipc::Response::new(state.skins.read(&file).map_err(skin_err)?))
+}
+
+#[tauri::command]
+fn skins_trash(state: State<AppState>, file: String) -> Result<()> {
+    state.skins.trash(&file).map_err(skin_err)
+}
+
+#[tauri::command]
+fn skins_restore(state: State<AppState>, file: String) -> Result<skins::SkinInfo> {
+    state.skins.restore(&file).map_err(skin_err)
+}
+
+#[tauri::command]
+fn skins_empty_trash(state: State<AppState>) -> Result<usize> {
+    state.skins.empty_trash().map_err(skin_err)
+}
+
 /// Writes `<track>.lrc` beside the audio file. Never overwrites: an existing
 /// file is the user's, not ours.
 #[tauri::command]
@@ -890,6 +952,7 @@ pub fn run() {
                 lyrics,
                 lyrics_save_pending: AtomicBool::new(false),
                 allowed_roots: Mutex::new(BTreeSet::new()),
+                skins: skins::SkinStore::new(data_dir.join("skins")),
             });
             // The library folders and the cover cache must be reachable through
             // asset:// from the first frame.
@@ -918,6 +981,14 @@ pub fn run() {
             lyrics_cache_get,
             lyrics_cache_set,
             read_skin_file,
+            skins_list,
+            skins_trash_list,
+            skins_save,
+            skins_import,
+            skins_read,
+            skins_trash,
+            skins_restore,
+            skins_empty_trash,
             save_lrc_next_to_track,
             eq_profiles_get,
             eq_profiles_set,

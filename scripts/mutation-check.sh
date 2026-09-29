@@ -10,7 +10,7 @@
 set -u
 cd "$(dirname "$0")/.."
 
-for f in src-tauri/src/lib.rs engine/Commands.cs engine/Session.cs engine/Protocol.cs engine/Tagger.cs src/state.ts src/template.ts src/settings.ts src/player/lrc.ts src/player/lyrics.ts src/player/library.ts src/player/webampHost.ts src/player/queue/queue.ts src/player/queue/m3u.ts src/player/shortcuts.ts src/player/format.ts src-tauri/src/flac.rs src-tauri/src/library.rs src-tauri/src/lyrics_cache.rs; do
+for f in src-tauri/src/lib.rs engine/Commands.cs engine/Session.cs engine/Protocol.cs engine/Tagger.cs src/state.ts src/template.ts src/settings.ts src/player/lrc.ts src/player/lyrics.ts src/player/library.ts src/player/webampHost.ts src/player/queue/queue.ts src/player/queue/m3u.ts src/player/shortcuts.ts src/player/format.ts src-tauri/src/flac.rs src-tauri/src/library.rs src-tauri/src/lyrics_cache.rs src-tauri/src/skins.rs src/player/skins/museum.ts src/player/skins/SkinGallery.tsx; do
   if ! git diff --quiet -- "$f"; then
     echo "Working tree has uncommitted changes in $f; commit or stash first." >&2
     exit 2
@@ -359,6 +359,51 @@ run_mutation "shortcutFor allows alt modifier" src/player/shortcuts.ts \
   'if (ev.altKey || ev.metaKey) return null;' 'if (ev.metaKey) return null;' "$PLAYER"
 run_mutation "formatFormat mislabels stereo" src/player/format.ts \
   'const ch = t.channels === 1 ? "mono" : t.channels === 2 ? "estéreo" : t.channels > 2 ? t.channels + " canales" : null;' 'const ch = t.channels === 1 ? "mono" : t.channels === 2 ? "mono" : t.channels > 2 ? t.channels + " canales" : null;' "$PLAYER"
+echo "== TypeScript: src/player/skins (museo, galería)"
+run_mutation "buildSearchQuery ignores the result cap" src/player/skins/museum.ts \
+  'variables: { query: text.trim(), first: clampFirst(first), offset: Math.max(0, Math.floor(offset)) },' \
+  'variables: { query: text.trim(), first: first, offset: Math.max(0, Math.floor(offset)) },' "$PLAYER"
+run_mutation "mapSkin accepts any md5" src/player/skins/museum.ts \
+  'if (!isMd5(r.md5)) return null;' 'if (typeof r.md5 !== "string") return null;' "$PLAYER"
+run_mutation "mapResponse keeps duplicates" src/player/skins/museum.ts \
+  'if (m && !seen.has(m.md5)) {' 'if (m) {' "$PLAYER"
+run_mutation "mapResponse swallows GraphQL errors" src/player/skins/museum.ts \
+  'if (errors && errors.length > 0) throw new Error(errors.map((e) => e.message ?? "error").join("; "));' \
+  'if (false) throw new Error("x");' "$PLAYER"
+run_mutation "filterNsfw never hides" src/player/skins/museum.ts \
+  'return showNsfw ? skins : skins.filter((s) => !s.nsfw);' 'return skins;' "$PLAYER"
+run_mutation "nextAllowedAt drops the minimum gap" src/player/skins/museum.ts \
+  'return Math.max(now, lastStartedAt + MIN_GAP_MS);' 'return now;' "$PLAYER"
+run_mutation "acceptableSize ignores the limit" src/player/skins/museum.ts \
+  'return Number.isFinite(n) && n > 0 && n <= MAX_SKIN_BYTES;' 'return Number.isFinite(n) && n > 0;' "$PLAYER"
+run_mutation "museum client never waits between requests" src/player/skins/museum.ts \
+  'if (wait > 0) await sleep(wait);' 'if (false) await sleep(wait);' "$PLAYER"
+run_mutation "museum download accepts any HTTP status" src/player/skins/museum.ts \
+  'if (!res.ok) throw new Error(`El museo respondió ${res.status}`);' 'if (false) throw new Error("x");' "$PLAYER"
+run_mutation "defaultSkin validator allows path separators" src/settings.ts \
+  'defaultSkin: (v) => v === null || (typeof v === "string" && v.trim() !== "" && !/[\\/]/.test(v)),' \
+  'defaultSkin: (v) => v === null || (typeof v === "string" && v.trim() !== ""),' "$PLAYER"
+run_mutation "formatSize reports bytes as MB" src/player/skins/museum.ts \
+  'if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;' 'if (false) return "";' "$PLAYER"
+
+echo "== Rust: skins store (skins.rs)"
+run_mutation "skin store accepts non-ZIP bytes" src-tauri/src/skins.rs \
+  'if !looks_like_zip(bytes) {' 'if false {' "$RUST"
+run_mutation "skin store overwrites existing files" src-tauri/src/skins.rs \
+  '    if !dir.join(file).exists() {
+        return file.to_string();
+    }' '    if true {
+        return file.to_string();
+    }' "$RUST"
+run_mutation "skin store lets names escape the folder" src-tauri/src/skins.rs \
+  'if file.is_empty() || file.contains('"'"'/'"'"') || file.contains('"'"'\\'"'"') || file.contains("..") {' 'if file.is_empty() {' "$RUST"
+run_mutation "sanitize keeps leading dots" src-tauri/src/skins.rs \
+  'let keep = c.is_alphanumeric() || (c == '"'"'.'"'"' && prev_alnum) || c == '"'"'-'"'"' || c == '"'"'_'"'"' || c == '"'"' '"'"';' \
+  'let keep = c.is_alphanumeric() || c == '"'"'.'"'"' || c == '"'"'-'"'"' || c == '"'"'_'"'"' || c == '"'"' '"'"';' "$RUST"
+run_mutation "trash deletes instead of moving" src-tauri/src/skins.rs \
+  'std::fs::rename(&from, &target)?;' 'std::fs::remove_file(&from)?;' "$RUST"
+run_mutation "percent_decode ignores escapes" src-tauri/src/skins.rs \
+  'if let Ok(v) = u8::from_str_radix(hex, 16) {' 'if let Ok(v) = u8::from_str_radix("zz", 16) {' "$RUST"
 
 echo
 echo "caught: $caught  survived: $survived"

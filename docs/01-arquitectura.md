@@ -173,3 +173,7 @@ Comandos del shell para el reproductor: `library_roots_get/set`, `library_scan`
 propio (`src-tauri/src/flac.rs`) que solo recorre los bloques de metadatos.
 Habilitar `protocol-asset` en tauri añade el crate `http-range` (rangos HTTP para el
 `<audio>`), verificado con `scripts/cargo-cooldown.py`.
+- `connect-src https://api.webamp.org https://r2.webampskins.org` e `img-src https://r2.webampskins.org`:
+  galería de skins (ADR-0008). La búsqueda va al GraphQL del Museo de Skins y las capturas y
+  archivos `.wsz` se descargan del CDN con `fetch`, solo cuando el usuario abre la pestaña Museo.
+
