@@ -1,0 +1,83 @@
+# Rayao: verificación manual con hardware
+
+Equipo de referencia: lectora externa USB hp HLDS DVDRW GUD1N (letra `I:`), Windows 11.
+Disco de prueba: The Strokes, First Impressions of Earth, con una esquina dañada.
+
+Antes de empezar: `RayaoEngine.exe` debe estar autorizado en el acceso controlado a
+carpetas de Defender (ver ADR-0004). Si no, todo falla con `IoctlFailed`.
+
+## 1. Detección de unidades
+
+Comando: `RayaoEngine.exe drives` desde `engine/bin/Release`.
+
+| Observar | Aprobado si |
+|---|---|
+| `letter` | `"I"`. |
+| `arName` | Nombre no vacío con fabricante y modelo. |
+| `offsetKnown` | `true`. Si es `false`, anotar el `arName` para buscar el offset a mano. |
+| `hasAudio` | `true` con el disco puesto; `false` sin disco. |
+| `toc.audioTracks` | Coincide con la contraportada del disco. |
+
+## 2. Consulta de bases y metadatos
+
+Comando: `RayaoEngine.exe lookup --drive I`.
+
+| Observar | Aprobado si |
+|---|---|
+| `accurateRip.found` | `true` para un disco comercial conocido. |
+| `ctdb.found` y `ctdb.total` | `true` y total mayor que 0. |
+| `ctdb.entries[].hasParity` | Al menos una entrada con paridad para poder reparar. |
+| `releases[0]` | Artista, álbum, año y títulos correctos; `coverThumb` presente. |
+| Tiempo total | Menos de 15 segundos con red normal. |
+
+## 3. Ripeo en modo seguro a 8x
+
+Desde la UI: modo Seguro, velocidad 8x, Test & Copy apagado, reparación automática
+encendida, envío a CTDB encendido, carpeta de salida en una ruta de prueba.
+
+| Observar | Aprobado si |
+|---|---|
+| Evento `speed` | `ok: true`. Si `false`, anotar `problem`; la lectora puede no soportar el comando. |
+| Ruido de la unidad | Baja velocidad audible. Si vibra o suena a golpes, detener y sacar el disco. |
+| Eventos `read` | Avanzan por pista; `pass` mayor que 0 aparece solo en zonas con errores. |
+| Archivos en la carpeta | Un `.flac` por pista, `.cue`, `.log`, `.accurip`, `folder.jpg`. |
+| Nombres | Siguen la plantilla `%artist%\[%year% - ]%album%\...`. |
+| `done.tracks[].arConfidence` | Mayor que 0 en pistas sin errores. |
+| `done.failedSectors` | 0 si el daño no alcanza los datos; mayor que 0 si sí. |
+
+## 4. Verificación
+
+| Observar | Aprobado si |
+|---|---|
+| `done.accurate` | `true` cuando todas las pistas coinciden con AccurateRip. |
+| `done.status` | Contiene `rip accurate` y el estado de CTDB. |
+| Log | Sección "AccurateRip summary" con confianza por pista. |
+| Tags del FLAC | `ACCURATERIPRESULT` y `CTDBTRACKCONFIDENCE` presentes (usar un lector de tags). |
+
+## 5. Reparación
+
+Solo aplica si el paso 3 dejó `failedSectors` mayor que 0 y `canRepair: true`.
+
+| Observar | Aprobado si |
+|---|---|
+| Evento `repair-entry` | `confidence` mayor que 0. |
+| Carpeta | Aparece `original (con errores)` con los archivos previos; los nuevos FLAC están en la raíz del álbum. |
+| `done.repaired` | `true`. |
+| `done.tracks[].arConfidence` | Mayor que 0 en las pistas reparadas. |
+| Escucha | La zona reparada se reproduce sin cortes ni chasquidos. |
+
+## 6. Detener y pausar
+
+| Acción | Aprobado si |
+|---|---|
+| Pausar durante el rip | Evento `progress` con "Paused"; la unidad deja de leer; reanuda al pulsar de nuevo. |
+| Detener | Evento `stopped`; el proceso del motor termina; la unidad queda libre para `lookup`. |
+
+## 7. Casos negativos
+
+| Caso | Aprobado si |
+|---|---|
+| Sin disco | `drives` devuelve `hasDisc: false` sin error fatal; la UI muestra "sin disco". |
+| Disco de datos | `lookup` responde error "no tiene pistas de audio". |
+| Sin red | `lookup` responde con `accurateRip.found: false` y `ctdb.found: false`, y el rip sigue siendo posible. |
+| Defender bloqueando | La UI muestra la pantalla de guía con el comando exacto. |

@@ -1,0 +1,59 @@
+# Rayao
+
+Ripea tus CDs de audio en calidad bit-perfect, con verificación contra AccurateRip y
+CUETools DB y reparación de sectores dañados usando la paridad que otros usuarios ya
+compartieron. Pensado para discos rayados y con daño físico.
+
+Documentación: `docs/00-vision.md`, `docs/01-arquitectura.md`, `docs/02-plan.md`,
+decisiones en `docs/decisiones/`.
+
+## Requisitos
+
+- Windows 10 (1803 o superior) o Windows 11, 64 bits.
+- .NET Framework 4.7.2 o superior (incluido en Windows).
+- Microsoft Edge WebView2 (incluido en Windows 11; en Windows 10 lo instala el
+  instalador).
+- Una lectora de CD. Si tienes activo el "Acceso controlado a carpetas" de Defender,
+  debes autorizar `RayaoEngine.exe`; la app te guía en el primer arranque. Ver
+  `docs/decisiones/ADR-0004-defender-acceso-controlado.md`.
+
+## Compilar
+
+Herramientas: Rust estable, Node 24, pnpm 11, .NET SDK 8 o superior.
+
+```powershell
+pnpm install          # dependencias de la interfaz (politica en pnpm-workspace.yaml)
+pnpm engine           # compila el motor C# en engine/bin/Release
+pnpm tauri dev        # interfaz + shell en modo desarrollo
+pnpm tauri build      # instalador NSIS en src-tauri/target/release/bundle
+```
+
+El motor se puede probar solo:
+
+```powershell
+cd engine\bin\Release
+.\RayaoEngine.exe drives
+.\RayaoEngine.exe lookup --drive I
+```
+
+## Estructura
+
+```
+Rayao/
+  engine/          motor C# (.NET Framework 4.7.2) sobre las librerias de CUETools
+  vendor/cuetools/ CUETools 2.2.6 sin modificar, verificado por SHA-256
+  src-tauri/       shell Tauri v2 en Rust: lanza el motor y reenvia sus eventos
+  src/             interfaz React + Vite + TypeScript
+  docs/            vision, arquitectura, plan, verificacion manual y ADRs
+```
+
+## Licencia
+
+Rayao se publica bajo GNU GPL v3, porque enlaza y redistribuye las librerías de
+CUETools, que son GPL v3. El código de CUETools no se modifica.
+
+## Créditos
+
+- CUETools y CUETools DB, de Grigory Chudov: https://cue.tools
+- AccurateRip, de Illustrate: https://www.accuraterip.com
+- Metadatos: MusicBrainz y freedb, a través de CUETools DB.
