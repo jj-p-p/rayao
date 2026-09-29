@@ -85,15 +85,6 @@ export function SettingsDrawer({ open: isOpen, settings, musicDir, meta, onClose
     }
   }
 
-  async function addLibraryRoot() {
-    try {
-      const chosen = await open({ directory: true, multiple: false, title: "Carpeta de música" });
-      if (typeof chosen === "string" && chosen && !draft.libraryRoots.includes(chosen)) set({ libraryRoots: [...draft.libraryRoots, chosen] });
-    } catch {
-      // cancelado
-    }
-  }
-
   const base = draft.outDir || musicDir || "…";
 
   return (
@@ -262,27 +253,10 @@ export function SettingsDrawer({ open: isOpen, settings, musicDir, meta, onClose
                 </button>
               </div>
             </div>
-            <div className="field" style={{ marginTop: "0.75rem" }}>
-              <span className="label">Carpetas de la biblioteca</span>
-              <div className="roots">
-                {draft.libraryRoots.length === 0 ? <p className="help">Sin carpetas: se usará la carpeta de destino de los rips.</p> : null}
-                <ul>
-                  {draft.libraryRoots.map((r) => (
-                    <li key={r}>
-                      <span className="mono small grow" title={r}>
-                        {r}
-                      </span>
-                      <button className="btn icon ghost" onClick={() => set({ libraryRoots: draft.libraryRoots.filter((x) => x !== r) })} aria-label={"Quitar " + r}>
-                        <Icon name="x" size={14} />
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-                <button className="btn" onClick={addLibraryRoot}>
-                  <Icon name="folder" /> Agregar carpeta
-                </button>
-              </div>
-            </div>
+            <p className="help" style={{ marginTop: "0.75rem" }}>
+              Las carpetas de la biblioteca se administran en el panel Biblioteca del modo Escuchar,
+              que es quien las guarda.
+            </p>
             <div className="field" style={{ marginTop: "0.75rem" }}>
               <span className="label">Tamaño de la ventana de Winamp</span>
               <div className="segmented" role="group" aria-label="Tamaño de Winamp">

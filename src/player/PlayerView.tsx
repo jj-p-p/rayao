@@ -27,7 +27,8 @@ export function PlayerView({ visible, settings, pendingFolder, onPendingHandled,
   const [index, setIndex] = useState<LibraryIndex | null>(null);
   const [scanning, setScanning] = useState(false);
   const [progress, setProgress] = useState<LibraryProgress | null>(null);
-  const [roots, setRoots] = useState<string[]>(settings.libraryRoots);
+  // The backend owns the library roots (library.json); this is only a mirror for the pane.
+  const [roots, setRoots] = useState<string[]>([]);
   const [selectedAlbumId, setSelectedAlbumId] = useState<string | null>(null);
   const [current, setCurrent] = useState<Track | null>(null);
   const [mounted, setMounted] = useState(webampHost.ready);
@@ -75,15 +76,9 @@ export function PlayerView({ visible, settings, pendingFolder, onPendingHandled,
         const [idx, r] = await Promise.all([playerApi.get(), playerApi.rootsGet()]);
         if (cancelled) return;
         if (idx) setIndex(idx);
-        if (r.length > 0) setRoots(r);
-        else if (settings.libraryRoots.length > 0) {
-          await playerApi.rootsSet(settings.libraryRoots);
-        } else if (settings.outDir) {
-          // First run: the rip destination is the natural library root.
-          setRoots([settings.outDir]);
-          await playerApi.rootsSet([settings.outDir]);
-          onSettings({ libraryRoots: [settings.outDir] });
-        }
+        // On first run the backend answers with its defaults (the user's Music folder and
+        // the rip destination); afterwards it returns exactly what the user chose, even [].
+        setRoots(r);
       } catch (err) {
         if (!cancelled) setError(err instanceof Error ? err.message : String(err));
       }
@@ -109,11 +104,12 @@ export function PlayerView({ visible, settings, pendingFolder, onPendingHandled,
   }, []);
 
   async function changeRoots(next: string[]) {
+    const previous = roots;
     setRoots(next);
-    onSettings({ libraryRoots: next });
     try {
       await playerApi.rootsSet(next);
     } catch (err) {
+      setRoots(previous);
       setError(err instanceof Error ? err.message : String(err));
     }
   }
