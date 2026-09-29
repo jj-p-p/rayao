@@ -385,6 +385,17 @@ considera libres. El `LICENSE` del repo debe ser coherente con esto (revisar).
   web-sys) se bajan editando el lock y validando con `cargo fetch`. No se toma ningún
   lock de otro proyecto como referencia. Pendiente: evaluar `cargo deny` en una auditoría aparte.
 
+## 6.2 Adenda 2026-09-29: reproductor
+
+- `webamp` 2.3.1 (exacto): vetado en `vetado-reproductor-2026-09-28.md`; cero dependencias
+  transitivas, sin scripts, provenance SLSA. `pnpm audit`: sin vulnerabilidades.
+- Función `protocol-asset` de `tauri` (necesaria para reproducir archivos locales): añade un
+  único crate, `http-range` 0.1.5 (MIT, 2022, más de 19 millones de descargas, dependencia
+  declarada por Tauri para el manejo de `Range`). `scripts/cargo-cooldown.py`: el lock cumple.
+  Aceptar.
+- `CUETools.Ripper.SCSI.dll` ya no es el binario del release: se compila desde las fuentes del
+  tag v2.2.6 con el parche de ADR-0007 (`vendor/cuetools-src`). Ningún paquete NuGet restaurado.
+
 ## 7. Acciones recomendadas
 
 1. **Regenerar el lock npm con la política activa** (decisión del dueño: regenerar o

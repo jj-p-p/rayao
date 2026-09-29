@@ -6,6 +6,12 @@
 //! ones (rip, repair) as Tauri events, forwards stop/pause over stdin, and
 //! persists user settings.
 
+pub mod flac;
+pub mod library;
+pub mod lyrics_cache;
+
+use library::{EmbeddedLyrics, LibraryIndex, ScanProgress};
+use lyrics_cache::LyricsCache;
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -39,7 +45,24 @@ pub struct AppState {
     engine_dir: PathBuf,
     settings_path: PathBuf,
     active: Mutex<Option<ActiveJob>>,
+    /// Player library: saved roots, cached index, cover cache and lyrics cache.
+    library: LibraryPaths,
+    lyrics: Mutex<LyricsCache>,
 }
+
+#[derive(Debug, Clone)]
+pub struct LibraryPaths {
+    /// `<app config>/library.json`: the folders the user chose.
+    roots_file: PathBuf,
+    /// `<app local data>/library-index.json`: last scan result.
+    index_file: PathBuf,
+    /// `<app local data>/covers/`: one image per album.
+    covers_dir: PathBuf,
+    /// `<app local data>/lyrics-cache.json`.
+    lyrics_file: PathBuf,
+}
+
+pub const LIBRARY_PROGRESS_EVENT: &str = "rayao://library-progress";
 
 /// The streaming engine process currently running (rip or repair).
 struct ActiveJob {
@@ -320,6 +343,208 @@ fn save_settings(state: State<AppState>, settings: serde_json::Value) -> Result<
     Ok(())
 }
 
+// ------------------------------------------------------------ player library
+
+/// Roots the scan uses right now: the saved ones, or the defaults.
+fn current_roots(state: &AppState) -> Vec<String> {
+    let defaults = library::default_roots(
+        dirs::audio_dir(),
+        library::settings_out_dir(&state.settings_path),
+    );
+    library::load_roots(&state.library.roots_file, defaults)
+}
+
+/// Lets the webview stream files under the library roots through `asset://`.
+/// The scope is widened at runtime only for folders the user chose.
+fn allow_asset_roots(app: &AppHandle, roots: &[String]) {
+    let scope = app.asset_protocol_scope();
+    for root in roots {
+        if let Err(e) = scope.allow_directory(root, true) {
+            eprintln!("asset scope: no se pudo permitir {root}: {e}");
+        }
+    }
+}
+
+/// Normalizes user-provided roots: trims, drops trailing separators and
+/// empties. Existence is checked separately so this stays pure.
+fn clean_roots(roots: Vec<String>) -> Vec<String> {
+    roots
+        .into_iter()
+        .map(|r| r.trim().trim_end_matches(['\\', '/']).to_string())
+        .filter(|r| !r.is_empty())
+        .collect()
+}
+
+#[tauri::command]
+fn library_roots_get(state: State<AppState>) -> Vec<String> {
+    current_roots(&state)
+}
+
+#[tauri::command]
+fn library_roots_set(app: AppHandle, state: State<AppState>, roots: Vec<String>) -> Result<()> {
+    let cleaned = clean_roots(roots);
+    for r in &cleaned {
+        if !Path::new(r).is_dir() {
+            return Err(AppError::Msg(format!("La carpeta no existe: {r}")));
+        }
+    }
+    library::save_roots(&state.library.roots_file, &cleaned)?;
+    allow_asset_roots(&app, &current_roots(&state));
+    Ok(())
+}
+
+#[tauri::command]
+async fn library_scan(app: AppHandle, state: State<'_, AppState>) -> Result<LibraryIndex> {
+    let roots = current_roots(&state);
+    allow_asset_roots(&app, &roots);
+    let paths = state.library.clone();
+    let emitter = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let files = library::collect_flac_files(&roots);
+        let index = library::build_index(
+            &roots,
+            &files,
+            &paths.covers_dir,
+            |p| flac::read_file(p).ok(),
+            |progress: ScanProgress| {
+                let _ = emitter.emit(LIBRARY_PROGRESS_EVENT, progress);
+            },
+        );
+        library::save_index(&paths.index_file, &index)?;
+        Ok(index)
+    })
+    .await
+    .map_err(|e| AppError::Msg(format!("El escaneo se interrumpió: {e}")))?
+}
+
+#[tauri::command]
+fn library_get(state: State<AppState>) -> Option<LibraryIndex> {
+    library::load_index(&state.library.index_file)
+}
+
+#[tauri::command]
+fn track_lyrics_embedded(path: String) -> Result<Option<EmbeddedLyrics>> {
+    let meta = flac::read_file(Path::new(&path)).map_err(|e| AppError::Msg(e.to_string()))?;
+    Ok(library::embedded_lyrics(&meta))
+}
+
+#[tauri::command]
+fn lyrics_cache_get(state: State<AppState>, key: String) -> Option<String> {
+    state.lyrics.lock().unwrap().get(&key).map(|s| s.to_string())
+}
+
+#[tauri::command]
+fn lyrics_cache_set(state: State<AppState>, key: String, value: String) -> Result<()> {
+    let mut cache = state.lyrics.lock().unwrap();
+    cache.set(key, value, lyrics_cache::MAX_BYTES);
+    cache.save(&state.library.lyrics_file)?;
+    Ok(())
+}
+
+/// Largest skin archive the UI may load (classic .wsz files are a few hundred KB).
+const MAX_SKIN_BYTES: u64 = 20 * 1024 * 1024;
+
+/// Only Winamp skin archives may be read into the webview.
+fn is_skin_file(path: &Path) -> bool {
+    path.extension()
+        .map(|e| {
+            let e = e.to_string_lossy().to_ascii_lowercase();
+            e == "wsz" || e == "zip"
+        })
+        .unwrap_or(false)
+}
+
+#[tauri::command]
+fn read_skin_file(path: String) -> Result<Vec<u8>> {
+    let p = Path::new(&path);
+    if !is_skin_file(p) {
+        return Err(AppError::Msg("Solo se aceptan skins .wsz o .zip.".into()));
+    }
+    let size = std::fs::metadata(p)?.len();
+    if size > MAX_SKIN_BYTES {
+        return Err(AppError::Msg("La skin supera el máximo de 20 MB.".into()));
+    }
+    Ok(std::fs::read(p)?)
+}
+
+/// Writes `<track>.lrc` beside the audio file. Never overwrites: an existing
+/// file is the user's, not ours.
+#[tauri::command]
+fn save_lrc_next_to_track(path: String, lrc: String) -> Result<()> {
+    let target = lrc_path_for(Path::new(&path));
+    if target.exists() {
+        return Err(AppError::Msg(format!(
+            "Ya existe {} y no se sobrescribe.",
+            target
+                .file_name()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_default()
+        )));
+    }
+    std::fs::write(&target, lrc)?;
+    Ok(())
+}
+
+fn lrc_path_for(track: &Path) -> PathBuf {
+    track.with_extension("lrc")
+}
+
+#[cfg(test)]
+mod library_command_tests {
+    use super::*;
+
+    #[test]
+    fn clean_roots_trims_and_drops_empties() {
+        let out = clean_roots(vec!["  C:\\Music\\  ".into(), "".into(), "D:\\x/".into(), "   ".into()]);
+        assert_eq!(out, vec!["C:\\Music".to_string(), "D:\\x".to_string()]);
+    }
+
+    #[test]
+    fn only_skin_archives_are_readable() {
+        assert!(is_skin_file(Path::new("a.wsz")));
+        assert!(is_skin_file(Path::new("A.WSZ")));
+        assert!(is_skin_file(Path::new("skin.zip")));
+        assert!(!is_skin_file(Path::new("song.flac")));
+        assert!(!is_skin_file(Path::new("noext")));
+        assert!(!is_skin_file(Path::new("evil.wsz.exe")));
+    }
+
+    #[test]
+    fn lrc_sits_next_to_the_track_with_its_name() {
+        assert_eq!(
+            lrc_path_for(Path::new(r"C:\M\03. I Know It's Over.flac")),
+            PathBuf::from(r"C:\M\03. I Know It's Over.lrc")
+        );
+    }
+
+    #[test]
+    fn save_lrc_never_overwrites() {
+        let dir = std::env::temp_dir().join(format!("rayao-lrc-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let track = dir.join("t.flac");
+        std::fs::write(&track, "x").unwrap();
+        save_lrc_next_to_track(track.to_string_lossy().to_string(), "[00:01.00]a".into()).unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join("t.lrc")).unwrap(), "[00:01.00]a");
+        let err = save_lrc_next_to_track(track.to_string_lossy().to_string(), "otro".into()).unwrap_err();
+        assert!(err.to_string().contains("no se sobrescribe"));
+        assert_eq!(std::fs::read_to_string(dir.join("t.lrc")).unwrap(), "[00:01.00]a");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn read_skin_file_rejects_other_extensions_and_oversized_files() {
+        let dir = std::env::temp_dir().join(format!("rayao-skin-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let flac = dir.join("x.flac");
+        std::fs::write(&flac, "x").unwrap();
+        assert!(read_skin_file(flac.to_string_lossy().to_string()).is_err());
+        let skin = dir.join("s.wsz");
+        std::fs::write(&skin, b"PK..").unwrap();
+        assert_eq!(read_skin_file(skin.to_string_lossy().to_string()).unwrap(), b"PK..");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
 // ------------------------------------------------------------ one-shots
 
 #[tauri::command]
@@ -464,11 +689,35 @@ pub fn run() {
                 .app_config_dir()
                 .map(|d| d.join("settings.json"))
                 .unwrap_or_else(|_| PathBuf::from("rayao-settings.json"));
+            let config_dir = app
+                .path()
+                .app_config_dir()
+                .unwrap_or_else(|_| PathBuf::from("."));
+            let data_dir = app
+                .path()
+                .app_local_data_dir()
+                .unwrap_or_else(|_| PathBuf::from("."));
+            let library = LibraryPaths {
+                roots_file: config_dir.join("library.json"),
+                index_file: data_dir.join("library-index.json"),
+                covers_dir: data_dir.join("covers"),
+                lyrics_file: data_dir.join("lyrics-cache.json"),
+            };
+            let lyrics = Mutex::new(LyricsCache::load(&library.lyrics_file));
             app.manage(AppState {
                 engine_dir,
                 settings_path,
                 active: Mutex::new(None),
+                library,
+                lyrics,
             });
+            // The library folders and the cover cache must be reachable through
+            // asset:// from the first frame.
+            let state = app.state::<AppState>();
+            let mut roots = current_roots(&state);
+            let _ = std::fs::create_dir_all(&state.library.covers_dir);
+            roots.push(state.library.covers_dir.to_string_lossy().to_string());
+            allow_asset_roots(&handle, &roots);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -480,6 +729,15 @@ pub fn run() {
             start_rip,
             start_repair,
             rip_control,
+            library_roots_get,
+            library_roots_set,
+            library_scan,
+            library_get,
+            track_lyrics_embedded,
+            lyrics_cache_get,
+            lyrics_cache_set,
+            read_skin_file,
+            save_lrc_next_to_track,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Rayao");

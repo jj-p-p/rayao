@@ -147,3 +147,26 @@ El shell escribe `stop` o `pause` (alterna) en el stdin del motor, que llama a
   metadatos de CUETools.
 - **La app no debilita la seguridad del sistema.** El bloqueo de Defender se
   diagnostica y se guía, no se salta. Ver ADR-0004.
+
+## Reproductor: CSP y asset protocol
+
+El reproductor (Fase 5) necesita que el webview lea archivos locales y ejecute
+Milkdrop. Cada apertura del CSP en `tauri.conf.json` tiene un motivo concreto y no se
+amplía más de lo necesario:
+
+| Directiva | Valor añadido | Por qué |
+|---|---|---|
+| `assetProtocol.enable` + `scope` | `true`, `["$AUDIO/**"]` | Los FLAC se sirven al `<audio>` por `asset://` (`convertFileSrc`). El alcance inicial es la carpeta Música; al arrancar y al cambiar las carpetas de biblioteca, el shell amplía el alcance en tiempo de ejecución solo a esas carpetas y a la caché de carátulas (`allow_directory`). |
+| `media-src` | `'self' blob: asset: http://asset.localhost` | Reproducción de los archivos de la biblioteca; `blob:` para skins y audio cargados en memoria. |
+| `img-src` | `blob: asset: http://asset.localhost` | Carátulas cacheadas en app_local_data/covers y sprites de skins descomprimidos en memoria. |
+| `connect-src` | `blob: asset: http://asset.localhost https://lrclib.net` | `fetch` de archivos locales y el único proveedor de letras activo por defecto (ADR-0006). `blob:` porque Webamp 2.3.1 carga toda skin con `fetch(url)`, incluidas las que la UI entrega desde bytes leídos por `read_skin_file` como URL `blob:`. |
+| `script-src` | `'wasm-unsafe-eval'` | Butterchurn compila los presets Milkdrop a WebAssembly en tiempo de ejecución. No se agrega `'unsafe-eval'`. |
+| `worker-src` | `'self' blob:` | Workers del decodificador y del visualizador. |
+
+Comandos del shell para el reproductor: `library_roots_get/set`, `library_scan`
+(emite `rayao://library-progress`), `library_get`, `track_lyrics_embedded`,
+`lyrics_cache_get/set`, `read_skin_file` (solo `.wsz`/`.zip`, máximo 20 MB) y
+`save_lrc_next_to_track` (nunca sobrescribe). Los metadatos FLAC se leen con un parser
+propio (`src-tauri/src/flac.rs`) que solo recorre los bloques de metadatos.
+Habilitar `protocol-asset` en tauri añade el crate `http-range` (rangos HTTP para el
+`<audio>`), verificado con `scripts/cargo-cooldown.py`.
