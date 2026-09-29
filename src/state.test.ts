@@ -259,7 +259,14 @@ test("pause-toggle solo durante ripeo", () => {
 test("el log se recorta a MAX_LOG_LINES", () => {
   let s = readyState();
   s = reducer(s, { type: "rip-start", at: 0, testAndCopy: false });
-  for (let i = 0; i < 450; i++) s = reducer(s, { type: "engine", at: i, event: { ev: "status", text: "l" + i } });
+  for (let i = 0; i < 400; i++) s = reducer(s, { type: "engine", at: i, event: { ev: "status", text: "l" + i } });
+  eq(s.log.length, 400);
+  eq(s.log[0].text, "l0");
+  // Exactamente en el borde: la línea 401 expulsa a la primera; el máximo nunca se supera.
+  s = reducer(s, { type: "engine", at: 400, event: { ev: "status", text: "l400" } });
+  eq(s.log.length, 400);
+  eq(s.log[0].text, "l1");
+  for (let i = 401; i < 450; i++) s = reducer(s, { type: "engine", at: i, event: { ev: "status", text: "l" + i } });
   eq(s.log.length, 400);
   eq(s.log[0].text, "l50");
 });
@@ -325,6 +332,9 @@ test("verdict cubre los cuatro casos", () => {
   eq(verdict(base, dbs), "exact");
   eq(verdict({ ...base, repaired: true }, dbs), "repaired");
   eq(verdict({ ...base, accurate: false, failedSectors: 3 }, dbs), "errors");
+  // Un solo sector malo ya invalida la copia, aunque AccurateRip diga que coincide.
+  eq(verdict({ ...base, accurate: false, failedSectors: 1 }, dbs), "errors");
+  eq(verdict({ ...base, accurate: true, failedSectors: 1 }, dbs), "errors");
   const none = { ...dbs, accurateRip: { found: false, total: 0, status: "" }, ctdb: { found: false, total: 0, status: "" } };
   eq(verdict({ ...base, accurate: false }, none), "unverified");
   eq(verdict({ ...base, accurate: false }, dbs), "mismatch");
