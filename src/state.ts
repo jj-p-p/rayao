@@ -9,6 +9,7 @@ import type {
   LookupResult,
   MetaTrackDto,
   ReleaseDto,
+  RepairDone,
   RipDone,
   TrackResultDto,
 } from "./engine.ts";
@@ -129,26 +130,37 @@ function pickDrive(drives: DriveDto[], current: string | null): string | null {
   return drives.length > 0 ? drives[0].letter : null;
 }
 
-function mergeDone(previous: RipDone | null, incoming: Partial<RipDone> & { ev: "done" }): RipDone {
+/**
+ * Aplica el resultado de una reparación independiente sobre el resultado previo.
+ * Si no hay previo (reparación lanzada sobre un rip de otra sesión) se construye
+ * un RipDone mínimo coherente a partir de lo que trae el evento.
+ */
+function applyRepairDone(previous: RipDone | null, e: RepairDone): RipDone {
   const base: RipDone = previous ?? {
     ev: "done",
     status: "",
-    cuePath: "",
-    outDir: "",
+    cuePath: e.cuePath,
+    outDir: dirname(e.cuePath),
     failedSectors: 0,
     accurate: false,
+    ctdbAccurate: false,
     canRepair: false,
     repaired: false,
     elapsedSeconds: 0,
     tracks: [],
   };
-  const merged: RipDone = { ...base, ...incoming, ev: "done" };
-  if (incoming.tracks && incoming.tracks.length === 0 && base.tracks.length > 0) merged.tracks = base.tracks;
-  if (merged.repaired) {
+  const merged: RipDone = {
+    ...base,
+    repaired: e.repaired,
+    status: e.status,
+    repairStatus: e.repairStatus,
+    cuePath: e.cuePath || base.cuePath,
+    canRepair: false,
+  };
+  if (e.repaired) {
     merged.failedSectors = 0;
-    merged.canRepair = false;
-    merged.tracks = merged.tracks.map((t: TrackResultDto) => ({ ...t, failedSectors: 0 }));
-    if (!incoming.outDir && merged.cuePath) merged.outDir = dirname(merged.cuePath) || merged.outDir;
+    merged.tracks = (e.tracks.length > 0 ? e.tracks : base.tracks).map((t: TrackResultDto) => ({ ...t, failedSectors: 0 }));
+    merged.outDir = dirname(merged.cuePath) || base.outDir;
   }
   return merged;
 }
@@ -421,9 +433,23 @@ function applyEngineEvent(state: State, e: EngineEvent, at: number): State {
         }),
       };
 
-    case "done": {
-      const done = mergeDone(state.done, e);
-      return { ...state, phase: "done", done, paused: false, stopRequested: false };
+    case "done":
+      return { ...state, phase: "done", done: e, paused: false, stopRequested: false };
+
+    case "repair-done": {
+      const done = applyRepairDone(state.done, e);
+      return {
+        ...state,
+        phase: "done",
+        done,
+        paused: false,
+        stopRequested: false,
+        log: pushLog(state.log, {
+          at,
+          text: e.repaired ? "Reparación completada." : "No se pudo reparar." + (e.repairStatus ? " " + e.repairStatus : ""),
+          kind: "event",
+        }),
+      };
     }
 
     case "stopped":
@@ -526,11 +552,21 @@ export type Verdict = "exact" | "repaired" | "errors" | "unverified" | "mismatch
 export function verdict(done: RipDone, databases: State["databases"]): Verdict {
   if (done.repaired) return "repaired";
   if (done.failedSectors > 0) return "errors";
+  if (done.accurate || done.ctdbAccurate) return "exact";
   const arFound = databases?.accurateRip.found ?? done.tracks.some((t) => t.arTotal > 0);
   const ctdbFound = databases?.ctdb.found ?? done.tracks.some((t) => t.ctdbTotal > 0);
-  if (done.accurate) return "exact";
   if (!arFound && !ctdbFound) return "unverified";
   return "mismatch";
+}
+
+export type VerifiedBy = "ar" | "ctdb" | "both" | "none";
+
+/** Qué base confirmó la copia; solo tiene sentido con veredicto "exact". */
+export function verifiedBy(done: RipDone): VerifiedBy {
+  if (done.accurate && done.ctdbAccurate) return "both";
+  if (done.accurate) return "ar";
+  if (done.ctdbAccurate) return "ctdb";
+  return "none";
 }
 
 export function formatDuration(seconds: number): string {

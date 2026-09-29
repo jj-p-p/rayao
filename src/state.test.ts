@@ -12,6 +12,7 @@ import {
   etaSeconds,
   trackStatuses,
   verdict,
+  verifiedBy,
   formatDuration,
   dirname,
   type State,
@@ -187,6 +188,7 @@ test("eventos del motor: status, speed, read, done", () => {
     outDir: "C:\\M",
     failedSectors: 0,
     accurate: true,
+    ctdbAccurate: false,
     canRepair: false,
     repaired: false,
     elapsedSeconds: 300,
@@ -197,35 +199,81 @@ test("eventos del motor: status, speed, read, done", () => {
   eq(s.done?.accurate, true);
 });
 
-test("done parcial de reparación se fusiona con el resultado previo", () => {
+const doneWithErrors: RipDone = {
+  ev: "done",
+  status: "errores",
+  cuePath: "C:\\M\\a.cue",
+  outDir: "C:\\M",
+  failedSectors: 12,
+  accurate: false,
+  ctdbAccurate: false,
+  canRepair: true,
+  repaired: false,
+  elapsedSeconds: 300,
+  tracks: [{ number: 1, title: "t", arConfidence: 0, arTotal: 40, arCrc: "AA", ctdbConfidence: 0, ctdbTotal: 12, failedSectors: 12 }],
+};
+
+test("repair-done exitoso se fusiona con el resultado previo", () => {
   let s = readyState();
   s = reducer(s, { type: "rip-start", at: 0, testAndCopy: false });
-  const done: RipDone = {
-    ev: "done",
-    status: "errores",
-    cuePath: "C:\\M\\a.cue",
-    outDir: "C:\\M",
-    failedSectors: 12,
-    accurate: false,
-    canRepair: true,
-    repaired: false,
-    elapsedSeconds: 300,
-    tracks: [{ number: 1, title: "t", arConfidence: 0, arTotal: 40, arCrc: "AA", ctdbConfidence: 0, ctdbTotal: 12, failedSectors: 12 }],
-  };
-  s = reducer(s, { type: "engine", at: 1, event: done });
-  s = reducer(s, { type: "repair-start", at: 2, cuePath: done.cuePath });
+  s = reducer(s, { type: "engine", at: 1, event: doneWithErrors });
+  s = reducer(s, { type: "repair-start", at: 2, cuePath: doneWithErrors.cuePath });
   eq(s.phase, "repairing");
   s = reducer(s, {
     type: "engine",
     at: 3,
-    event: { ev: "done", repaired: true, status: "AR: rip accurate (40/40)", cuePath: "C:\\M\\a.cue", tracks: [] } as unknown as RipDone,
+    event: { ev: "repair-done", repaired: true, status: "AR: rip accurate (40/40)", cuePath: "C:\\M\\a.cue", canRepair: false, tracks: [] },
   });
   eq(s.phase, "done");
   eq(s.done?.repaired, true);
+  eq(s.done?.status, "AR: rip accurate (40/40)");
   eq(s.done?.failedSectors, 0);
   eq(s.done?.canRepair, false);
   eq(s.done?.tracks.length, 1, "conserva las pistas previas si la reparación no trae");
   eq(s.done?.tracks[0].failedSectors, 0);
+  eq(s.done?.outDir, "C:\\M");
+});
+
+test("repair-done fallido conserva errores, apaga canRepair y guarda el motivo", () => {
+  let s = readyState();
+  s = reducer(s, { type: "rip-start", at: 0, testAndCopy: false });
+  s = reducer(s, { type: "engine", at: 1, event: doneWithErrors });
+  s = reducer(s, { type: "repair-start", at: 2, cuePath: doneWithErrors.cuePath });
+  s = reducer(s, {
+    type: "engine",
+    at: 3,
+    event: { ev: "repair-done", repaired: false, status: "CTDB: no match", repairStatus: "sin paridad suficiente", cuePath: "C:\\M\\a.cue", canRepair: false, tracks: [] },
+  });
+  eq(s.phase, "done");
+  eq(s.done?.repaired, false);
+  eq(s.done?.canRepair, false, "no volver a ofrecer Reparar ahora");
+  eq(s.done?.repairStatus, "sin paridad suficiente");
+  eq(s.done?.failedSectors, 12, "los sectores con error siguen ahí");
+  eq(s.done?.tracks[0].failedSectors, 12);
+  eq(verdict(s.done!, s.databases), "errors");
+  assert(s.log.some((l) => l.text.includes("sin paridad suficiente")), "el motivo va al log");
+});
+
+test("repair-done sin resultado previo construye un RipDone coherente", () => {
+  let s = readyState();
+  s = reducer(s, { type: "repair-start", at: 0, cuePath: "D:\\rips\\x\\x.cue" });
+  s = reducer(s, {
+    type: "engine",
+    at: 1,
+    event: {
+      ev: "repair-done",
+      repaired: true,
+      status: "AR: rip accurate (5/5)",
+      cuePath: "D:\\rips\\x\\x.cue",
+      canRepair: false,
+      tracks: [{ number: 1, title: "t", arConfidence: 5, arTotal: 5, arCrc: "AA", ctdbConfidence: 0, ctdbTotal: 0, failedSectors: 0 }],
+    },
+  });
+  eq(s.phase, "done");
+  eq(s.done?.outDir, "D:\\rips\\x");
+  eq(s.done?.cuePath, "D:\\rips\\x\\x.cue");
+  eq(s.done?.tracks.length, 1);
+  eq(verdict(s.done!, s.databases), "repaired");
 });
 
 test("stopped vuelve a ready; error fija la fase error; engine-exit distinto de 0 es error", () => {
@@ -324,9 +372,9 @@ test("trackStatuses marca hecha, leyendo y pendiente", () => {
   eq(trackStatuses(s, 3), ["done", "reading", "pending"]);
 });
 
-test("verdict cubre los cuatro casos", () => {
+test("verdict cubre los cinco casos y ambas bases", () => {
   const base: RipDone = {
-    ev: "done", status: "", cuePath: "", outDir: "", failedSectors: 0, accurate: true, canRepair: false, repaired: false, elapsedSeconds: 0, tracks: [],
+    ev: "done", status: "", cuePath: "", outDir: "", failedSectors: 0, accurate: true, ctdbAccurate: false, canRepair: false, repaired: false, elapsedSeconds: 0, tracks: [],
   };
   const dbs = { accurateRip: { found: true, total: 1, status: "" }, ctdb: { found: true, total: 1, status: "" }, offset: 0, offsetKnown: true };
   eq(verdict(base, dbs), "exact");
@@ -338,6 +386,18 @@ test("verdict cubre los cuatro casos", () => {
   const none = { ...dbs, accurateRip: { found: false, total: 0, status: "" }, ctdb: { found: false, total: 0, status: "" } };
   eq(verdict({ ...base, accurate: false }, none), "unverified");
   eq(verdict({ ...base, accurate: false }, dbs), "mismatch");
+  // Solo CUETools DB conoce el disco y confirma: es una copia verificada, no un "mismatch".
+  const ctdbOnly = { ...dbs, accurateRip: { found: false, total: 0, status: "no encontrado" } };
+  eq(verdict({ ...base, accurate: false, ctdbAccurate: true }, ctdbOnly), "exact");
+  eq(verifiedBy({ ...base, accurate: false, ctdbAccurate: true }), "ctdb");
+  eq(verifiedBy({ ...base, accurate: true, ctdbAccurate: true }), "both");
+  eq(verifiedBy(base), "ar");
+  // AccurateRip conoce el disco y no coincide; CTDB no lo conoce: mismatch.
+  const arOnly = { ...dbs, ctdb: { found: false, total: 0, status: "no encontrado" } };
+  eq(verdict({ ...base, accurate: false, ctdbAccurate: false }, arOnly), "mismatch");
+  // Sin `databases` (resultado cargado sin contexto) se infiere de las pistas.
+  eq(verdict({ ...base, accurate: false, tracks: [{ number: 1, title: "t", arConfidence: 0, arTotal: 3, arCrc: "AA", ctdbConfidence: 0, ctdbTotal: 0, failedSectors: 0 }] }, null), "mismatch");
+  eq(verdict({ ...base, accurate: false }, null), "unverified");
 });
 
 test("formatDuration y dirname", () => {
@@ -373,6 +433,31 @@ test("mergeSettings ignora claves con tipo incorrecto y rellena la carpeta", () 
   eq(s.accent, DEFAULT_SETTINGS.accent);
   eq(s.outDir, "C:\\Music");
   eq(mergeSettings(null, "D:\\M").outDir, "D:\\M");
+});
+
+test("mergeSettings rechaza valores fuera de dominio y acepta los válidos", () => {
+  const bad = mergeSettings({ mode: 7, flacLevel: 12, speed: -4, theme: "x", style: "zip" }, "C:\\Music");
+  eq(bad.mode, DEFAULT_SETTINGS.mode);
+  eq(bad.flacLevel, DEFAULT_SETTINGS.flacLevel);
+  eq(bad.speed, DEFAULT_SETTINGS.speed);
+  eq(bad.theme, DEFAULT_SETTINGS.theme);
+  eq(bad.style, DEFAULT_SETTINGS.style);
+  const frac = mergeSettings({ flacLevel: 4.5, speed: 2.5 }, "C:\\Music");
+  eq(frac.flacLevel, DEFAULT_SETTINGS.flacLevel, "solo enteros");
+  eq(frac.speed, DEFAULT_SETTINGS.speed, "solo enteros");
+  const good = mergeSettings({ mode: 2, flacLevel: 0, speed: 0, theme: "light", style: "image" }, "C:\\Music");
+  eq(good.mode, 2);
+  eq(good.flacLevel, 0);
+  eq(good.speed, 0, "0 = máxima es válido");
+  eq(good.theme, "light");
+  eq(good.style, "image");
+});
+
+test("la plantilla por defecto usa %unique% y la vista previa lo omite cuando está vacío", () => {
+  assert(DEFAULT_SETTINGS.folderTemplate.includes("%unique%"), "la plantilla por defecto no pisa carpetas");
+  const vars = { artist: "A", album: "B", year: "1999", discnumberandname: null, unique: "" };
+  eq(renderTemplate(DEFAULT_SETTINGS.folderTemplate, vars), "A\\1999 - B\\A - B");
+  eq(renderTemplate(DEFAULT_SETTINGS.folderTemplate, { ...vars, unique: "1" }), "A\\1999 - B (1)\\A - B");
 });
 
 console.log(`\n${passed} pruebas ok, ${failed} fallidas`);

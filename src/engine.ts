@@ -106,7 +106,10 @@ export interface RipDone {
   logPath?: string;
   logText?: string;
   failedSectors: number;
+  /** AccurateRip found the disc and every track matched. */
   accurate: boolean;
+  /** CUETools DB found the disc and every track matched (independent of AccurateRip). */
+  ctdbAccurate: boolean;
   canRepair: boolean;
   repaired: boolean;
   repairStatus?: string;
@@ -134,19 +137,28 @@ export interface RipRequest {
   meta: ReleaseDto;
 }
 
-/** Final event of the standalone `repair` command (engine/Protocol.cs RepairDone). */
+/**
+ * Final event of the standalone `repair` command (engine/Protocol.cs RepairDone).
+ * Deliberately a different `ev` from RipDone so the reducer never has to guess.
+ */
 export interface RepairDone {
-  ev: "done";
+  ev: "repair-done";
   repaired: boolean;
+  /** CUETools verification status after the attempt. */
   status: string;
+  /** Reason when nothing was repaired. */
+  repairStatus?: string;
   cuePath: string;
+  /** Always false after an attempt: the parity either fixed it or it cannot. */
+  canRepair: false;
   tracks: TrackResultDto[];
 }
 
 /**
  * Everything the engine prints, plus two events only the Rust shell produces:
  * `stderr` (a line the engine wrote to its stderr) and `raw` (a stdout line
- * that was not JSON). The reducer treats a `done` without `outDir` as a RepairDone.
+ * that was not JSON). A rip ends with `done` (RipDone, auto-repair included);
+ * a standalone repair ends with `repair-done` (RepairDone).
  */
 export type EngineEvent =
   | { ev: "status"; text: string }
@@ -195,8 +207,6 @@ export const api = {
   startRip: (request: RipRequest) => invoke<void>("start_rip", { request }),
   startRepair: (cuePath: string) => invoke<void>("start_repair", { cuePath }),
   control: (command: "stop" | "pause" | "kill") => invoke<void>("rip_control", { command }),
-  readText: (path: string) => invoke<string>("read_text_file", { path }),
-  listDir: (path: string) => invoke<string[]>("list_dir", { path }),
 };
 
 export function onEngine(handler: (e: EngineEvent) => void): Promise<UnlistenFn> {

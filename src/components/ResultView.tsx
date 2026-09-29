@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import type { RipDone } from "../engine.ts";
-import { formatDuration, verdict, type State, type Verdict } from "../state.ts";
+import { formatDuration, verdict, verifiedBy, type State, type Verdict } from "../state.ts";
 import { Icon, type IconName } from "./Icon.tsx";
 import { Console } from "./Console.tsx";
 
@@ -17,7 +17,12 @@ const copy: Record<Verdict, { icon: IconName; title: string; text: (d: RipDone) 
   exact: {
     icon: "check",
     title: "Copia exacta verificada",
-    text: () => "Cada pista coincide bit a bit con las copias de otros usuarios en AccurateRip. No hay nada que reparar.",
+    text: (d) => {
+      const by = verifiedBy(d);
+      const source =
+        by === "both" ? "AccurateRip y CUETools DB" : by === "ctdb" ? "CUETools DB" : "AccurateRip";
+      return `Cada pista coincide bit a bit con las copias de otros usuarios en ${source}. No hay nada que reparar.`;
+    },
   },
   repaired: {
     icon: "repair",

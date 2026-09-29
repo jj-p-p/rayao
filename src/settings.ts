@@ -37,7 +37,7 @@ export const DEFAULT_SETTINGS: Settings = {
   autoRepair: true,
   submitToCtdb: true,
   eject: false,
-  folderTemplate: "%artist%\\[%year% - ]%album%[ '('disc %discnumberandname%')']\\%artist% - %album%",
+  folderTemplate: "%artist%\\[%year% - ]%album%[ '('disc %discnumberandname%')'][ '('%unique%')']\\%artist% - %album%",
   trackTemplate: "%tracknumber%. %title%",
   flacLevel: 5,
   embedCover: true,
@@ -81,6 +81,18 @@ export const TEMPLATE_VARS = [
   ["%unique%", "sufijo para no pisar carpetas"],
 ];
 
+/**
+ * Claves con dominio cerrado: un valor fuera de rango (archivo editado a mano,
+ * versión vieja) vuelve al valor por defecto en vez de colarse en la UI.
+ */
+const VALIDATORS: Partial<Record<keyof Settings, (v: unknown) => boolean>> = {
+  mode: (v) => v === 0 || v === 1 || v === 2,
+  flacLevel: (v) => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 8,
+  speed: (v) => Number.isInteger(v) && (v as number) >= 0,
+  theme: (v) => v === "dark" || v === "light",
+  style: (v) => v === "tracks" || v === "image",
+};
+
 export function mergeSettings(raw: unknown, musicDir: string): Settings {
   const base: Settings = { ...DEFAULT_SETTINGS, outDir: musicDir };
   if (!raw || typeof raw !== "object") return base;
@@ -88,9 +100,10 @@ export function mergeSettings(raw: unknown, musicDir: string): Settings {
   const out: Settings = { ...base };
   for (const key of Object.keys(DEFAULT_SETTINGS) as (keyof Settings)[]) {
     const v = r[key];
-    if (v !== undefined && v !== null && typeof v === typeof DEFAULT_SETTINGS[key]) {
-      (out as unknown as Record<string, unknown>)[key] = v;
-    }
+    if (v === undefined || v === null || typeof v !== typeof DEFAULT_SETTINGS[key]) continue;
+    const validate = VALIDATORS[key];
+    if (validate && !validate(v)) continue;
+    (out as unknown as Record<string, unknown>)[key] = v;
   }
   if (!out.outDir) out.outDir = musicDir;
   return out;

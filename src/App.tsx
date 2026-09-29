@@ -104,13 +104,20 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    let unlistenEngine: (() => void) | null = null;
-    let unlistenExit: (() => void) | null = null;
-    onEngine((event) => dispatch({ type: "engine", event, at: Date.now() })).then((u) => (unlistenEngine = u));
-    onEngineExit((code) => dispatch({ type: "engine-exit", code, at: Date.now() })).then((u) => (unlistenExit = u));
+    // `listen()` resuelve de forma asíncrona: si la limpieza corre antes (StrictMode
+    // monta, limpia y remonta), hay que desuscribirse en cuanto llegue el unlisten.
+    let cancelled = false;
+    const unlisteners: Array<() => void> = [];
+    const track = (p: Promise<() => void>) =>
+      p.then((u) => {
+        if (cancelled) u();
+        else unlisteners.push(u);
+      });
+    track(onEngine((event) => dispatch({ type: "engine", event, at: Date.now() })));
+    track(onEngineExit((code) => dispatch({ type: "engine-exit", code, at: Date.now() })));
     return () => {
-      unlistenEngine?.();
-      unlistenExit?.();
+      cancelled = true;
+      for (const u of unlisteners) u();
     };
   }, []);
 
