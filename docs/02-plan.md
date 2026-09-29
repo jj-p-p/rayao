@@ -13,9 +13,13 @@ cumple su criterio y fue revisada.
 | Shell Rust con comandos y streaming de eventos | principal | `cargo build` sin errores. |
 | Esqueleto frontend (Vite, tipos del protocolo, ajustes) | principal | `pnpm build` sin errores. |
 
-## Fase 1: pistas paralelas (en curso)
+## Fase 1: pistas paralelas (hecha, 2026-09-28)
 
-Las tres pistas son independientes: ninguna modifica archivos de otra.
+Las tres pistas son independientes: ninguna modifica archivos de otra. Resultado: informe
+de auditoría con decisiones aplicadas (vendor recortado, lockfiles regenerados bajo
+cooldown, licencias corregidas), documentación y ADRs en `docs/` y el vault, interfaz
+completa con 22 pruebas. Cierre de fase: `scripts/mutation-check.sh` con 24 mutaciones
+detectadas de 24 en Rust, C# y TypeScript; `scripts/cargo-cooldown.py` aplicado.
 
 ### Pista A: auditoría de dependencias
 
@@ -51,7 +55,7 @@ de Defender (ADR-0004). Checklist detallado en `docs/03-verificacion-manual.md`.
 
 | Tarea | Responsable | Depende de | Listo cuando |
 |---|---|---|---|
-| `drives` detecta la unidad I: con disco | principal | Defender | JSON con `hasAudio: true` y offset conocido. |
+| `drives` detecta la unidad I: con disco (hecho 2026-09-28: hp HLDS GUD1N, offset +6, 14 pistas) | principal | Defender | JSON con `hasAudio: true` y offset conocido. |
 | `lookup` devuelve releases y estado de las bases | principal | drives | Artista, álbum y pistas correctos; AR y CTDB con total mayor que 0. |
 | Rip en modo seguro a 8x | principal | lookup | FLAC por pista, cue, log; `done` con confianzas. |
 | Verificación AR/CTDB | principal | rip | Todas las pistas con confianza mayor que 0 o sectores fallidos reportados. |
