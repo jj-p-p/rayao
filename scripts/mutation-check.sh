@@ -10,7 +10,7 @@
 set -u
 cd "$(dirname "$0")/.."
 
-for f in src-tauri/src/lib.rs engine/Commands.cs engine/Session.cs engine/Protocol.cs src/state.ts src/template.ts src/settings.ts; do
+for f in src-tauri/src/lib.rs engine/Commands.cs engine/Session.cs engine/Protocol.cs engine/Tagger.cs src/state.ts src/template.ts src/settings.ts src/player/lrc.ts src/player/lyrics.ts src/player/library.ts; do
   if ! git diff --quiet -- "$f"; then
     echo "Working tree has uncommitted changes in $f; commit or stash first." >&2
     exit 2
@@ -181,6 +181,52 @@ run_mutation "mergeSettings accepts fractional speeds" src/settings.ts \
   'speed: (v) => typeof v === "number" && (v as number) >= 0,' "$TS"
 run_mutation "default folder template loses %unique%" src/settings.ts \
   """[ '('%unique%')']\\\\%artist% - %album%",""" """\\\\%artist% - %album%",""" "$TS"
+
+PLAYER="node src/player/player.test.ts >/dev/null 2>&1"
+
+echo "== TypeScript: src/player (lrc, lyrics, library, settings del reproductor)"
+run_mutation "parseLrc keeps unsynced lines when the doc is synced" src/player/lrc.ts \
+  '        .filter((l) => l.time >= 0)' '        .filter(() => true)' "$PLAYER"
+run_mutation "parseLrc ignores [offset:]" src/player/lrc.ts \
+  '        if (Number.isFinite(n)) offsetMs = n;' '        if (Number.isFinite(n)) offsetMs = 0;' "$PLAYER"
+run_mutation "parseLrc treats centiseconds as milliseconds" src/player/lrc.ts \
+  '      const frac = Number(fracRaw) / Math.pow(10, fracRaw.length);' '      const frac = Number(fracRaw) / 1000;' "$PLAYER"
+run_mutation "activeLineIndex picks the next line instead of the last reached" src/player/lrc.ts \
+  '    if (t <= seconds) {' '    if (t < seconds) {' "$PLAYER"
+run_mutation "cacheKey keeps case" src/player/lyrics.ts \
+  '  const norm = (s: string) => s.trim().toLowerCase();' '  const norm = (s: string) => s.trim();' "$PLAYER"
+run_mutation "parseCacheEntry ignores the TTL" src/player/lyrics.ts \
+  '    if (now - e.at > CACHE_TTL_MS) return null;' '    if (false) return null;' "$PLAYER"
+run_mutation "nextDelayMs ignores Retry-After seconds" src/player/lyrics.ts \
+  '      if (Number.isFinite(secs) && secs >= 0) wait = secs * 1000;' '      if (false) wait = secs * 1000;' "$PLAYER"
+run_mutation "nextDelayMs forgets the minimum interval" src/player/lyrics.ts \
+  '    delay = Math.max(0, MIN_INTERVAL_MS - (input.now - input.lastRequestAt));' '    delay = 0;' "$PLAYER"
+run_mutation "pickSearchHit ignores duration closeness" src/player/lyrics.ts \
+  '  const pool = close.length > 0 ? close : hits;' '  const pool = hits;' "$PLAYER"
+run_mutation "resolver skips the embedded lyrics" src/player/lyrics.ts \
+  '    if (embedded && (embedded.synced || embedded.plain)) {' '    if (false) {' "$PLAYER"
+run_mutation "resolver queries LRCLIB even when disabled" src/player/lyrics.ts \
+  '    if (!this.options.useLrclib) return { source: "none", synced: null, plain: null };' '    if (false) return { source: "none", synced: null, plain: null };' "$PLAYER"
+run_mutation "resolver never caches a miss" src/player/lyrics.ts \
+  '      notFound: !hit,' '      notFound: false,' "$PLAYER"
+run_mutation "resolver ignores force" src/player/lyrics.ts \
+  '    if (!force) {' '    if (true) {' "$PLAYER"
+run_mutation "sortName keeps the leading article" src/player/library.ts \
+  '  return key(s).replace(/^(the|los|las|el|la|le|les)\s+/, "");' '  return key(s);' "$PLAYER"
+run_mutation "filterAlbums requires only one term" src/player/library.ts \
+  '    return terms.every((t) => hay.includes(t));' '    return terms.some((t) => hay.includes(t));' "$PLAYER"
+run_mutation "sortTracks ignores the disc number" src/player/library.ts \
+  '    (a, b) => (a.discNumber ?? 1) - (b.discNumber ?? 1) || (a.trackNumber ?? 0) - (b.trackNumber ?? 0) || a.path.localeCompare(b.path),' \
+  '    (a, b) => (a.trackNumber ?? 0) - (b.trackNumber ?? 0) || a.path.localeCompare(b.path),' "$PLAYER"
+run_mutation "findAlbumByFolder is case sensitive" src/player/library.ts \
+  '  const norm = (p: string) => p.replace(/[\\/]+$/, "").replace(/\//g, "\\").toLowerCase();' \
+  '  const norm = (p: string) => p.replace(/[\\/]+$/, "").replace(/\//g, "\\");' "$PLAYER"
+run_mutation "toWebampTracks drops the album artist fallback" src/player/library.ts \
+  '      artist: t.artist || t.albumArtist || "",' '      artist: t.artist || "",' "$PLAYER"
+run_mutation "player settings accept any uiMode" src/settings.ts \
+  '  uiMode: (v) => v === "rip" || v === "listen",' '  uiMode: () => true,' "$PLAYER"
+run_mutation "player settings accept non-string roots" src/settings.ts \
+  '  return Array.isArray(v) && v.every((x) => typeof x === "string" && x.trim() !== "");' '  return Array.isArray(v);' "$PLAYER"
 
 echo
 echo "caught: $caught  survived: $survived"

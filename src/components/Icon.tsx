@@ -23,6 +23,8 @@ export type IconName =
   | "sun"
   | "moon"
   | "eject"
+  | "plus"
+  | "headphones"
   | "spinner";
 
 interface Props {
@@ -135,6 +137,19 @@ const paths: Record<IconName, React.ReactNode> = {
     <>
       <path d="M5 15l7-8 7 8z" />
       <path d="M5 19h14" />
+    </>
+  ),
+  plus: (
+    <>
+      <path d="M12 5v14" />
+      <path d="M5 12h14" />
+    </>
+  ),
+  headphones: (
+    <>
+      <path d="M4 14v-3a8 8 0 0 1 16 0v3" />
+      <rect x="4" y="14" width="4" height="6" rx="1.5" />
+      <rect x="16" y="14" width="4" height="6" rx="1.5" />
     </>
   ),
   spinner: <path d="M12 3a9 9 0 0 1 9 9" />,

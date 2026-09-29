@@ -11,6 +11,8 @@ interface Props {
   showAdvanced: boolean;
   onRepair: () => void;
   onAnother: () => void;
+  /** Switches to the player and queues the album that was just ripped. */
+  onListen?: (folder: string) => void;
 }
 
 const copy: Record<Verdict, { icon: IconName; title: string; text: (d: RipDone) => string }> = {
@@ -54,7 +56,7 @@ const copy: Record<Verdict, { icon: IconName; title: string; text: (d: RipDone) 
   },
 };
 
-export function ResultView({ state, done, showAdvanced, onRepair, onAnother }: Props) {
+export function ResultView({ state, done, showAdvanced, onRepair, onAnother, onListen }: Props) {
   const [showLog, setShowLog] = useState(false);
   const v = verdict(done, state.databases);
   const c = copy[v];
@@ -103,6 +105,11 @@ export function ResultView({ state, done, showAdvanced, onRepair, onAnother }: P
         {v === "errors" && done.canRepair ? (
           <button className="btn primary" onClick={onRepair}>
             <Icon name="repair" /> Reparar ahora
+          </button>
+        ) : null}
+        {onListen && done.outDir ? (
+          <button className={"btn" + (v === "errors" ? "" : " primary")} onClick={() => onListen(done.outDir)}>
+            <Icon name="headphones" /> Escuchar ahora
           </button>
         ) : null}
         <button className="btn" onClick={openFolder}>

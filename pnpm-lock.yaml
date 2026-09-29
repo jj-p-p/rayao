@@ -23,6 +23,9 @@ importers:
       react-dom:
         specifier: ^19.1.0
         version: 19.3.0(react@19.3.0)
+      webamp:
+        specifier: 2.3.1
+        version: 2.3.1
     devDependencies:
       '@tauri-apps/cli':
         specifier: ^2
@@ -440,6 +443,9 @@ packages:
       yaml:
         optional: true
 
+  webamp@2.3.1:
+    resolution: {integrity: sha512-u2NpSKYsUfDKltcvteF3vDbAzp+kDiymr5Sn0Vgfl+Uk9Kvd4GmuaF3stOxKNLbDH+RkJ2YZfus7O3W2axq4Qg==}
+
 snapshots:
 
   '@oxc-project/types@0.150.0': {}
@@ -681,3 +687,5 @@ snapshots:
       tinyglobby: 0.2.17
     optionalDependencies:
       fsevents: 2.3.3
+
+  webamp@2.3.1: {}

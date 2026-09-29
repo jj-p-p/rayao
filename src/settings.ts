@@ -25,7 +25,16 @@ export interface Settings {
   theme: "dark" | "light";
   compactTracks: boolean;
   showAdvancedStats: boolean;
+  /** Reproductor (Fase 5). */
+  uiMode: UiMode;
+  libraryRoots: string[];
+  milkdropOnStart: boolean;
+  useLrclib: boolean;
+  webampScale: 1 | 2;
+  recentSkins: string[];
 }
+
+export type UiMode = "rip" | "listen";
 
 export const DEFAULT_SETTINGS: Settings = {
   version: 1,
@@ -48,6 +57,12 @@ export const DEFAULT_SETTINGS: Settings = {
   theme: "dark",
   compactTracks: false,
   showAdvancedStats: false,
+  uiMode: "rip",
+  libraryRoots: [],
+  milkdropOnStart: false,
+  useLrclib: false,
+  webampScale: 1,
+  recentSkins: [],
 };
 
 export const SPEED_PRESETS: { value: number; label: string; hint: string }[] = [
@@ -91,7 +106,15 @@ const VALIDATORS: Partial<Record<keyof Settings, (v: unknown) => boolean>> = {
   speed: (v) => Number.isInteger(v) && (v as number) >= 0,
   theme: (v) => v === "dark" || v === "light",
   style: (v) => v === "tracks" || v === "image",
+  uiMode: (v) => v === "rip" || v === "listen",
+  webampScale: (v) => v === 1 || v === 2,
+  libraryRoots: isStringArray,
+  recentSkins: isStringArray,
 };
+
+function isStringArray(v: unknown): boolean {
+  return Array.isArray(v) && v.every((x) => typeof x === "string" && x.trim() !== "");
+}
 
 export function mergeSettings(raw: unknown, musicDir: string): Settings {
   const base: Settings = { ...DEFAULT_SETTINGS, outDir: musicDir };

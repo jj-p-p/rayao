@@ -10,6 +10,7 @@ import { RipView } from "./components/RipView.tsx";
 import { ResultView } from "./components/ResultView.tsx";
 import { SettingsDrawer } from "./components/SettingsDrawer.tsx";
 import { Icon } from "./components/Icon.tsx";
+import { PlayerView } from "./player/PlayerView.tsx";
 
 /** Color de texto legible sobre el acento (negro o blanco según luminancia). */
 function inkFor(hex: string): string {
@@ -39,6 +40,10 @@ function errorMessage(err: unknown): string {
 export default function App() {
   const [state, dispatch] = useReducer(reducer, initialState);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  // The player mounts the first time it is shown and then stays mounted (one
+  // Webamp instance per session); switching back to ripping only hides it.
+  const [playerOpened, setPlayerOpened] = useState(false);
+  const [pendingListenFolder, setPendingListenFolder] = useState<string | null>(null);
   const saveTimer = useRef<number | null>(null);
   const stateRef = useRef(state);
   stateRef.current = state;
@@ -219,6 +224,30 @@ export default function App() {
     }
   }
 
+  // ---------------------------------------------------------- modo
+
+  const mode = state.settingsLoaded ? state.settings.uiMode : "rip";
+  const listening = mode === "listen";
+  useEffect(() => {
+    if (listening) setPlayerOpened(true);
+  }, [listening]);
+
+  const setMode = useCallback(
+    (next: "rip" | "listen") => {
+      if (next === stateRef.current.settings.uiMode) return;
+      updateSettings({ uiMode: next });
+    },
+    [updateSettings],
+  );
+
+  const listenNow = useCallback(
+    (folder: string) => {
+      setPendingListenFolder(folder);
+      setMode("listen");
+    },
+    [setMode],
+  );
+
   // ---------------------------------------------------------- render
 
   const busy = state.phase === "scanning" || state.phase === "ripping" || state.phase === "repairing";
@@ -294,6 +323,7 @@ export default function App() {
           dispatch({ type: "reset" });
           refresh();
         }}
+        onListen={listenNow}
       />
     );
   } else {
@@ -307,6 +337,8 @@ export default function App() {
         selectedDrive={state.selectedDrive}
         enginePresent={state.info ? state.info.engine_present : null}
         busy={busy}
+        mode={mode}
+        onMode={setMode}
         onSelectDrive={(letter) => {
           dispatch({ type: "select-drive", letter });
           const d = state.drives.find((x) => x.letter === letter);
@@ -316,7 +348,18 @@ export default function App() {
         onRefresh={refresh}
         onOpenSettings={() => setSettingsOpen(true)}
       />
-      <main className="main">{body}</main>
+      <main className={"main" + (listening ? " main-player" : "")}>
+        {listening ? null : body}
+        {playerOpened && state.settingsLoaded ? (
+          <PlayerView
+            visible={listening}
+            settings={state.settings}
+            pendingFolder={pendingListenFolder}
+            onPendingHandled={() => setPendingListenFolder(null)}
+            onSettings={updateSettings}
+          />
+        ) : null}
+      </main>
       <SettingsDrawer
         open={settingsOpen}
         settings={state.settings}

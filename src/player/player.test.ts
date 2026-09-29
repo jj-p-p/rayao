@@ -1,0 +1,351 @@
+// Pruebas de la lógica pura del reproductor: parser LRC, cursor de línea,
+// caché y política de reintentos de letras, agrupación de biblioteca y
+// conversión a pistas de Webamp.
+//
+// Sin dependencias: mini runner propio. Ejecutar desde la raíz del repo con
+//   node src/player/player.test.ts
+
+import { activeLineIndex, formatLrc, parseLrc } from "./lrc.ts";
+import { cacheKey, LyricsResolver, nextDelayMs, parseCacheEntry, pickSearchHit, CACHE_TTL_MS, type Backend, type Http, type Clock, type LrclibHit } from "./lyrics.ts";
+import { filterAlbums, findAlbumByFolder, groupByArtist, sortName, sortTracks, toWebampTracks, trackForUrl } from "./library.ts";
+import { mergeSettings, DEFAULT_SETTINGS } from "../settings.ts";
+import type { Album, LibraryIndex, Track } from "./types.ts";
+
+declare const process: { exit(code: number): never };
+
+let passed = 0;
+let failed = 0;
+
+function test(name: string, fn: () => void | Promise<void>): Promise<void> {
+  return Promise.resolve()
+    .then(fn)
+    .then(() => {
+      passed++;
+      console.log("ok   " + name);
+    })
+    .catch((err) => {
+      failed++;
+      console.log("FAIL " + name);
+      console.log("     " + (err instanceof Error ? err.message : String(err)));
+    });
+}
+
+function eq<T>(actual: T, expected: T, msg = "") {
+  const a = JSON.stringify(actual);
+  const b = JSON.stringify(expected);
+  if (a !== b) throw new Error(`${msg} esperado ${b}, obtenido ${a}`);
+}
+
+function assert(cond: unknown, msg: string) {
+  if (!cond) throw new Error(msg);
+}
+
+function track(over: Partial<Track> = {}): Track {
+  return {
+    path: "C:\\Music\\A\\01. Uno.flac",
+    title: "Uno",
+    artist: "Artista",
+    album: "Disco",
+    albumArtist: null,
+    year: "1999",
+    trackNumber: 1,
+    discNumber: 1,
+    durationSeconds: 200,
+    sampleRate: 44100,
+    bitsPerSample: 16,
+    channels: 2,
+    hasLyrics: false,
+    ...over,
+  };
+}
+
+function album(over: Partial<Album> = {}): Album {
+  return { id: "a1", artist: "Artista", title: "Disco", year: "1999", folder: "C:\\Music\\A", coverPath: null, tracks: [track()], ...over };
+}
+
+const tests: Array<() => Promise<void>> = [];
+const it = (name: string, fn: () => void | Promise<void>) => tests.push(() => test(name, fn));
+
+// ---------------------------------------------------------------- LRC
+
+it("parseLrc lee marcas múltiples, metadatos y centésimas o milésimas", () => {
+  const doc = parseLrc("[ar:Artista]\n[ti:Uno]\n[00:01.50]Hola\n[00:10.5][00:20.005]Coro\n\n[01:00.00]Fin");
+  eq(doc.meta, { ar: "Artista", ti: "Uno" });
+  eq(doc.synced, true);
+  eq(
+    doc.lines.map((l) => [Number(l.time.toFixed(3)), l.text]),
+    [
+      [1.5, "Hola"],
+      [10.5, "Coro"],
+      [20.005, "Coro"],
+      [60, "Fin"],
+    ],
+  );
+});
+
+it("parseLrc aplica [offset:] y ordena por tiempo", () => {
+  const doc = parseLrc("[offset:-500]\n[00:05.00]B\n[00:02.00]A");
+  eq(
+    doc.lines.map((l) => [l.time, l.text]),
+    [
+      [1.5, "A"],
+      [4.5, "B"],
+    ],
+  );
+  const neg = parseLrc("[offset:-5000]\n[00:02.00]A");
+  eq(neg.lines[0].time, 0, "nunca negativo");
+});
+
+it("parseLrc descarta líneas sin marca cuando el documento está sincronizado", () => {
+  const doc = parseLrc("[00:01.00]a\nComentario suelto\n[00:02.00]b");
+  eq(doc.synced, true);
+  eq(doc.lines.map((l) => l.text), ["a", "b"]);
+});
+
+it("parseLrc sin marcas devuelve texto plano sin sincronizar", () => {
+  const doc = parseLrc("Primera línea\nSegunda");
+  eq(doc.synced, false);
+  eq(doc.lines.map((l) => l.text), ["Primera línea", "Segunda"]);
+  eq(doc.lines.map((l) => l.time), [-1, -1]);
+});
+
+it("activeLineIndex devuelve la última línea alcanzada", () => {
+  const lines = parseLrc("[00:01.00]a\n[00:05.00]b\n[00:09.00]c").lines;
+  eq(activeLineIndex(lines, 0), -1);
+  eq(activeLineIndex(lines, 1), 0);
+  eq(activeLineIndex(lines, 4.99), 0);
+  eq(activeLineIndex(lines, 5), 1);
+  eq(activeLineIndex(lines, 100), 2);
+  eq(activeLineIndex(lines, Number.NaN), -1);
+  eq(activeLineIndex(parseLrc("solo texto").lines, 3), -1, "sin sincronizar");
+});
+
+it("formatLrc regenera un LRC legible que parseLrc reconoce", () => {
+  const doc = parseLrc("[ti:Uno]\n[00:01.50]Hola\n[01:02.25]Fin");
+  const text = formatLrc(doc);
+  eq(text, "[ti:Uno]\n[00:01.50]Hola\n[01:02.25]Fin");
+  eq(parseLrc(text).lines, doc.lines);
+});
+
+// ---------------------------------------------------------------- letras
+
+it("cacheKey normaliza mayúsculas, espacios y redondea la duración", () => {
+  eq(cacheKey({ artist: " The Smiths ", title: "Asleep", album: "Louder", durationSeconds: 199.6 }), "the smiths|asleep|louder|200");
+  eq(cacheKey({ artist: "the smiths", title: "asleep", album: "louder", durationSeconds: 200.4 }), "the smiths|asleep|louder|200");
+});
+
+it("parseCacheEntry descarta entradas vencidas o corruptas", () => {
+  const now = 1_000_000_000_000;
+  const fresh = JSON.stringify({ at: now - 1000, source: "lrclib", synced: "[00:01.00]x", plain: "x", notFound: false });
+  eq(parseCacheEntry(fresh, now)?.synced, "[00:01.00]x");
+  const old = JSON.stringify({ at: now - CACHE_TTL_MS - 1, source: "lrclib", synced: null, plain: "x", notFound: false });
+  eq(parseCacheEntry(old, now), null);
+  eq(parseCacheEntry("{no json", now), null);
+  eq(parseCacheEntry(null, now), null);
+  const nf = JSON.stringify({ at: now, source: "lrclib", synced: null, plain: null, notFound: true });
+  eq(parseCacheEntry(nf, now)?.notFound, true);
+});
+
+it("nextDelayMs respeta 300 ms entre llamadas y Retry-After en 429", () => {
+  eq(nextDelayMs({ status: 200, retryAfter: null, lastRequestAt: null, now: 10_000 }), 0);
+  eq(nextDelayMs({ status: 200, retryAfter: null, lastRequestAt: 9_900, now: 10_000 }), 200);
+  eq(nextDelayMs({ status: 200, retryAfter: null, lastRequestAt: 9_000, now: 10_000 }), 0);
+  eq(nextDelayMs({ status: 429, retryAfter: "3", lastRequestAt: 9_900, now: 10_000 }), 3000);
+  eq(nextDelayMs({ status: 429, retryAfter: null, lastRequestAt: null, now: 10_000 }), 5000);
+  const date = new Date(10_000 + 7000).toUTCString();
+  const d = nextDelayMs({ status: 429, retryAfter: date, lastRequestAt: null, now: 10_000 });
+  assert(d >= 6000 && d <= 7000, "fecha Retry-After -> ~7 s, obtenido " + d);
+});
+
+it("pickSearchHit prefiere duración cercana y letra sincronizada", () => {
+  const hits: LrclibHit[] = [
+    { id: 1, trackName: "x", artistName: "a", albumName: "b", duration: 300, instrumental: false, plainLyrics: "lejos", syncedLyrics: "[00:01.00]lejos" },
+    { id: 2, trackName: "x", artistName: "a", albumName: "b", duration: 201, instrumental: false, plainLyrics: "cerca plano", syncedLyrics: null },
+    { id: 3, trackName: "x", artistName: "a", albumName: "b", duration: 199, instrumental: false, plainLyrics: "cerca", syncedLyrics: "[00:01.00]cerca" },
+  ];
+  eq(pickSearchHit(hits, { durationSeconds: 200 })?.id, 3);
+  eq(pickSearchHit(hits.slice(0, 2), { durationSeconds: 200 })?.id, 2, "cercana aunque sea plana");
+  eq(pickSearchHit([hits[0]], { durationSeconds: 200 })?.id, 1, "sin cercanas, cualquiera");
+  eq(pickSearchHit([], { durationSeconds: 200 }), null);
+});
+
+function fakeWorld(opts: { embedded?: { plain: string | null; synced: string | null } | null; cache?: Record<string, string>; responses?: Array<{ status: number; body: unknown; retryAfter?: string }> }) {
+  const cache = new Map(Object.entries(opts.cache ?? {}));
+  const calls: string[] = [];
+  const sleeps: number[] = [];
+  let t = 1_000_000;
+  const backend: Backend = {
+    embedded: async () => opts.embedded ?? null,
+    cacheGet: async (k) => cache.get(k) ?? null,
+    cacheSet: async (k, v) => {
+      cache.set(k, v);
+    },
+  };
+  const queue = [...(opts.responses ?? [])];
+  const http: Http = {
+    get: async (url) => {
+      calls.push(url);
+      const r = queue.shift() ?? { status: 404, body: null };
+      return { status: r.status, headers: { get: (n: string) => (n === "Retry-After" ? (r.retryAfter ?? null) : null) }, json: async () => r.body };
+    },
+  };
+  const clock: Clock = {
+    now: () => t,
+    sleep: async (ms) => {
+      sleeps.push(ms);
+      t += ms;
+    },
+  };
+  return { backend, http, clock, calls, sleeps, cache };
+}
+
+it("LyricsResolver usa la letra incrustada sin tocar la red", async () => {
+  const w = fakeWorld({ embedded: { plain: "texto", synced: null } });
+  const r = new LyricsResolver(w.backend, w.http, w.clock, { useLrclib: true });
+  const res = await r.resolve(track());
+  eq(res, { source: "embedded", synced: null, plain: "texto" });
+  eq(w.calls.length, 0);
+});
+
+it("LyricsResolver sirve desde caché y no consulta si el proveedor está apagado", async () => {
+  const key = cacheKey(track());
+  const w = fakeWorld({ cache: { [key]: JSON.stringify({ at: 1_000_000, source: "lrclib", synced: "[00:01.00]a", plain: "a", notFound: false }) } });
+  const r = new LyricsResolver(w.backend, w.http, w.clock, { useLrclib: false });
+  const res = await r.resolve(track());
+  eq(res.source, "cache");
+  eq(w.calls.length, 0);
+  const off = new LyricsResolver(fakeWorld({}).backend, w.http, w.clock, { useLrclib: false });
+  const none = await off.resolve(track({ title: "otra" }));
+  eq(none.source, "none");
+  eq(w.calls.length, 0, "apagado: ninguna llamada");
+});
+
+it("LyricsResolver consulta /api/get, cae a /api/search y guarda en caché", async () => {
+  const w = fakeWorld({
+    responses: [
+      { status: 404, body: null },
+      { status: 200, body: [{ id: 9, trackName: "Uno", artistName: "Artista", albumName: "Disco", duration: 200, instrumental: false, plainLyrics: "p", syncedLyrics: "[00:01.00]s" }] },
+    ],
+  });
+  const r = new LyricsResolver(w.backend, w.http, w.clock, { useLrclib: true });
+  const res = await r.resolve(track());
+  eq(res.source, "lrclib");
+  eq(res.synced, "[00:01.00]s");
+  assert(w.calls[0].startsWith("https://lrclib.net/api/get?"), "primero get");
+  assert(w.calls[1].startsWith("https://lrclib.net/api/search?"), "luego search");
+  assert(w.calls[0].includes("duration=200"), "duración redondeada");
+  const cached = w.cache.get(cacheKey(track()));
+  assert(cached && JSON.parse(cached).synced === "[00:01.00]s", "guardado en caché");
+  eq(w.sleeps, [300], "300 ms entre las dos llamadas");
+});
+
+it("LyricsResolver recuerda un 'no encontrado' y no vuelve a llamar salvo con force", async () => {
+  const w = fakeWorld({ responses: [{ status: 404, body: null }, { status: 200, body: [] }, { status: 404, body: null }, { status: 200, body: [] }] });
+  const r = new LyricsResolver(w.backend, w.http, w.clock, { useLrclib: true });
+  const first = await r.resolve(track());
+  eq(first.notFound, true);
+  eq(w.calls.length, 2);
+  const second = await r.resolve(track());
+  eq(second.notFound, true);
+  eq(w.calls.length, 2, "sin nuevas llamadas");
+  await r.resolve(track(), true);
+  eq(w.calls.length, 4, "force vuelve a consultar");
+});
+
+it("LyricsResolver espera Retry-After ante un 429 y reintenta una vez", async () => {
+  const w = fakeWorld({
+    responses: [
+      { status: 429, body: null, retryAfter: "2" },
+      { status: 200, body: { id: 1, trackName: "Uno", artistName: "Artista", albumName: "Disco", duration: 200, instrumental: false, plainLyrics: "p", syncedLyrics: null } },
+    ],
+  });
+  const r = new LyricsResolver(w.backend, w.http, w.clock, { useLrclib: true });
+  const res = await r.resolve(track());
+  eq(res.source, "lrclib");
+  eq(res.plain, "p");
+  eq(w.calls.length, 2);
+  eq(w.sleeps, [2000]);
+});
+
+// ---------------------------------------------------------------- biblioteca
+
+it("sortName ignora el artículo inicial y los acentos", () => {
+  eq(sortName("The Smiths"), "smiths");
+  eq(sortName("Los Prisioneros"), "prisioneros");
+  eq(sortName("Ángel"), "angel");
+});
+
+it("groupByArtist agrupa sin distinguir mayúsculas y ordena por año", () => {
+  const groups = groupByArtist([
+    album({ id: "1", artist: "the smiths", title: "B", year: "1986" }),
+    album({ id: "2", artist: "Abba", title: "Z", year: "1976" }),
+    album({ id: "3", artist: "The Smiths", title: "A", year: "1984" }),
+  ]);
+  eq(groups.map((g) => g.artist), ["Abba", "the smiths"]);
+  eq(groups[1].albums.map((a) => a.id), ["3", "1"]);
+});
+
+it("filterAlbums busca por artista, álbum y pista, sin acentos y por términos", () => {
+  const albums = [album({ id: "1", title: "Canción", tracks: [track({ title: "Asleep" })] }), album({ id: "2", artist: "Otro", title: "Disco dos" })];
+  eq(filterAlbums(albums, "cancion").map((a) => a.id), ["1"]);
+  eq(filterAlbums(albums, "asleep artista").map((a) => a.id), ["1"]);
+  eq(filterAlbums(albums, "dos otro").map((a) => a.id), ["2"]);
+  eq(filterAlbums(albums, "asleep otro").length, 0, "todos los términos deben coincidir en el mismo álbum");
+  eq(filterAlbums(albums, "   ").length, 2);
+  eq(filterAlbums(albums, "nada").length, 0);
+});
+
+it("sortTracks ordena por disco, número y ruta", () => {
+  const t = sortTracks([
+    track({ path: "c", discNumber: 2, trackNumber: 1 }),
+    track({ path: "b", discNumber: 1, trackNumber: 2 }),
+    track({ path: "a", discNumber: null, trackNumber: 2 }),
+    track({ path: "d", discNumber: 1, trackNumber: 1 }),
+  ]);
+  eq(t.map((x) => x.path), ["d", "a", "b", "c"]);
+});
+
+it("findAlbumByFolder compara carpetas ignorando barras finales y mayúsculas", () => {
+  const index: LibraryIndex = { scannedAt: "", roots: [], albums: [album({ folder: "C:\\Music\\The Smiths\\1986 - Disco" })] };
+  assert(findAlbumByFolder(index, "c:/music/the smiths/1986 - disco/"), "coincide");
+  eq(findAlbumByFolder(index, "C:\\Music\\Otro"), null);
+  eq(findAlbumByFolder(null, "x"), null);
+});
+
+it("toWebampTracks construye url, duración, metadatos y carátula", () => {
+  const toUrl = (p: string) => "asset://" + p;
+  const out = toWebampTracks([track(), track({ path: "p2", title: "", artist: "", albumArtist: "Varios" })], toUrl, "C:\\folder.jpg");
+  eq(out[0], { url: "asset://C:\\Music\\A\\01. Uno.flac", duration: 200, metaData: { artist: "Artista", title: "Uno", album: "Disco", albumArtUrl: "asset://C:\\folder.jpg" } });
+  eq(out[1].metaData.title, "p2", "sin título: nombre de archivo");
+  eq(out[1].metaData.artist, "Varios", "sin artista: artista del álbum");
+  eq(toWebampTracks([track()], toUrl)[0].metaData.albumArtUrl, undefined);
+});
+
+it("trackForUrl encuentra la pista de la biblioteca a partir de la url de Webamp", () => {
+  const toUrl = (p: string) => "asset://" + p;
+  const index: LibraryIndex = { scannedAt: "", roots: [], albums: [album({ tracks: [track(), track({ path: "x" })] })] };
+  eq(trackForUrl(index, "asset://x", toUrl)?.path, "x");
+  eq(trackForUrl(index, "asset://nope", toUrl), null);
+});
+
+// ---------------------------------------------------------------- ajustes
+
+it("mergeSettings valida los ajustes del reproductor", () => {
+  const good = mergeSettings({ uiMode: "listen", libraryRoots: ["C:\\a"], webampScale: 2, useLrclib: false, recentSkins: ["s.wsz"] }, "M");
+  eq(good.uiMode, "listen");
+  eq(good.libraryRoots, ["C:\\a"]);
+  eq(good.webampScale, 2);
+  eq(good.useLrclib, false);
+  eq(good.recentSkins, ["s.wsz"]);
+  const bad = mergeSettings({ uiMode: "x", libraryRoots: ["a", 3], webampScale: 3, recentSkins: [""] }, "M");
+  eq(bad.uiMode, DEFAULT_SETTINGS.uiMode);
+  eq(bad.libraryRoots, []);
+  eq(bad.webampScale, 1);
+  eq(bad.recentSkins, []);
+});
+
+(async () => {
+  for (const t of tests) await t();
+  console.log(`\n${passed} pruebas ok, ${failed} fallidas`);
+  if (failed > 0) process.exit(1);
+})();

@@ -1,0 +1,131 @@
+import { useEffect, useRef, useState } from "react";
+import { Icon } from "../components/Icon.tsx";
+import { activeLineIndex, parseLrc, type LrcDocument } from "./lrc.ts";
+import type { LyricsResolver, LyricsResult, LyricsSource } from "./lyrics.ts";
+import type { Track } from "./types.ts";
+
+interface Props {
+  track: Track | null;
+  resolver: LyricsResolver;
+  useLrclib: boolean;
+  /** Playback position in seconds, sampled by the parent. */
+  position: number;
+  onSaveLrc: (track: Track, lrc: string) => Promise<void>;
+}
+
+const SOURCE_LABEL: Record<LyricsSource, string> = {
+  embedded: "letra incrustada en el archivo",
+  cache: "letra guardada en caché",
+  lrclib: "letra de LRCLIB",
+  none: "sin letra",
+};
+
+export function LyricsPane({ track, resolver, useLrclib, position, onSaveLrc }: Props) {
+  const [result, setResult] = useState<LyricsResult | null>(null);
+  const [doc, setDoc] = useState<LrcDocument | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const listRef = useRef<HTMLOListElement>(null);
+  const requestId = useRef(0);
+
+  async function load(force: boolean) {
+    if (!track) return;
+    const id = ++requestId.current;
+    setLoading(true);
+    setError(null);
+    setSaved(false);
+    try {
+      const r = await resolver.resolve(track, force);
+      if (id !== requestId.current) return;
+      setResult(r);
+      const text = r.synced ?? r.plain;
+      setDoc(text ? parseLrc(text) : null);
+    } catch (err) {
+      if (id !== requestId.current) return;
+      setError(err instanceof Error ? err.message : String(err));
+      setResult(null);
+      setDoc(null);
+    } finally {
+      if (id === requestId.current) setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    setResult(null);
+    setDoc(null);
+    if (track) load(false);
+    // Solo cuando cambia la pista.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [track?.path]);
+
+  const active = doc && doc.synced ? activeLineIndex(doc.lines, position) : -1;
+
+  useEffect(() => {
+    if (active < 0 || !listRef.current) return;
+    const el = listRef.current.children[active] as HTMLElement | undefined;
+    el?.scrollIntoView({ block: "center", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  }, [active]);
+
+  async function save() {
+    if (!track || !result || !(result.synced ?? result.plain)) return;
+    try {
+      await onSaveLrc(track, result.synced ?? result.plain ?? "");
+      setSaved(true);
+    } catch (err) {
+      setError("No se pudo guardar el .lrc: " + (err instanceof Error ? err.message : String(err)));
+    }
+  }
+
+  return (
+    <aside className="lyrics card">
+      <div className="lyrics-head">
+        <h3>Letra</h3>
+        {track ? (
+          <span className="small dim grow" title={track.path}>
+            {track.artist} · {track.title}
+          </span>
+        ) : (
+          <span className="small dim grow">Nada sonando</span>
+        )}
+        <button className="btn icon ghost" onClick={() => load(true)} disabled={!track || loading} aria-label="Buscar la letra de nuevo" title="Buscar de nuevo">
+          <Icon name={loading ? "spinner" : "refresh"} className={loading ? "spin" : undefined} />
+        </button>
+      </div>
+
+      {!track ? <p className="small dim">Reproduce una pista de la biblioteca para ver su letra.</p> : null}
+      {error ? <p className="small" style={{ color: "var(--err)" }}>{error}</p> : null}
+
+      {track && result && !doc ? (
+        <p className="small dim">
+          {result.notFound
+            ? useLrclib
+              ? "LRCLIB no tiene esta canción. Puedes intentar de nuevo más tarde."
+              : "Sin letra incrustada. Activa LRCLIB en ajustes para buscarla en línea."
+            : "Sin letra."}
+        </p>
+      ) : null}
+
+      {doc ? (
+        <ol ref={listRef} className={"lyrics-lines" + (doc.synced ? " synced" : "")} aria-live="off">
+          {doc.lines.map((l, i) => (
+            <li key={i} className={i === active ? "active" : i < active ? "past" : ""}>
+              {l.text || " "}
+            </li>
+          ))}
+        </ol>
+      ) : null}
+
+      {result && doc ? (
+        <div className="lyrics-foot">
+          <span className="small dim">{SOURCE_LABEL[result.source]}{doc.synced ? ", sincronizada" : ""}</span>
+          {result.source !== "embedded" ? (
+            <button className="btn small" onClick={save} disabled={saved}>
+              <Icon name="log" size={14} /> {saved ? "Guardado" : "Guardar .lrc junto a la pista"}
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+    </aside>
+  );
+}

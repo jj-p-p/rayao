@@ -85,6 +85,15 @@ export function SettingsDrawer({ open: isOpen, settings, musicDir, meta, onClose
     }
   }
 
+  async function addLibraryRoot() {
+    try {
+      const chosen = await open({ directory: true, multiple: false, title: "Carpeta de música" });
+      if (typeof chosen === "string" && chosen && !draft.libraryRoots.includes(chosen)) set({ libraryRoots: [...draft.libraryRoots, chosen] });
+    } catch {
+      // cancelado
+    }
+  }
+
   const base = draft.outDir || musicDir || "…";
 
   return (
@@ -237,6 +246,64 @@ export function SettingsDrawer({ open: isOpen, settings, musicDir, meta, onClose
             <div style={{ marginTop: "0.5rem" }}>
               <Toggle checked={draft.compactTracks} onChange={(v) => set({ compactTracks: v })} label="Lista de pistas compacta" />
               <Toggle checked={draft.showAdvancedStats} onChange={(v) => set({ showAdvancedStats: v })} label="Estadísticas avanzadas" hint="Muestra CRC por pista en el resultado." />
+            </div>
+          </section>
+
+          <section>
+            <h3>Reproductor</h3>
+            <div className="field">
+              <span className="label">Modo al abrir Rayao</span>
+              <div className="segmented" role="group" aria-label="Modo al abrir">
+                <button type="button" aria-pressed={draft.uiMode === "rip"} onClick={() => set({ uiMode: "rip" })}>
+                  <Icon name="disc" size={14} /> Ripear
+                </button>
+                <button type="button" aria-pressed={draft.uiMode === "listen"} onClick={() => set({ uiMode: "listen" })}>
+                  <Icon name="headphones" size={14} /> Escuchar
+                </button>
+              </div>
+            </div>
+            <div className="field" style={{ marginTop: "0.75rem" }}>
+              <span className="label">Carpetas de la biblioteca</span>
+              <div className="roots">
+                {draft.libraryRoots.length === 0 ? <p className="help">Sin carpetas: se usará la carpeta de destino de los rips.</p> : null}
+                <ul>
+                  {draft.libraryRoots.map((r) => (
+                    <li key={r}>
+                      <span className="mono small grow" title={r}>
+                        {r}
+                      </span>
+                      <button className="btn icon ghost" onClick={() => set({ libraryRoots: draft.libraryRoots.filter((x) => x !== r) })} aria-label={"Quitar " + r}>
+                        <Icon name="x" size={14} />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+                <button className="btn" onClick={addLibraryRoot}>
+                  <Icon name="folder" /> Agregar carpeta
+                </button>
+              </div>
+            </div>
+            <div className="field" style={{ marginTop: "0.75rem" }}>
+              <span className="label">Tamaño de la ventana de Winamp</span>
+              <div className="segmented" role="group" aria-label="Tamaño de Winamp">
+                <button type="button" aria-pressed={draft.webampScale === 1} onClick={() => set({ webampScale: 1 })}>
+                  1x
+                </button>
+                <button type="button" aria-pressed={draft.webampScale === 2} onClick={() => set({ webampScale: 2 })}>
+                  2x
+                </button>
+              </div>
+              <p className="help">Se aplica la próxima vez que se abra el reproductor.</p>
+            </div>
+            <div style={{ marginTop: "0.5rem" }}>
+              <Toggle checked={draft.milkdropOnStart} onChange={(v) => set({ milkdropOnStart: v })} label="Abrir Milkdrop al iniciar" hint="El visualizador se puede abrir y cerrar en cualquier momento desde el reproductor." />
+              <Toggle
+                checked={draft.useLrclib}
+                onChange={(v) => set({ useLrclib: v })}
+                label="Buscar letras en LRCLIB"
+                hint="Servicio abierto y gratuito. Solo se envían artista, título, álbum y duración de la pista; nunca rutas ni identificadores. Las letras incrustadas en el archivo siempre tienen prioridad."
+              />
+              <Toggle checked={false} onChange={() => undefined} disabled label="Musixmatch" hint="Próximamente, requiere clave propia. Sus términos exigen atribución y un píxel de seguimiento por cada letra (ADR-0006)." />
             </div>
           </section>
         </div>

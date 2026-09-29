@@ -1,0 +1,156 @@
+// One Webamp instance for the whole session.
+//
+// Webamp's dispose() still leaks the instance (see the vetting report), so the
+// host creates it once, renders it into a container and afterwards only shows
+// or hides that container. The bundle is imported lazily: the ripping screens
+// never pay for it.
+
+import type Webamp from "webamp/butterchurn";
+import type { WebampTrack } from "./library.ts";
+
+export type MediaStatus = "PLAYING" | "STOPPED" | "PAUSED";
+
+export interface MountOptions {
+  milkdrop: boolean;
+  doubleSize: boolean;
+}
+
+export interface TrackChange {
+  url: string | null;
+}
+
+type WebampCtor = typeof Webamp;
+
+// Window geometry of Winamp 2 skins in base size.
+const MAIN_W = 275;
+const MAIN_H = 116;
+
+export class WebampHost {
+  private webamp: Webamp | null = null;
+  private mounting: Promise<void> | null = null;
+  private trackListeners = new Set<(t: TrackChange) => void>();
+  private skinObjectUrl: string | null = null;
+  private milkdropOpen = false;
+
+  get ready(): boolean {
+    return this.webamp !== null;
+  }
+
+  /** Creates and renders the instance once; later calls resolve immediately. */
+  mount(container: HTMLElement, opts: MountOptions): Promise<void> {
+    if (this.webamp) return Promise.resolve();
+    if (this.mounting) return this.mounting;
+    this.mounting = (async () => {
+      const mod = await import("webamp/butterchurn");
+      const Ctor = mod.default as WebampCtor;
+      const webamp = new Ctor({
+        zIndex: 5,
+        enableMediaSession: true,
+        enableDoubleSizeMode: opts.doubleSize,
+        windowLayout: {
+          main: { position: { top: 0, left: 0 } },
+          equalizer: { position: { top: MAIN_H, left: 0 } },
+          playlist: { position: { top: 0, left: MAIN_W }, size: { extraHeight: 4, extraWidth: 0 } },
+          ...(opts.milkdrop ? { milkdrop: { position: { top: MAIN_H * 2, left: 0 }, size: { extraHeight: 6, extraWidth: 11 } } } : {}),
+        },
+      });
+      this.milkdropOpen = opts.milkdrop;
+      webamp.onTrackDidChange((info) => {
+        const change: TrackChange = { url: info ? info.url : null };
+        for (const cb of this.trackListeners) cb(change);
+      });
+      await webamp.renderInto(container);
+      this.webamp = webamp;
+    })();
+    return this.mounting;
+  }
+
+  onTrackChange(cb: (t: TrackChange) => void): () => void {
+    this.trackListeners.add(cb);
+    return () => this.trackListeners.delete(cb);
+  }
+
+  setTracksToPlay(tracks: WebampTrack[]) {
+    this.webamp?.setTracksToPlay(tracks);
+  }
+
+  appendTracks(tracks: WebampTrack[]) {
+    this.webamp?.appendTracks(tracks);
+  }
+
+  play() {
+    this.webamp?.play();
+  }
+
+  pause() {
+    this.webamp?.pause();
+  }
+
+  next() {
+    this.webamp?.nextTrack();
+  }
+
+  previous() {
+    this.webamp?.previousTrack();
+  }
+
+  status(): MediaStatus {
+    return this.webamp ? this.webamp.getMediaStatus() : "STOPPED";
+  }
+
+  /** Current playback position in seconds; Webamp has no event for it, so we poll. */
+  timeElapsed(): number {
+    const w = this.webamp;
+    if (!w) return 0;
+    try {
+      const t = w.media.timeElapsed();
+      if (Number.isFinite(t)) return t;
+    } catch {
+      // fall through to the DOM element
+    }
+    const el = document.querySelector<HTMLAudioElement>("#webamp audio, audio");
+    return el && Number.isFinite(el.currentTime) ? el.currentTime : 0;
+  }
+
+  currentUrl(): string | null {
+    const w = this.webamp;
+    if (!w) return null;
+    // The playlist marks the current track only through the store; the last
+    // onTrackDidChange url is what PlayerView keeps. Expose the DOM element as a
+    // fallback for callers that need it after a remount.
+    const el = document.querySelector<HTMLAudioElement>("#webamp audio, audio");
+    return el?.src || null;
+  }
+
+  /** Loads a classic .wsz skin from raw bytes (read by the shell from a user-chosen file). */
+  setSkinFromBytes(bytes: Uint8Array | number[]) {
+    if (!this.webamp) return;
+    // Fresh copy: a plain ArrayBuffer-backed view, which is what Blob accepts.
+    const copy = new Uint8Array(bytes.length);
+    copy.set(bytes);
+    const blob = new Blob([copy], { type: "application/zip" });
+    if (this.skinObjectUrl) URL.revokeObjectURL(this.skinObjectUrl);
+    this.skinObjectUrl = URL.createObjectURL(blob);
+    this.webamp.setSkinFromUrl(this.skinObjectUrl);
+  }
+
+  skinIsLoaded(): Promise<void> {
+    return this.webamp ? this.webamp.skinIsLoaded() : Promise.resolve();
+  }
+
+  /**
+   * Shows or hides the Milkdrop window. Webamp has no public method for it; the
+   * store action is the same one its own context menu dispatches.
+   */
+  toggleMilkdrop() {
+    if (!this.webamp) return;
+    (this.webamp.store as { dispatch: (a: { type: string; windowId: string }) => void }).dispatch({ type: "TOGGLE_WINDOW", windowId: "milkdrop" });
+    this.milkdropOpen = !this.milkdropOpen;
+  }
+
+  isMilkdropOpen(): boolean {
+    return this.milkdropOpen;
+  }
+}
+
+export const webampHost = new WebampHost();
