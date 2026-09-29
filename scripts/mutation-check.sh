@@ -201,8 +201,8 @@ run_mutation "template optional groups always rendered" src/template.ts \
 run_mutation "template treats empty variables as resolved" src/template.ts \
   'return s === "" ? null : s;' 'return s;' "$TS"
 run_mutation "mergeSettings ignores value types" src/settings.ts \
-  'if (v === undefined || v === null || typeof v !== typeof DEFAULT_SETTINGS[key]) continue;' \
-  'if (v === undefined || v === null) continue;' "$TS"
+  'typeof v !== typeof DEFAULT_SETTINGS[key]) continue;' \
+  'false) continue;' "$TS"
 run_mutation "mergeSettings skips the domain validators" src/settings.ts \
   'if (validate && !validate(v)) continue;' 'if (false) continue;' "$TS"
 run_mutation "mergeSettings accepts any mode" src/settings.ts \
@@ -279,8 +279,9 @@ run_mutation "toWebampTracks drops the album artist fallback" src/player/library
   '      artist: t.artist || t.albumArtist || "",' '      artist: t.artist || "",' "$PLAYER"
 run_mutation "player settings accept any uiMode" src/settings.ts \
   '  uiMode: (v) => v === "rip" || v === "listen",' '  uiMode: () => true,' "$PLAYER"
-run_mutation "player settings accept non-string roots" src/settings.ts \
-  '  return Array.isArray(v) && v.every((x) => typeof x === "string" && x.trim() !== "");' '  return Array.isArray(v);' "$PLAYER"
+run_mutation "player settings accept a default skin with a path separator" src/settings.ts \
+  'defaultSkin: (v) => v === null || (typeof v === "string" && v.trim() !== "" && !/[\\/]/.test(v)),' \
+  'defaultSkin: (v) => v === null || (typeof v === "string" && v.trim() !== ""),' "$PLAYER"
 
 run_mutation "layoutWindows forgets the stage offset" src/player/webampHost.ts \
   'const x0 = Math.round(stage.left + STAGE_PAD);' 'const x0 = Math.round(STAGE_PAD);' "$PLAYER"
