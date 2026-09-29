@@ -1432,3 +1432,46 @@ details.adv summary {
   padding: 0.6rem;
   border-radius: 8px;
 }
+
+/* Modo Escuchar: la ventana no hace scroll; cada panel lo hace por dentro. */
+.app:has(.main-player) {
+  height: 100vh;
+  overflow: hidden;
+}
+.main-player {
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+.main-player .player-layout {
+  min-height: 0;
+  height: 100%;
+  flex: 1;
+}
+.player-layout > * {
+  min-height: 0;
+}
+.lyrics-lines li button.lyric-line {
+  all: unset;
+  display: block;
+  width: 100%;
+  cursor: pointer;
+  padding: 0.05rem 0.3rem;
+  border-radius: 6px;
+}
+.lyrics-lines li button.lyric-line:hover {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+.lyrics-lines li button.lyric-line:focus-visible {
+  outline: 2px solid var(--accent);
+}
+.volume {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+.volume input[type="range"] {
+  width: 110px;
+  accent-color: var(--accent);
+}

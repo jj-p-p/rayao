@@ -7,7 +7,7 @@
 
 import { activeLineIndex, formatLrc, parseLrc } from "./lrc.ts";
 import { cacheKey, LyricsResolver, nextDelayMs, parseCacheEntry, pickSearchHit, CACHE_TTL_MS, ERROR_TTL_MS, type Backend, type Http, type Clock, type LrclibHit } from "./lyrics.ts";
-import { skinBlob } from "./webampHost.ts";
+import { clampVolume, layoutWindows, skinBlob } from "./webampHost.ts";
 import { filterAlbums, findAlbumByFolder, groupByArtist, sortName, sortTracks, toWebampTracks, trackForUrl } from "./library.ts";
 import { mergeSettings, DEFAULT_SETTINGS } from "../settings.ts";
 import type { Album, LibraryIndex, Track } from "./types.ts";
@@ -412,3 +412,29 @@ it("mergeSettings valida los ajustes del reproductor", () => {
   console.log(`\n${passed} pruebas ok, ${failed} fallidas`);
   if (failed > 0) process.exit(1);
 })();
+
+// ---------------------------------------------------------------- ventana de Webamp
+
+it("layoutWindows apila las ventanas dentro del escenario en coordenadas de página", () => {
+  const p = layoutWindows({ left: 300, top: 200, width: 800, height: 600 }, 1, false);
+  eq(p.main, { x: 312, y: 212 });
+  eq(p.equalizer, { x: 312, y: 212 + 116 });
+  eq(p.playlist, { x: 312 + 275, y: 212 });
+  eq(p.milkdrop, undefined);
+});
+
+it("layoutWindows escala a 2x y ubica Milkdrop bajo el ecualizador", () => {
+  const p = layoutWindows({ left: 0, top: 0, width: 1200, height: 900 }, 2, true);
+  eq(p.equalizer, { x: 12, y: 12 + 232 });
+  eq(p.playlist, { x: 12 + 550, y: 12 });
+  eq(p.milkdrop, { x: 12, y: 12 + 232 + 232 });
+});
+
+it("clampVolume acota a 0..100 y rechaza valores no numéricos", () => {
+  eq(clampVolume(50), 50);
+  eq(clampVolume(140), 100);
+  eq(clampVolume(-3), 0);
+  eq(clampVolume(33.6), 34);
+  eq(clampVolume("abc"), 75);
+  eq(clampVolume(Number.NaN, 20), 20);
+});

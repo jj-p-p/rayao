@@ -282,6 +282,17 @@ run_mutation "player settings accept any uiMode" src/settings.ts \
 run_mutation "player settings accept non-string roots" src/settings.ts \
   '  return Array.isArray(v) && v.every((x) => typeof x === "string" && x.trim() !== "");' '  return Array.isArray(v);' "$PLAYER"
 
+run_mutation "layoutWindows forgets the stage offset" src/player/webampHost.ts \
+  'const x0 = Math.round(stage.left + STAGE_PAD);' 'const x0 = Math.round(STAGE_PAD);' "$TS"
+run_mutation "layoutWindows ignores the scale" src/player/webampHost.ts \
+  'const w = MAIN_W * scale;' 'const w = MAIN_W;' "$TS"
+run_mutation "layoutWindows places Milkdrop over the equalizer" src/player/webampHost.ts \
+  'if (milkdrop) points.milkdrop = { x: x0, y: y0 + h + eq };' 'if (milkdrop) points.milkdrop = { x: x0, y: y0 + h };' "$TS"
+run_mutation "clampVolume does not clamp the top" src/player/webampHost.ts \
+  'return Math.min(100, Math.max(0, Math.round(n)));' 'return Math.max(0, Math.round(n));' "$TS"
+run_mutation "clampVolume passes NaN through" src/player/webampHost.ts \
+  'if (!Number.isFinite(n)) return fallback;' 'if (false) return fallback;' "$TS"
+
 echo
 echo "caught: $caught  survived: $survived"
 [ "$survived" -eq 0 ]

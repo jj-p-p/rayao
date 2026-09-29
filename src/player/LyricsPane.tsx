@@ -13,9 +13,16 @@ interface Props {
   /** Whether the pane is on screen; polling stops when hidden. */
   active: boolean;
   onSaveLrc: (track: Track, lrc: string) => Promise<void>;
+  /** Jump playback to a time (clicking a synced line). */
+  onSeek: (seconds: number) => void;
 }
 
 const POLL_MS = 200;
+
+function formatTime(seconds: number): string {
+  const s = Math.max(0, Math.floor(seconds));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
 
 const SOURCE_LABEL: Record<LyricsSource, string> = {
   embedded: "letra incrustada en el archivo",
@@ -25,7 +32,7 @@ const SOURCE_LABEL: Record<LyricsSource, string> = {
   error: "no se pudo consultar LRCLIB",
 };
 
-export function LyricsPane({ track, resolver, useLrclib, getPosition, active: paneActive, onSaveLrc }: Props) {
+export function LyricsPane({ track, resolver, useLrclib, getPosition, active: paneActive, onSaveLrc, onSeek }: Props) {
   const [result, setResult] = useState<LyricsResult | null>(null);
   const [doc, setDoc] = useState<LrcDocument | null>(null);
   const [position, setPosition] = useState(0);
@@ -126,11 +133,25 @@ export function LyricsPane({ track, resolver, useLrclib, getPosition, active: pa
 
       {doc ? (
         <ol ref={listRef} className={"lyrics-lines" + (doc.synced ? " synced" : "")} aria-live="off">
-          {doc.lines.map((l, i) => (
-            <li key={i} className={i === active ? "active" : i < active ? "past" : ""}>
-              {l.text || " "}
-            </li>
-          ))}
+          {doc.lines.map((l, i) =>
+            doc.synced ? (
+              <li key={i} className={i === active ? "active" : i < active ? "past" : ""}>
+                <button
+                  type="button"
+                  className="lyric-line"
+                  onClick={() => {
+                    onSeek(l.time);
+                    setPosition(l.time);
+                  }}
+                  title={"Saltar a " + formatTime(l.time)}
+                >
+                  {l.text || " "}
+                </button>
+              </li>
+            ) : (
+              <li key={i}>{l.text || " "}</li>
+            ),
+          )}
         </ol>
       ) : null}
 

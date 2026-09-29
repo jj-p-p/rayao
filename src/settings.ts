@@ -31,6 +31,8 @@ export interface Settings {
   useLrclib: boolean;
   webampScale: 1 | 2;
   recentSkins: string[];
+  /** Playback volume, 0..100. */
+  volume: number;
 }
 
 export type UiMode = "rip" | "listen";
@@ -61,6 +63,7 @@ export const DEFAULT_SETTINGS: Settings = {
   useLrclib: false,
   webampScale: 1,
   recentSkins: [],
+  volume: 75,
 };
 
 export const SPEED_PRESETS: { value: number; label: string; hint: string }[] = [
@@ -107,6 +110,7 @@ const VALIDATORS: Partial<Record<keyof Settings, (v: unknown) => boolean>> = {
   uiMode: (v) => v === "rip" || v === "listen",
   webampScale: (v) => v === 1 || v === 2,
   recentSkins: isStringArray,
+  volume: (v) => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 100,
 };
 
 function isStringArray(v: unknown): boolean {

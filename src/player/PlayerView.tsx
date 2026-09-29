@@ -144,6 +144,33 @@ export function PlayerView({ visible, settings, pendingFolder, onPendingHandled,
   // Stable reader for the lyrics pane; it polls on its own so this view never
   // re-renders on playback ticks.
   const getPosition = useCallback(() => (webampHost.ready ? webampHost.timeElapsed() : 0), []);
+  const seekTo = useCallback((s: number) => webampHost.seekTo(s), []);
+
+  // Webamp draws its windows on a desktop element attached to document.body, in
+  // page coordinates: keep them glued to the stage and hide them with the view.
+  useEffect(() => {
+    if (!mounted || !stageRef.current) return;
+    const stage = stageRef.current;
+    const place = () => webampHost.positionWindows(stage);
+    place();
+    const ro = new ResizeObserver(place);
+    ro.observe(stage);
+    window.addEventListener("resize", place);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener("resize", place);
+    };
+  }, [mounted, milkdrop]);
+
+  useEffect(() => {
+    if (!mounted) return;
+    webampHost.setDesktopVisible(visible);
+  }, [mounted, visible]);
+
+  // Volume: applied on mount and persisted in settings.
+  useEffect(() => {
+    if (mounted) webampHost.setVolume(settings.volume);
+  }, [mounted, settings.volume]);
 
   const playAlbum = useCallback((album: Album, from?: Track) => {
     const tracks = sortTracks(album.tracks);
@@ -239,6 +266,20 @@ export function PlayerView({ visible, settings, pendingFolder, onPendingHandled,
           <button className="btn" onClick={toggleMilkdrop} disabled={!mounted} aria-pressed={milkdrop}>
             <Icon name="music" /> {milkdrop ? "Ocultar Milkdrop" : "Milkdrop"}
           </button>
+          <label className="volume">
+            <Icon name="music" size={14} />
+            <input
+              type="range"
+              min={0}
+              max={100}
+              step={1}
+              value={settings.volume}
+              disabled={!mounted}
+              aria-label="Volumen"
+              onChange={(e) => onSettings({ volume: Number(e.target.value) })}
+            />
+            <span className="small dim mono">{settings.volume}%</span>
+          </label>
           <span className="grow" />
           {current ? (
             <span className="small dim" aria-live="polite">
@@ -268,6 +309,7 @@ export function PlayerView({ visible, settings, pendingFolder, onPendingHandled,
         getPosition={getPosition}
         active={visible && mounted}
         onSaveLrc={(t, lrc) => playerApi.saveLrc(t.path, lrc)}
+        onSeek={seekTo}
       />
     </div>
   );

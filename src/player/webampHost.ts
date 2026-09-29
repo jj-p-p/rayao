@@ -24,6 +24,53 @@ type WebampCtor = typeof Webamp;
 // Window geometry of Winamp 2 skins in base size.
 const MAIN_W = 275;
 const MAIN_H = 116;
+const EQ_H = 116;
+const STAGE_PAD = 12;
+
+/** Webamp's windows sit below Rayao's sticky header (z-index 5) and drawer (20). */
+const WEBAMP_Z_INDEX = 3;
+
+export interface Rect {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+export interface WindowPoints {
+  main: { x: number; y: number };
+  equalizer: { x: number; y: number };
+  playlist: { x: number; y: number };
+  milkdrop?: { x: number; y: number };
+}
+
+/**
+ * Absolute (document) coordinates for the Winamp windows so they sit inside the
+ * stage rectangle: main at the top-left, equalizer under it, playlist to the
+ * right, Milkdrop under the equalizer. Webamp renders its windows in a portal
+ * on document.body, so the stage's own box is never a positioning context.
+ */
+export function layoutWindows(stage: Rect, scale: 1 | 2, milkdrop: boolean): WindowPoints {
+  const x0 = Math.round(stage.left + STAGE_PAD);
+  const y0 = Math.round(stage.top + STAGE_PAD);
+  const w = MAIN_W * scale;
+  const h = MAIN_H * scale;
+  const eq = EQ_H * scale;
+  const points: WindowPoints = {
+    main: { x: x0, y: y0 },
+    equalizer: { x: x0, y: y0 + h },
+    playlist: { x: x0 + w, y: y0 },
+  };
+  if (milkdrop) points.milkdrop = { x: x0, y: y0 + h + eq };
+  return points;
+}
+
+/** Volume is a percentage; anything else (NaN, strings from settings) becomes a safe default. */
+export function clampVolume(value: unknown, fallback = 75): number {
+  const n = typeof value === "number" ? value : Number(value);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(100, Math.max(0, Math.round(n)));
+}
 
 export class WebampHost {
   private webamp: Webamp | null = null;
@@ -44,7 +91,7 @@ export class WebampHost {
       const mod = await import("webamp/butterchurn");
       const Ctor = mod.default as WebampCtor;
       const webamp = new Ctor({
-        zIndex: 5,
+        zIndex: WEBAMP_Z_INDEX,
         enableMediaSession: true,
         enableDoubleSizeMode: opts.doubleSize,
         windowLayout: {
@@ -61,8 +108,45 @@ export class WebampHost {
       });
       await webamp.renderInto(container);
       this.webamp = webamp;
+      this.scale = opts.doubleSize ? 2 : 1;
+      this.positionWindows(container);
     })();
     return this.mounting;
+  }
+
+  private scale: 1 | 2 = 1;
+
+  /**
+   * Moves the windows onto the stage element (absolute document coordinates).
+   * Call it after mount and whenever the stage moves or resizes.
+   */
+  positionWindows(stage: HTMLElement) {
+    if (!this.webamp) return;
+    const r = stage.getBoundingClientRect();
+    const rect: Rect = { left: r.left + window.scrollX, top: r.top + window.scrollY, width: r.width, height: r.height };
+    const points = layoutWindows(rect, this.scale, this.milkdropOpen);
+    (this.webamp.store as { dispatch: (a: unknown) => void }).dispatch({
+      type: "UPDATE_WINDOW_POSITIONS",
+      positions: points,
+      absolute: true,
+    });
+  }
+
+  /** Webamp's desktop lives on document.body; hide it while Rayao shows the rip screens. */
+  setDesktopVisible(visible: boolean) {
+    for (const el of document.querySelectorAll<HTMLElement>(".webamp-desktop")) {
+      el.style.display = visible ? "" : "none";
+    }
+  }
+
+  seekTo(seconds: number) {
+    if (!this.webamp || !Number.isFinite(seconds)) return;
+    this.webamp.seekToTime(Math.max(0, seconds));
+  }
+
+  /** 0..100 */
+  setVolume(volume: number) {
+    this.webamp?.setVolume(clampVolume(volume));
   }
 
   onTrackChange(cb: (t: TrackChange) => void): () => void {
