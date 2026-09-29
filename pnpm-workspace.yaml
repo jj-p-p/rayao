@@ -1,0 +1,6 @@
+# Postura anti supply-chain (ver docs/decisiones/ADR-0002-pnpm-y-supply-chain.md).
+# - minimumReleaseAge: no instalar versiones publicadas hace menos de 7 dias.
+# - allowBuilds: los scripts de instalacion quedan bloqueados salvo esta allowlist.
+minimumReleaseAge: 10080
+allowBuilds:
+  esbuild: true
