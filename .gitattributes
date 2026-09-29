@@ -1,0 +1,8 @@
+# Normalize line endings: LF in the repo, native on checkout is not wanted (Rust, C#, TS and YAML all handle LF).
+* text=auto eol=lf
+*.png binary
+*.ico binary
+*.icns binary
+*.dll binary
+*.exe binary
+*.cl binary
