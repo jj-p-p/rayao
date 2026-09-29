@@ -328,20 +328,6 @@ export function PlayerView({ visible, settings, pendingFolder, onPendingHandled,
           <button className="btn" onClick={() => setEqOpen((o) => !o)} disabled={!mounted} aria-pressed={eqOpen} aria-controls="eq-panel">
             <Icon name="settings" /> Ecualizador
           </button>
-          <label className="volume">
-            <Icon name="music" size={14} />
-            <input
-              type="range"
-              min={0}
-              max={100}
-              step={1}
-              value={settings.volume}
-              disabled={!mounted}
-              aria-label="Volumen"
-              onChange={(e) => onSettings({ volume: Number(e.target.value) })}
-            />
-            <span className="small dim mono">{settings.volume}%</span>
-          </label>
           <span className="grow" />
           {current ? (
             <span className="small dim" aria-live="polite">
