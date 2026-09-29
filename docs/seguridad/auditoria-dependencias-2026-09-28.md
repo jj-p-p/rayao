@@ -377,8 +377,13 @@ considera libres. El `LICENSE` del repo debe ser coherente con esto (revisar).
   código nativo, sin Unrar ni SharpZipLib ni MAC_SDK); ADR-0001, README y LICENSE
   corregidos a GPL-2.0-or-later (CUETools) y GPL-3.0 (Rayao).
 - H4: `allowBuilds: {}` y ADR-0002 corregida.
-- H5: `dirs = "7"`, copia duplicada eliminada.
-- Pendiente: script de cooldown para Cargo (acción 5) y `cargo deny`, en una auditoría aparte.
+- H5: con tauri 2.11.6 la versión compartida de `dirs` es 6.0.0, así que Rayao declara
+  `dirs = "6"` (no "7" como se propuso asumiendo tauri 2.12); una sola copia en el árbol.
+- Acción 5 hecha: `scripts/cargo-cooldown.py` resuelve el lock desde cero
+  (`cargo generate-lockfile`) y baja cada crate con menos de 7 días a su versión compatible
+  más antigua que cumpla; los grupos con versiones fijadas entre sí (wasm-bindgen, js-sys,
+  web-sys) se bajan editando el lock y validando con `cargo fetch`. No se toma ningún
+  lock de otro proyecto como referencia. Pendiente: evaluar `cargo deny` en una auditoría aparte.
 
 ## 7. Acciones recomendadas
 

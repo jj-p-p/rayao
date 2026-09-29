@@ -78,7 +78,7 @@ def fetch_versions(name, cache):
             break
         except Exception as ex:  # network hiccup or 429: back off and retry
             if attempt == 3:
-                raise SystemExit(f"crates.io no respondió para {name}: {ex}")
+                raise SystemExit(f"crates.io no respondio para {name}: {ex}")
             time.sleep(5 * (attempt + 1))
     versions = {v["num"]: v["created_at"] for v in data["versions"] if not v.get("yanked")}
     cache[name] = versions
@@ -141,20 +141,51 @@ def one_round(apply, cache, now):
             offenders.append((name, version, age, target))
     if not offenders:
         return 0
-    print(f"  {len(offenders)} crate(s) con menos de {MIN_AGE_DAYS} días:")
+    print(f"  {len(offenders)} crate(s) con menos de {MIN_AGE_DAYS} dias:")
     for name, version, age, target in offenders:
-        fix = f"-> {target}" if target else "-> sin versión compatible más antigua"
+        fix = f"-> {target}" if target else "-> sin version compatible más antigua"
         print(f"    {name}@{version} ({age:.1f} d) {fix}")
     if not apply:
         return len(offenders)
+    stubborn = []
     for name, version, _, target in offenders:
         if not target:
             continue
         cmd = ["cargo", "update", "-p", f"{name}@{version}", "--precise", target]
         r = subprocess.run(cmd, cwd=CRATE_DIR, capture_output=True, text=True)
         if r.returncode != 0:
-            print(f"    no se pudo bajar {name}: {r.stderr.strip().splitlines()[-1] if r.stderr else r.returncode}")
+            stubborn.append((name, version, target))
+    if stubborn:
+        # Crates that pin each other with exact versions (wasm-bindgen, js-sys,
+        # web-sys...) cannot move one at a time: rewrite the whole group in the
+        # lockfile and let `cargo fetch` validate the graph and fill the checksums.
+        print(f"    {len(stubborn)} crate(s) se bajan en grupo editando el lockfile:")
+        for name, version, target in stubborn:
+            print(f"      {name} {version} -> {target}")
+        rewrite_lock(stubborn)
+        r = subprocess.run(["cargo", "fetch"], cwd=CRATE_DIR, capture_output=True, text=True)
+        if r.returncode != 0:
+            print("    cargo fetch rechazo el lockfile editado:")
+            print("      " + "\n      ".join(r.stderr.strip().splitlines()[-6:]))
     return len(offenders)
+
+
+def rewrite_lock(changes):
+    """Sets new versions for the given crates in Cargo.lock and drops their checksums."""
+    text = open(LOCK, encoding="utf-8").read()
+    blocks = text.split("[[package]]")
+    wanted = {(n, v): t for n, v, t in changes}
+    for i in range(1, len(blocks)):
+        name = re.search(r'^name = "([^"]+)"', blocks[i], re.M)
+        version = re.search(r'^version = "([^"]+)"', blocks[i], re.M)
+        if not name or not version:
+            continue
+        target = wanted.get((name.group(1), version.group(1)))
+        if not target:
+            continue
+        blocks[i] = re.sub(r'^version = "[^"]+"', f'version = "{target}"', blocks[i], count=1, flags=re.M)
+        blocks[i] = re.sub(r'^checksum = "[^"]+"\n', "", blocks[i], count=1, flags=re.M)
+    open(LOCK, "w", encoding="utf-8", newline="\n").write("[[package]]".join(blocks))
 
 
 def main():
