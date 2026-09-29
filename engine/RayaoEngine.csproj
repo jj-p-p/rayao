@@ -26,6 +26,8 @@
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+    <!-- NuGet lockfile: a restore that would change the dependency graph fails loudly. -->
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
     <NoWarn>CS1591;CS0618</NoWarn>
   </PropertyGroup>
 
@@ -57,7 +59,8 @@
   -->
   <Target Name="CopyCueTools" AfterTargets="Build">
     <ItemGroup>
-      <CueToolsFiles Include="$(CueToolsDir)\**\*.*" Exclude="$(CueToolsDir)\*.exe;$(CueToolsDir)\*.exe.config;$(CueToolsDir)\de-DE\**;$(CueToolsDir)\ru-RU\**;$(CueToolsDir)\interop\**" />
+      <!-- The vendor tree is already trimmed to what Rayao uses (docs/seguridad, seccion 5.2); copy it verbatim. -->
+      <CueToolsFiles Include="$(CueToolsDir)\**\*.*" />
     </ItemGroup>
     <Copy SourceFiles="@(CueToolsFiles)" DestinationFiles="@(CueToolsFiles->'$(OutDir)%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
   </Target>
