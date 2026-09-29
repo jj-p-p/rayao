@@ -1822,3 +1822,9 @@ button.link {
   text-decoration: underline;
   margin-left: 0.35rem;
 }
+
+/* Nodo exclusivo de Webamp dentro del escenario (ver PlayerView). */
+.webamp-host {
+  position: absolute;
+  inset: 0;
+}

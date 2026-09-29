@@ -31,6 +31,9 @@ interface Props {
 
 export function PlayerView({ visible, settings, pendingFolder, onPendingHandled, onSettings }: Props) {
   const stageRef = useRef<HTMLDivElement>(null);
+  // Webamp gets a node of its own: React never renders children into it, so the two
+  // React trees (ours and Webamp's) never fight over the same DOM parent.
+  const hostRef = useRef<HTMLDivElement>(null);
   const [index, setIndex] = useState<LibraryIndex | null>(null);
   const [scanning, setScanning] = useState(false);
   const [progress, setProgress] = useState<LibraryProgress | null>(null);
@@ -126,10 +129,10 @@ export function PlayerView({ visible, settings, pendingFolder, onPendingHandled,
   // ------------------------------------------------------------ webamp
 
   useEffect(() => {
-    if (!visible || !stageRef.current) return;
+    if (!visible || !hostRef.current) return;
     let cancelled = false;
     webampHost
-      .mount(stageRef.current, { milkdrop: settings.milkdropOnStart, doubleSize: settings.webampScale === 2 })
+      .mount(hostRef.current, { milkdrop: settings.milkdropOnStart, doubleSize: settings.webampScale === 2 })
       .then(() => {
         if (cancelled) return;
         setMounted(true);
@@ -357,6 +360,7 @@ export function PlayerView({ visible, settings, pendingFolder, onPendingHandled,
           />
         ) : null}
         <div ref={stageRef} className="webamp-stage">
+          <div ref={hostRef} className="webamp-host" />
           {!mounted ? (
             <div className="stage-loading">
               <Icon name="spinner" className="spin" size={28} />
