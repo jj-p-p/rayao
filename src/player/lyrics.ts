@@ -9,15 +9,18 @@
 
 import type { EmbeddedLyrics, Track } from "./types.ts";
 
-export type LyricsSource = "embedded" | "cache" | "lrclib" | "none";
+/** "error" means the provider could not be reached; it is not a real miss. */
+export type LyricsSource = "embedded" | "cache" | "lrclib" | "none" | "error";
 
 export interface LyricsResult {
   source: LyricsSource;
   /** LRC text when synced lyrics exist, otherwise null. */
   synced: string | null;
   plain: string | null;
-  /** Set when the cache says the lookup already failed (no network retry). */
+  /** Set when the provider answered and really has nothing for this track. */
   notFound?: boolean;
+  /** Human-readable reason when source is "error" (network, CORS, 5xx, rate limit). */
+  error?: string;
 }
 
 export interface CacheEntry {
@@ -26,9 +29,14 @@ export interface CacheEntry {
   synced: string | null;
   plain: string | null;
   notFound: boolean;
+  /** Validity in ms from `at`; absent means CACHE_TTL_MS. Transport failures use ERROR_TTL_MS. */
+  ttl?: number;
+  error?: string;
 }
 
 export const CACHE_TTL_MS = 7 * 24 * 3600 * 1000;
+/** A transport failure is remembered only briefly so the next play retries on its own. */
+export const ERROR_TTL_MS = 10 * 60 * 1000;
 export const LRCLIB_BASE = "https://lrclib.net";
 export const LRCLIB_CLIENT = "Rayao/0.1.0 (https://github.com/kakas/rayao)";
 export const MIN_INTERVAL_MS = 300;
@@ -43,13 +51,16 @@ export function parseCacheEntry(raw: string | null, now: number): CacheEntry | n
   try {
     const e = JSON.parse(raw) as Partial<CacheEntry>;
     if (typeof e.at !== "number" || typeof e.source !== "string") return null;
-    if (now - e.at > CACHE_TTL_MS) return null;
+    const ttl = typeof e.ttl === "number" && e.ttl > 0 ? e.ttl : CACHE_TTL_MS;
+    if (now - e.at > ttl) return null;
     return {
       at: e.at,
       source: e.source as LyricsSource,
       synced: typeof e.synced === "string" ? e.synced : null,
       plain: typeof e.plain === "string" ? e.plain : null,
       notFound: Boolean(e.notFound),
+      ttl,
+      error: typeof e.error === "string" ? e.error : undefined,
     };
   } catch {
     return null;
@@ -165,12 +176,28 @@ export class LyricsResolver {
     if (!force) {
       const cached = parseCacheEntry(await this.backend.cacheGet(key).catch(() => null), this.clock.now());
       if (cached) {
+        if (cached.source === "error") return { source: "error", synced: null, plain: null, error: cached.error ?? "" };
         if (cached.notFound) return { source: "none", synced: null, plain: null, notFound: true };
         return { source: "cache", synced: cached.synced, plain: cached.plain };
       }
     }
     if (!this.options.useLrclib) return { source: "none", synced: null, plain: null };
-    const hit = await this.fetchLrclib(track);
+    const outcome = await this.fetchLrclib(track);
+    if (outcome.kind === "transport") {
+      // Not a miss: remember it only briefly so the next play retries by itself.
+      const entry: CacheEntry = {
+        at: this.clock.now(),
+        source: "error",
+        synced: null,
+        plain: null,
+        notFound: false,
+        ttl: ERROR_TTL_MS,
+        error: outcome.error,
+      };
+      await this.backend.cacheSet(key, JSON.stringify(entry)).catch(() => undefined);
+      return { source: "error", synced: null, plain: null, error: outcome.error };
+    }
+    const hit = outcome.hit;
     const entry: CacheEntry = {
       at: this.clock.now(),
       source: "lrclib",
@@ -188,39 +215,56 @@ export class LyricsResolver {
     if (delay > 0) await this.clock.sleep(delay);
   }
 
-  private async request(url: string): Promise<HttpResponse | null> {
+  /**
+   * One LRCLIB request with the throttling policy. A thrown fetch (offline, DNS,
+   * CORS), a 5xx or a rate limit that persists after one wait are transport
+   * failures; any other status (200, 404...) is a real answer.
+   */
+  private async request(url: string): Promise<RequestOutcome> {
     await this.throttle(0, null);
     this.lastRequestAt = this.clock.now();
     let res: HttpResponse;
     try {
       res = await this.http.get(url);
-    } catch {
-      return null;
+    } catch (err) {
+      return { kind: "transport", error: "No se pudo conectar con LRCLIB: " + describe(err) };
     }
     if (res.status === 429 || res.status === 503) {
       await this.throttle(res.status, res.headers.get("Retry-After"));
       this.lastRequestAt = this.clock.now();
       try {
         res = await this.http.get(url);
-      } catch {
-        return null;
+      } catch (err) {
+        return { kind: "transport", error: "No se pudo conectar con LRCLIB: " + describe(err) };
       }
+      if (res.status === 429) return { kind: "transport", error: "LRCLIB pidió esperar (límite de peticiones)." };
     }
-    return res;
+    if (res.status >= 500) return { kind: "transport", error: "LRCLIB respondió con error " + res.status + "." };
+    return { kind: "ok", res };
   }
 
-  private async fetchLrclib(track: Track): Promise<LrclibHit | null> {
+  private async fetchLrclib(track: Track): Promise<LookupOutcome> {
     const exact = await this.request(lrclibGetUrl(track));
-    if (exact && exact.status === 200) {
-      const hit = (await exact.json().catch(() => null)) as LrclibHit | null;
-      if (hit && (hit.syncedLyrics || hit.plainLyrics)) return hit;
+    if (exact.kind === "transport") return exact;
+    if (exact.res.status === 200) {
+      const hit = (await exact.res.json().catch(() => null)) as LrclibHit | null;
+      if (hit && (hit.syncedLyrics || hit.plainLyrics)) return { kind: "ok", hit };
     }
     const search = await this.request(lrclibSearchUrl(track));
-    if (!search || search.status !== 200) return null;
-    const hits = (await search.json().catch(() => [])) as LrclibHit[];
-    return Array.isArray(hits) ? pickSearchHit(hits, track) : null;
+    if (search.kind === "transport") return search;
+    if (search.res.status !== 200) return { kind: "ok", hit: null };
+    const hits = (await search.res.json().catch(() => [])) as LrclibHit[];
+    return { kind: "ok", hit: Array.isArray(hits) ? pickSearchHit(hits, track) : null };
   }
 }
+
+type RequestOutcome = { kind: "ok"; res: HttpResponse } | { kind: "transport"; error: string };
+type LookupOutcome = { kind: "ok"; hit: LrclibHit | null } | { kind: "transport"; error: string };
+
+function describe(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
 
 /** Browser fetch wrapper with the client header LRCLIB asks for. */
 export const browserHttp: Http = {

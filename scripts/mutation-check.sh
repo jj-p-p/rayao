@@ -10,7 +10,7 @@
 set -u
 cd "$(dirname "$0")/.."
 
-for f in src-tauri/src/lib.rs engine/Commands.cs engine/Session.cs engine/Protocol.cs engine/Tagger.cs src/state.ts src/template.ts src/settings.ts src/player/lrc.ts src/player/lyrics.ts src/player/library.ts; do
+for f in src-tauri/src/lib.rs engine/Commands.cs engine/Session.cs engine/Protocol.cs engine/Tagger.cs src/state.ts src/template.ts src/settings.ts src/player/lrc.ts src/player/lyrics.ts src/player/library.ts src/player/webampHost.ts; do
   if ! git diff --quiet -- "$f"; then
     echo "Working tree has uncommitted changes in $f; commit or stash first." >&2
     exit 2
@@ -196,7 +196,11 @@ run_mutation "activeLineIndex picks the next line instead of the last reached" s
 run_mutation "cacheKey keeps case" src/player/lyrics.ts \
   '  const norm = (s: string) => s.trim().toLowerCase();' '  const norm = (s: string) => s.trim();' "$PLAYER"
 run_mutation "parseCacheEntry ignores the TTL" src/player/lyrics.ts \
-  '    if (now - e.at > CACHE_TTL_MS) return null;' '    if (false) return null;' "$PLAYER"
+  '    if (now - e.at > ttl) return null;' '    if (false) return null;' "$PLAYER"
+run_mutation "parseCacheEntry ignores the per-entry TTL" src/player/lyrics.ts \
+  '    const ttl = typeof e.ttl === "number" && e.ttl > 0 ? e.ttl : CACHE_TTL_MS;' '    const ttl = CACHE_TTL_MS;' "$PLAYER"
+run_mutation "nextDelayMs ignores an HTTP-date Retry-After" src/player/lyrics.ts \
+  '        if (Number.isFinite(at)) wait = Math.max(0, at - input.now);' '        if (false) wait = Math.max(0, at - input.now);' "$PLAYER"
 run_mutation "nextDelayMs ignores Retry-After seconds" src/player/lyrics.ts \
   '      if (Number.isFinite(secs) && secs >= 0) wait = secs * 1000;' '      if (false) wait = secs * 1000;' "$PLAYER"
 run_mutation "nextDelayMs forgets the minimum interval" src/player/lyrics.ts \
@@ -209,6 +213,22 @@ run_mutation "resolver queries LRCLIB even when disabled" src/player/lyrics.ts \
   '    if (!this.options.useLrclib) return { source: "none", synced: null, plain: null };' '    if (false) return { source: "none", synced: null, plain: null };' "$PLAYER"
 run_mutation "resolver never caches a miss" src/player/lyrics.ts \
   '      notFound: !hit,' '      notFound: false,' "$PLAYER"
+run_mutation "resolver caches a transport failure as a miss" src/player/lyrics.ts \
+  '        notFound: false,
+        ttl: ERROR_TTL_MS,' \
+  '        notFound: true,
+        ttl: ERROR_TTL_MS,' "$PLAYER"
+run_mutation "resolver remembers a transport failure for a week" src/player/lyrics.ts \
+  '        ttl: ERROR_TTL_MS,' '        ttl: CACHE_TTL_MS,' "$PLAYER"
+run_mutation "request treats a 5xx as a real answer" src/player/lyrics.ts \
+  '    if (res.status >= 500) return { kind: "transport", error: "LRCLIB respondió con error " + res.status + "." };' \
+  '    if (false) return { kind: "transport", error: "LRCLIB respondió con error " + res.status + "." };' "$PLAYER"
+run_mutation "request treats an exhausted 429 as a real answer" src/player/lyrics.ts \
+  '      if (res.status === 429) return { kind: "transport", error: "LRCLIB pidió esperar (límite de peticiones)." };' \
+  '      if (false) return { kind: "transport", error: "LRCLIB pidió esperar (límite de peticiones)." };' "$PLAYER"
+run_mutation "parseLrc applies [offset:] with the inverted sign" src/player/lrc.ts \
+  '        .map((l) => ({ time: Math.max(0, l.time - offsetMs / 1000), text: l.text }))' \
+  '        .map((l) => ({ time: Math.max(0, l.time + offsetMs / 1000), text: l.text }))' "$PLAYER"
 run_mutation "resolver ignores force" src/player/lyrics.ts \
   '    if (!force) {' '    if (true) {' "$PLAYER"
 run_mutation "sortName keeps the leading article" src/player/library.ts \

@@ -57,10 +57,12 @@ export function parseLrc(source: string): LrcDocument {
     }
   }
   const synced = lines.some((l) => l.time >= 0);
+  // [offset:] convention (LRCLIB, MiniLyrics, Lyrics Show, lrc-kit): a positive
+  // offset makes the lyrics appear earlier, so the effective time is tag - offset.
   const out = synced
     ? lines
         .filter((l) => l.time >= 0)
-        .map((l) => ({ time: Math.max(0, l.time + offsetMs / 1000), text: l.text }))
+        .map((l) => ({ time: Math.max(0, l.time - offsetMs / 1000), text: l.text }))
         .sort((a, b) => a.time - b.time)
     : lines;
   return { lines: out, meta, synced };
