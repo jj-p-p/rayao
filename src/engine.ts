@@ -114,6 +114,8 @@ export interface RipDone {
   repaired: boolean;
   repairStatus?: string;
   elapsedSeconds: number;
+  /** Files whose tags could not be written because another process kept them open; audio is intact. */
+  untaggedFiles?: string[];
   tracks: TrackResultDto[];
 }
 

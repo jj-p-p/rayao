@@ -91,6 +91,14 @@ export function ResultView({ state, done, showAdvanced, onRepair, onAnother }: P
         </div>
       </div>
 
+      {done.untaggedFiles && done.untaggedFiles.length > 0 ? (
+        <div className="card warn" role="status">
+          <strong>Audio intacto, etiquetas pendientes.</strong> Otro programa mantuvo abiertos estos archivos
+          y no se pudieron etiquetar: {done.untaggedFiles.map((f) => f.split(/[\\/]/).pop()).join(", ")}. Puedes
+          cerrar ese programa y usar "Verificar carpeta" para completar las etiquetas.
+        </div>
+      ) : null}
+
       <div className="row wrap">
         {v === "errors" && done.canRepair ? (
           <button className="btn primary" onClick={onRepair}>
