@@ -157,10 +157,17 @@ mod tests {
 
     #[test]
     fn oneshot_returns_last_result_line() {
-        let out = "{\"ev\":\"status\",\"text\":\"leyendo\"}\n{\"ev\":\"result\",\"drives\":[]}\n";
+        let out = "{\"ev\":\"status\",\"text\":\"leyendo\"}\n{\"ev\":\"result\",\"n\":1}\n{\"ev\":\"result\",\"n\":2}\n";
         let v = parse_oneshot(out, "", Some(0)).unwrap();
         assert_eq!(v["ev"], "result");
-        assert!(v["drives"].is_array());
+        assert_eq!(v["n"], 2, "the last result line must win");
+    }
+
+    #[test]
+    fn oneshot_result_beats_earlier_error() {
+        // An engine that recovers and still prints a result is a success.
+        let out = "{\"ev\":\"error\",\"text\":\"transitorio\"}\n{\"ev\":\"result\",\"ok\":true}\n";
+        assert!(parse_oneshot(out, "", Some(0)).is_ok());
     }
 
     #[test]
