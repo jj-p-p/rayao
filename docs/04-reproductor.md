@@ -108,12 +108,61 @@ Decisiones abiertas, resueltas en las ADR:
 
 Servir archivos locales: Tauri expone archivos con el protocolo `asset://` bajo un
 alcance explícito. El alcance se limita a las carpetas de la biblioteca; el CSP de
-`tauri.conf.json` debe incluir `media-src asset: http://asset.localhost`.
+`tauri.conf.json` incluye `media-src asset: http://asset.localhost` y, desde la Fase 6,
+`connect-src` e `img-src` para el Museo de Skins (ADR-0008).
 
 Lectura de tags: FLAC lleva comentarios Vorbis; el shell Rust los lee con un parser
 propio (bloques `VORBIS_COMMENT` y `PICTURE` del contenedor FLAC son sencillos y bien
 especificados), sin dependencia externa. Esto respeta "replicar antes que depender"
 en el núcleo.
+
+## Reproductor completo: lista de capacidades
+
+Estado al 2026-09-29. "Hecho" significa implementado y con pruebas; "en curso" es la Fase 6.
+
+| Capacidad | Estado | Notas |
+|---|---|---|
+| Transporte: play, pausa, stop, siguiente, anterior | hecho | Botones del skin y `webampHost` (play, pause, next, previous). |
+| Barra de posición | hecho | La del skin. |
+| Salto por clic en una línea de la letra | en curso | `webamp.seekToTime(segundos)` desde `LyricsPane` en letras sincronizadas. |
+| Volumen y balance | en curso | Los controles del skin existen, pero la ventana principal no era visible (ver "Diseño de ventana"). Se agrega un control de volumen propio en la barra del escenario con `setVolume(0..100)` y la rueda del ratón. |
+| Aleatorio y repetición | en curso | Acciones del store `TOGGLE_SHUFFLE` y `TOGGLE_REPEAT`; botones en la barra propia además de los del skin. |
+| Cola y lista: agregar, quitar, reordenar, guardar y cargar `.m3u` | en curso | Agregar y reemplazar ya existen (`appendTracks`, `setTracksToPlay`); quitar y reordenar con la playlist del skin; `.m3u` con rutas relativas escrito por el shell. |
+| Teclas multimedia | hecho | `enableMediaSession` de Webamp: título, artista, álbum, carátula, play/pausa/siguiente/anterior. |
+| Atajos de teclado en la app | en curso | Espacio (play/pausa), flechas (saltar 5 s, volumen), N/P (pista), L (letra), K (skins). |
+| "Sonando ahora" con carátula | en curso | Tarjeta sobre el escenario con carátula grande, título, artista, álbum y año. |
+| Ecualizador con perfiles por álbum | en curso (ADR-0009) | Etapa 1 sobre las 10 bandas de Webamp; importación y exportación Peace/APO aproximadas. |
+| Skins: galería, importación, instaladas | en curso (ADR-0008) | Museo de Skins de Winamp bajo demanda, `<app local data>/skins/`, papelera. |
+| Visualizador Milkdrop | pendiente de decisión | Sus presets se compilan con `new Function`, bloqueado por el CSP (`script-src` sin `unsafe-eval`). Activarlo requiere abrir `'unsafe-eval'` solo en el modo Escuchar o un visualizador propio sin eval. Lo decide el usuario. |
+| Letras: incrustadas, LRCLIB, guardar `.lrc` | hecho | LRCLIB apagado por defecto (ADR-0006); estado "error" para fallos de red. |
+| Biblioteca: escaneo, búsqueda, carpetas raíz | hecho | Índice con carátulas; raíces explícitas en el backend. |
+| Integración con el ripeo ("Escuchar ahora") | hecho | Escanea y encola el álbum recién ripeado. |
+
+## Diseño de ventana
+
+Hallazgo del 2026-09-29: Webamp no dibuja sus ventanas dentro del nodo que recibe
+`renderInto`. Ese nodo solo aloja la raíz de React; las ventanas (principal, ecualizador,
+lista, Milkdrop) van a un portal `div.webamp-desktop` que Webamp cuelga de `document.body`,
+con posición absoluta respecto a la página. Consecuencias que el usuario vio: el escenario
+de Rayao aparecía vacío ("extraño el reproductor"), las ventanas quedaban fuera de la vista
+o detrás de otros paneles, y la página tenía scroll porque el escritorio de Webamp y la
+letra empujaban el alto del documento.
+
+Solución:
+
+1. El escritorio de Webamp se posiciona con CSS propio sobre el escenario: `.webamp-desktop`
+   pasa a `position: fixed` con el rectángulo del escenario (medido con
+   `getBoundingClientRect` y actualizado con `ResizeObserver`), y las ventanas se colocan
+   con `windowLayout` en coordenadas relativas a ese rectángulo. Al cambiar a Ripear, el
+   escritorio se oculta (`display: none`), no se desmonta (Webamp filtra memoria al
+   desmontar).
+2. Sin scroll de página en modo Escuchar: `html, body` con `overflow: hidden` mientras el
+   modo está activo, y cada panel (biblioteca, letra, galería) con su propio scroll interno
+   (`min-height: 0` y `overflow: auto` en el hijo, no en la página).
+3. El panel de letra se limita al alto del escenario; el resaltado se desplaza dentro del
+   panel, nunca la página.
+4. Escala 2x (`enableDoubleSizeMode`) se aplica al crear la instancia; si el escenario no
+   alcanza para 2x, la UI lo avisa y vuelve a 1x.
 
 ## Datos y privacidad
 

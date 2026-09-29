@@ -83,9 +83,10 @@ de Defender (ADR-0004). Checklist detallado en `docs/03-verificacion-manual.md`.
 | README de instalación | subagente | instalador | Requisitos y pasos verificados. |
 | Paso opcional de Defender en el instalador | principal | ADR-0004 | Con consentimiento explícito y explicación. |
 
-## Fase 5: reproductor
+## Fase 5: reproductor (hecha, 2026-09-29)
 
-Estado 2026-09-29: las cinco pistas implementadas y commiteadas (vetado en
+Estado 2026-09-29: las cinco pistas implementadas, con code review aplicado (10 hallazgos
+corregidos en dos ramas integradas) y commiteadas (vetado en
 `docs/seguridad/vetado-reproductor-2026-09-28.md`, ADR-0005 y ADR-0006 aceptadas con
 condiciones). Pruebas: Rust 37, player 23, mutaciones 15 + 20 detectadas. Pendiente:
 validación manual en pantalla (skins, Milkdrop, letras) y code review de la fase.
@@ -135,6 +136,57 @@ independientes salvo donde se indica; la E integra al final.
 | Navegación ripear / escuchar y botón "Escuchar ahora" al terminar un rip | principal | A, B | Un rip recién hecho suena sin salir de la app. |
 | Ajustes del reproductor (skin, presets, proveedores, carpetas, `.lrc`) | principal | B, C, D | Persistidos en `settings.json`; validados en `mergeSettings` con pruebas. |
 | Code review y verificación manual del reproductor | principal | todo | Hallazgos resueltos; checklist en `docs/03-verificacion-manual.md` ampliado. |
+
+## Fase 6: reproductor completo
+
+Origen: prueba en pantalla del 2026-09-29. El usuario pidió scroll cero, salto por clic en la
+letra, ver el reproductor (sus ventanas no se dibujaban en el escenario), volumen, un selector
+de skins dentro de la app, todo lo que debe tener un reproductor, y un ecualizador por disco al
+estilo Peace. Diseño en `docs/04-reproductor.md` (capacidades y diseño de ventana), ADR-0008
+(galería de skins, aceptada con condiciones) y ADR-0009 (ecualizador por álbum, propuesta).
+Regla de entrada: sin dependencias nuevas (el vetado del museo no requiere ninguna); nada de
+red hasta que el usuario abra la galería.
+
+### Pista A: ventana, scroll, volumen y salto por clic (principal, en curso)
+
+| Tarea | Responsable | Depende de | Listo cuando |
+|---|---|---|---|
+| Escritorio de Webamp superpuesto al escenario (`.webamp-desktop` fijado al rectángulo del escenario, `ResizeObserver`) | principal | nada | Las tres ventanas se ven dentro del escenario en 1x y 2x; ocultas en modo Ripear. |
+| Sin scroll de página en Escuchar; scroll interno por panel | principal | nada | `document.documentElement.scrollHeight === clientHeight` en Escuchar con una letra larga. |
+| Salto por clic en la letra sincronizada (`seekToTime`) | principal | nada | Clic en una línea mueve la reproducción a su tiempo; prueba de la función pura que resuelve línea a segundos. |
+| Volumen propio (deslizador y rueda) y balance | principal | ventana | `setVolume` refleja y controla el del skin; persistido entre sesiones. |
+
+### Pista B: galería de skins (Rust + UI)
+
+| Tarea | Responsable | Depende de | Listo cuando |
+|---|---|---|---|
+| Comandos `skins_list`, `skins_save(md5, bytes, meta)`, `skins_import(path)`, `skins_trash`, `skins_restore`, `skins_empty_trash` con `skins.json` | subagente B-Rust | ADR-0008 | Guardado atómico, verificación de firma ZIP y límite de 20 MB; pruebas con archivos sintéticos y mutación. |
+| Cliente GraphQL del museo (búsqueda, listado, ficha) con espera, una petición en vuelo y caché de sesión | subagente B-UI | vetado | Funciones puras probadas: construcción de consultas, paginación, filtro `nsfw`, manejo de errores de red sin cachear. |
+| Pestañas "Explorar" y "Mis skins", vista previa, aplicar, por defecto, importar, papelera con confirmación | subagente B-UI | comandos | Sin emojis; teclado accesible; estados vacío, cargando y error. |
+| CSP: `connect-src` e `img-src` para `api.webamp.org` y `r2.webampskins.org`, documentado en `01-arquitectura.md` | subagente B-Rust | vetado | Solo esos dos orígenes. |
+
+### Pista C: ecualizador por álbum, etapa 1 (UI + Rust)
+
+| Tarea | Responsable | Depende de | Listo cuando |
+|---|---|---|---|
+| Modelo de perfil y `eq-profiles.json` (por álbum y con nombre) | subagente C | ADR-0009 aceptada | Comandos `eq_profiles_get/set`; escritura atómica; pruebas. |
+| Aplicación automática al cambiar de álbum y panel de 10 bandas sincronizado con el store de Webamp | subagente C | modelo | Al saltar a otro álbum el EQ cambia; mover un deslizador ofrece guardar para el álbum. |
+| Parser de `config.txt`/Peace/AutoEQ, biquads del Audio EQ Cookbook, conversión a 10 bandas y exportación `GraphicEQ:` | subagente C | nada | Casos conocidos con tolerancias documentadas; curva original y aproximada mostradas; mutación. |
+
+### Pista D: capacidades de reproductor (UI + Rust)
+
+| Tarea | Responsable | Depende de | Listo cuando |
+|---|---|---|---|
+| Cola: quitar, reordenar, limpiar; guardar y cargar `.m3u` (rutas relativas, UTF-8) | subagente D | ventana (A) | `.m3u` releído da la misma cola; pruebas del parser y del escritor. |
+| Aleatorio y repetición desde la barra propia | subagente D | nada | Reflejan y controlan el estado de Webamp. |
+| Atajos de teclado y tarjeta "sonando ahora" | subagente D | ventana (A) | Atajos documentados en ajustes; no interfieren con campos de texto. |
+
+### Pista E: verificación en pantalla
+
+| Tarea | Responsable | Depende de | Listo cuando |
+|---|---|---|---|
+| Checklist manual del modo Escuchar (ventana, scroll, volumen, letra, galería, EQ por álbum, cola) | principal con el usuario | A a D | `docs/03-verificacion-manual.md` sección 9 aprobada por el usuario. |
+| Code review de la fase | principal | A a D | Hallazgos resueltos y mutaciones en verde. |
 
 ## Riesgos
 

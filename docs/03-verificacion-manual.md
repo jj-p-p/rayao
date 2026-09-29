@@ -129,3 +129,18 @@ desconectada del sistema tras el fallo. Con el ripper parcheado se espera:
 
 Si `failedSectors` es muy alto y CTDB no puede reparar, el resultado se informa como "con
 errores" y los archivos se conservan igual: nunca se descarta audio leído.
+
+## 8. Corrida en pantalla del 2026-09-29 (build de release e instalador)
+
+| Hora | Qué pasó | Causa | Estado |
+|---|---|---|---|
+| 15:11 | `pnpm tauri build` e instalación; al entrar en Escuchar la ventana quedó vacía ("murió") | El CSP de producción no permitía `data:` en `connect-src`; Webamp carga su skin por defecto con `fetch` de una URL `data:` y el fallo desmontó la interfaz | Corregido (commit dd4df84); la app corrió 20 s en Escuchar sin errores |
+| 15:11 | Al abrir la app aparecía una consola cmd | `main.rs` sin `windows_subsystem = "windows"` (se había omitido por un bloqueo del clasificador de seguridad) | Corregido (dd4df84) |
+| 15:25 | Instalador regenerado con ambas correcciones, motor y ripper parcheado incluidos | | Entregado |
+| Después | "La app tiene scroll cuando no debería", "no puedo saltar en la letra con clic", "extraño el reproductor", "quiero cambiar el volumen" | Webamp dibuja sus ventanas en un portal `.webamp-desktop` colgado de `document.body`, no en el escenario; la letra larga y el escritorio empujan la página; no había salto por clic ni volumen propio | Fase 6, pista A |
+| Después | "Las skins: la carpeta no tiene ninguna; quiero un selector in app" | Solo existía el diálogo de archivo | Fase 6, pista B (ADR-0008) |
+| Después | "Una réplica de Peace para aplicar configs por disco" | No existía | Fase 6, pista C (ADR-0009) |
+
+Nota: a partir de este build, todo error no capturado, promesa rechazada y bloqueo del CSP
+queda en `AppData\Local\com.kakas.rayao\frontend.log`, y una sección que falla muestra el
+error con un botón para volver en vez de dejar la ventana vacía.
