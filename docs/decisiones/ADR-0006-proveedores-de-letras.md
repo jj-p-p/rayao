@@ -1,7 +1,13 @@
 # ADR-0006: proveedores de letras y privacidad
 
-Estado: propuesta, pendiente del vetado de dependencias y de la revisión de términos
-de Musixmatch. Fecha: 2026-09-28.
+Estado: aceptada, 2026-09-29, con Musixmatch fuera de la v1. El vetado confirmó que sus
+términos no comerciales exigen crédito enlazado "powered by Musixmatch" y la inclusión de un
+script o píxel de tracking de terceros con cada letra, incompatible con `script-src 'self'` y
+con el principio local primero; además el plan gratuito parece limitado al 30 % de cada letra
+y sin sincronizadas (no verificado). Orden vigente: letras incrustadas en el FLAC, luego LRCLIB
+(gratuito, abierto, entrega LRC sincronizado, cabecera `Lrclib-Client`, 300 ms entre llamadas,
+respetar `Retry-After`), caché local. Musixmatch solo podría entrar después, desactivado por
+defecto y con la clave del propio usuario, si él acepta esas condiciones.
 
 ## Contexto
 

@@ -1,6 +1,14 @@
 # ADR-0005: Webamp y Butterchurn en la capa visual del reproductor
 
-Estado: propuesta, pendiente del vetado de dependencias. Fecha: 2026-09-28.
+Estado: aceptada con condiciones, 2026-09-29, tras el vetado en
+`docs/seguridad/vetado-reproductor-2026-09-28.md`. Condiciones: `webamp` fijado en 2.3.1
+exacto (provenance SLSA, cero dependencias de runtime, sin scripts de instalación), entrada
+`webamp/butterchurn` (Milkdrop y presets incluidos, unos 520 kB gzip) y nunca `webamp/lazy`
+ni el paquete `butterchurn` por separado (su tag `latest` es de 2019 y arrastra un advisory);
+Webamp reproduce el audio en la v1 (no se usa la API inestable `__customMediaClass`); una sola
+instancia montada con `renderInto` porque `dispose()` filtra memoria; CSP con
+`'wasm-unsafe-eval'` solo para Milkdrop. Se acepta el segundo React (19.1.0) aislado en el
+bundle.
 
 ## Contexto
 
