@@ -468,9 +468,15 @@ mod tests {
     fn file_names_cannot_escape_the_store() {
         let store = temp_store();
         std::fs::create_dir_all(store.dir()).unwrap();
+        // The rejection must come from the name check itself, not from "file not
+        // found": a missing check would let "../x.wsz" reach the file system.
         for bad in ["../x.wsz", "..\\x.wsz", "a/b.wsz", "", "a\\..\\b"] {
-            assert!(matches!(store.read(bad), Err(SkinError::Invalid(_))), "{bad}");
-            assert!(matches!(store.trash(bad), Err(SkinError::Invalid(_))), "{bad}");
+            for r in [store.read(bad).map(|_| ()), store.trash(bad)] {
+                match r {
+                    Err(SkinError::Invalid(msg)) => assert_eq!(msg, "Nombre de skin no válido.", "{bad}"),
+                    other => panic!("{bad}: {other:?}"),
+                }
+            }
         }
     }
 }
