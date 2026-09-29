@@ -1475,3 +1475,109 @@ details.adv summary {
   width: 110px;
   accent-color: var(--accent);
 }
+
+/* Galería de skins (ADR-0008) */
+.skin-gallery header .tabs {
+  display: inline-flex;
+  gap: 0.25rem;
+  margin-left: auto;
+  margin-right: 0.5rem;
+}
+.skin-gallery header .tabs button {
+  background: transparent;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 0.25rem 0.75rem;
+  cursor: pointer;
+  color: var(--ink-2);
+}
+.skin-gallery header .tabs button.active {
+  background: var(--accent);
+  color: var(--accent-ink);
+  border-color: transparent;
+}
+.skin-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+.skin-list li {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.5rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.skin-list li.is-default {
+  border-color: var(--accent);
+}
+.skin-list.compact li {
+  padding: 0.35rem 0.5rem;
+}
+.skin-thumb {
+  width: 138px;
+  height: 58px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border-radius: 6px;
+  background: var(--bg-2);
+}
+.skin-thumb img {
+  width: 100%;
+  height: auto;
+  image-rendering: pixelated;
+}
+.skin-name {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.skin-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 0.75rem;
+}
+.skin-card {
+  margin: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  overflow: hidden;
+  background: var(--bg-2);
+}
+.skin-card img {
+  display: block;
+  width: 100%;
+  height: auto;
+  image-rendering: pixelated;
+  background: #000;
+}
+.skin-card figcaption {
+  padding: 0.5rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+.skin-trash {
+  border-top: 1px dashed var(--line);
+  padding-top: 0.5rem;
+}
+.btn.danger {
+  background: var(--err);
+  color: #fff;
+  border-color: transparent;
+}
+button.link {
+  all: unset;
+  color: var(--accent);
+  cursor: pointer;
+  text-decoration: underline;
+  margin-left: 0.35rem;
+}

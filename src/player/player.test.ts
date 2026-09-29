@@ -8,6 +8,7 @@
 import { activeLineIndex, formatLrc, parseLrc } from "./lrc.ts";
 import { cacheKey, LyricsResolver, nextDelayMs, parseCacheEntry, pickSearchHit, CACHE_TTL_MS, ERROR_TTL_MS, type Backend, type Http, type Clock, type LrclibHit } from "./lyrics.ts";
 import { clampVolume, layoutWindows, skinBlob } from "./webampHost.ts";
+import { acceptableSize, buildBrowseQuery, buildSearchQuery, clampFirst, createMuseumClient, encodeHeaderValue, filterNsfw, formatSize, mapResponse, mapSkin, nextAllowedAt, MAX_PAGE, MIN_GAP_MS, type MuseumSkin } from "./skins/museum.ts";
 import { filterAlbums, findAlbumByFolder, groupByArtist, sortName, sortTracks, toWebampTracks, trackForUrl } from "./library.ts";
 import { mergeSettings, DEFAULT_SETTINGS } from "../settings.ts";
 import type { Album, LibraryIndex, Track } from "./types.ts";
@@ -396,15 +397,17 @@ it("trackForUrl encuentra la pista de la biblioteca a partir de la url de Webamp
 // ---------------------------------------------------------------- ajustes
 
 it("mergeSettings valida los ajustes del reproductor", () => {
-  const good = mergeSettings({ uiMode: "listen", webampScale: 2, useLrclib: false, recentSkins: ["s.wsz"] }, "M");
+  const good = mergeSettings({ uiMode: "listen", webampScale: 2, useLrclib: false, defaultSkin: "s.wsz" }, "M");
   eq(good.uiMode, "listen");
   eq(good.webampScale, 2);
   eq(good.useLrclib, false);
-  eq(good.recentSkins, ["s.wsz"]);
-  const bad = mergeSettings({ uiMode: "x", webampScale: 3, recentSkins: [""] }, "M");
+  eq(good.defaultSkin, "s.wsz");
+  const bad = mergeSettings({ uiMode: "x", webampScale: 3, defaultSkin: "..\\evil.wsz" }, "M");
   eq(bad.uiMode, DEFAULT_SETTINGS.uiMode);
   eq(bad.webampScale, 1);
-  eq(bad.recentSkins, []);
+  eq(bad.defaultSkin, null);
+  eq(mergeSettings({ defaultSkin: null }, "M").defaultSkin, null);
+  eq(mergeSettings({ defaultSkin: 7 }, "M").defaultSkin, null);
 });
 
 (async () => {
@@ -437,4 +440,132 @@ it("clampVolume acota a 0..100 y rechaza valores no numéricos", () => {
   eq(clampVolume(33.6), 34);
   eq(clampVolume("abc"), 75);
   eq(clampVolume(Number.NaN, 20), 20);
+});
+
+// ---------------------------------------------------------------- museo de skins
+
+function museumSkin(over: Partial<MuseumSkin> = {}): MuseumSkin {
+  return {
+    md5: "0123456789abcdef0123456789abcdef",
+    filename: "base.wsz",
+    name: "base",
+    screenshotUrl: "https://r2.webampskins.org/screenshots/0123456789abcdef0123456789abcdef.png",
+    downloadUrl: "https://r2.webampskins.org/skins/0123456789abcdef0123456789abcdef.wsz",
+    museumUrl: "https://skins.webamp.org/skin/0123456789abcdef0123456789abcdef",
+    nsfw: false,
+    ...over,
+  };
+}
+
+it("las consultas al museo respetan el máximo de resultados y recortan el texto", () => {
+  const s = buildSearchQuery("  metallica ", 500, -3);
+  eq(s.variables, { query: "metallica", first: MAX_PAGE, offset: 0 });
+  assert(s.query.includes("search_skins(query: $query, first: $first, offset: $offset)"), "search_skins");
+  const b = buildBrowseQuery(30, 60.7);
+  eq(b.variables, { first: 30, offset: 60 });
+  assert(b.query.includes("sort: MUSEUM"), "orden del museo");
+  eq(clampFirst(0), 1);
+  eq(clampFirst(Number.NaN), 1);
+  eq(clampFirst(12.9), 12);
+});
+
+it("mapSkin construye las URL del CDN y descarta nodos sin md5 válido", () => {
+  const m = mapSkin({ md5: "0123456789ABCDEF0123456789abcdef", filename: "Cool Skin.wsz", nsfw: true });
+  eq(m?.md5, "0123456789abcdef0123456789abcdef");
+  eq(m?.name, "Cool Skin");
+  eq(m?.screenshotUrl, "https://r2.webampskins.org/screenshots/0123456789abcdef0123456789abcdef.png");
+  eq(m?.downloadUrl, "https://r2.webampskins.org/skins/0123456789abcdef0123456789abcdef.wsz");
+  eq(m?.museumUrl, "https://skins.webamp.org/skin/0123456789abcdef0123456789abcdef");
+  eq(m?.nsfw, true);
+  eq(mapSkin({ md5: "nope", filename: "x.wsz" }), null);
+  eq(mapSkin(null), null);
+  eq(mapSkin({ md5: "0123456789abcdef0123456789abcdef" })?.filename, "0123456789abcdef0123456789abcdef.wsz");
+});
+
+it("mapResponse entiende ambas formas de respuesta, deduplica y propaga errores GraphQL", () => {
+  const search = mapResponse({ data: { search_skins: [{ md5: "0123456789abcdef0123456789abcdef", filename: "a.wsz" }, { md5: "0123456789abcdef0123456789abcdef", filename: "a.wsz" }, { md5: "zz" }] } });
+  eq(search.skins.length, 1);
+  eq(search.count, null);
+  const browse = mapResponse({ data: { skins: { count: 93603, nodes: [{ md5: "ffffffffffffffffffffffffffffffff", filename: "b.wsz", nsfw: false }] } } });
+  eq(browse.skins[0].name, "b");
+  eq(browse.count, 93603);
+  eq(mapResponse({}).skins, []);
+  let threw = false;
+  try {
+    mapResponse({ data: { search_skins: [] }, errors: [{ message: "rate limited" }] });
+  } catch (err) {
+    threw = err instanceof Error && err.message.includes("rate limited");
+  }
+  assert(threw, "los errores GraphQL se propagan");
+});
+
+it("filterNsfw oculta las marcadas salvo que se pida verlas", () => {
+  const list = [museumSkin(), museumSkin({ md5: "ffffffffffffffffffffffffffffffff", nsfw: true })];
+  eq(filterNsfw(list, false).length, 1);
+  eq(filterNsfw(list, true).length, 2);
+});
+
+it("nextAllowedAt impone 400 ms entre peticiones y acceptableSize el tope de 20 MB", () => {
+  eq(nextAllowedAt(null, 1000), 1000);
+  eq(nextAllowedAt(1000, 1100), 1000 + MIN_GAP_MS);
+  eq(nextAllowedAt(1000, 5000), 5000);
+  eq(acceptableSize(null), true);
+  eq(acceptableSize(""), true);
+  eq(acceptableSize("1048576"), true);
+  eq(acceptableSize(String(20 * 1024 * 1024 + 1)), false);
+  eq(acceptableSize("abc"), false);
+  eq(acceptableSize("0"), false);
+});
+
+it("encodeHeaderValue deja el nombre apto para una cabecera HTTP", () => {
+  eq(encodeHeaderValue("Año Nuevo.wsz"), "A%C3%B1o%20Nuevo.wsz");
+  eq(encodeHeaderValue("plain"), "plain");
+});
+
+it("formatSize muestra KB o MB legibles", () => {
+  eq(formatSize(512), "1 KB");
+  eq(formatSize(300 * 1024), "300 KB");
+  eq(formatSize(2.5 * 1024 * 1024), "2.5 MB");
+  eq(formatSize(-1), "0 KB");
+});
+
+it("el cliente del museo serializa peticiones y espera 400 ms entre ellas", async () => {
+  let clock = 0;
+  const calls: number[] = [];
+  const sleeps: number[] = [];
+  const fetchImpl = async (input: string) => {
+    calls.push(clock);
+    return new Response(JSON.stringify({ data: { search_skins: [{ md5: "0123456789abcdef0123456789abcdef", filename: input.length ? "a.wsz" : "b.wsz" }] } }), { status: 200 });
+  };
+  const client = createMuseumClient(fetchImpl, () => clock, async (ms) => { sleeps.push(ms); clock += ms; });
+  const a = client.search("a");
+  const b = client.search("b");
+  const ra = await a;
+  const rb = await b;
+  eq(ra.skins.length, 1);
+  eq(rb.skins.length, 1);
+  eq(calls.length, 2);
+  assert(calls[1] - calls[0] >= MIN_GAP_MS, "segunda petición tras el mínimo de 400 ms: " + calls.join(","));
+  eq(sleeps.length, 1);
+});
+
+it("el cliente del museo rechaza descargas grandes y errores HTTP", async () => {
+  const big = async () => new Response("x", { status: 200, headers: { "content-length": String(30 * 1024 * 1024) } });
+  const client = createMuseumClient(big, () => 0, async () => {});
+  let msg = "";
+  try {
+    await client.download(museumSkin());
+  } catch (err) {
+    msg = err instanceof Error ? err.message : "";
+  }
+  assert(msg.includes("20 MB"), "tope de tamaño: " + msg);
+  const fail = async () => new Response("", { status: 503 });
+  const client2 = createMuseumClient(fail, () => 0, async () => {});
+  let msg2 = "";
+  try {
+    await client2.search("x");
+  } catch (err) {
+    msg2 = err instanceof Error ? err.message : "";
+  }
+  assert(msg2.includes("503"), "estado HTTP en el error: " + msg2);
 });

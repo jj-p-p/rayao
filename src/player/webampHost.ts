@@ -218,6 +218,17 @@ export class WebampHost {
     this.webamp.setSkinFromUrl(this.skinObjectUrl);
   }
 
+  /**
+   * Back to the classic skin bundled with Webamp. There is no public method for
+   * it; the store action is the one Webamp's own "default skin" menu entry uses.
+   */
+  setDefaultSkin() {
+    if (!this.webamp) return;
+    if (this.skinObjectUrl) URL.revokeObjectURL(this.skinObjectUrl);
+    this.skinObjectUrl = null;
+    (this.webamp.store as { dispatch: (a: { type: string }) => void }).dispatch({ type: "LOAD_DEFAULT_SKIN" });
+  }
+
   skinIsLoaded(): Promise<void> {
     return this.webamp ? this.webamp.skinIsLoaded() : Promise.resolve();
   }

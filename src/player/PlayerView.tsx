@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
-import { open } from "@tauri-apps/plugin-dialog";
 import { Icon } from "../components/Icon.tsx";
 import type { Settings } from "../settings.ts";
 import { onLibraryProgress, playerApi } from "./api.ts";
@@ -9,6 +8,8 @@ import { LibraryPane } from "./LibraryPane.tsx";
 import { LyricsPane } from "./LyricsPane.tsx";
 import { browserHttp, LyricsResolver, realClock } from "./lyrics.ts";
 import { webampHost } from "./webampHost.ts";
+import { SkinGallery } from "./skins/SkinGallery.tsx";
+import { skinsApi } from "./skins/api.ts";
 import type { Album, LibraryIndex, LibraryProgress, Track } from "./types.ts";
 
 interface Props {
@@ -20,7 +21,6 @@ interface Props {
   onSettings: (patch: Partial<Settings>) => void;
 }
 
-const MAX_RECENT_SKINS = 8;
 
 export function PlayerView({ visible, settings, pendingFolder, onPendingHandled, onSettings }: Props) {
   const stageRef = useRef<HTMLDivElement>(null);
@@ -203,33 +203,42 @@ export function PlayerView({ visible, settings, pendingFolder, onPendingHandled,
 
   // ------------------------------------------------------------ skins
 
-  async function loadSkinFromPath(path: string) {
-    try {
-      const bytes = await playerApi.readSkin(path);
-      webampHost.setSkinFromBytes(bytes);
-      await webampHost.skinIsLoaded();
-      const recent = [path, ...settings.recentSkins.filter((p) => p !== path)].slice(0, MAX_RECENT_SKINS);
-      onSettings({ recentSkins: recent });
-    } catch (err) {
-      setError("No se pudo cargar la skin: " + (err instanceof Error ? err.message : String(err)));
-    }
-  }
+  const [skinsOpen, setSkinsOpen] = useState(false);
+  const [skinLabel, setSkinLabel] = useState<string | null>(null);
 
-  async function pickSkin() {
-    try {
-      const chosen = await open({ multiple: false, title: "Skin de Winamp", filters: [{ name: "Skin de Winamp", extensions: ["wsz", "zip"] }] });
-      if (typeof chosen === "string" && chosen) await loadSkinFromPath(chosen);
-    } catch {
-      // cancelado
-    }
-  }
+  const applySkinBytes = useCallback(async (bytes: ArrayBuffer, label: string) => {
+    webampHost.setSkinFromBytes(bytes);
+    await webampHost.skinIsLoaded();
+    setSkinLabel(label);
+  }, []);
+
+  const applyDefaultSkin = useCallback(async () => {
+    webampHost.setDefaultSkin();
+    await webampHost.skinIsLoaded();
+    setSkinLabel(null);
+  }, []);
+
+  // The default skin chosen in the gallery is applied once, when Webamp is ready.
+  const defaultApplied = useRef(false);
+  useEffect(() => {
+    if (!mounted || defaultApplied.current) return;
+    defaultApplied.current = true;
+    const file = settings.defaultSkin;
+    if (!file) return;
+    (async () => {
+      try {
+        const bytes = await skinsApi.read(file);
+        await applySkinBytes(bytes, file.replace(/\.wsz$/i, ""));
+      } catch (err) {
+        setError("No se pudo aplicar la skin por defecto: " + (err instanceof Error ? err.message : String(err)));
+      }
+    })();
+  }, [mounted, settings.defaultSkin, applySkinBytes]);
 
   function toggleMilkdrop() {
     webampHost.toggleMilkdrop();
     setMilkdrop(webampHost.isMilkdropOpen());
   }
-
-  const skinName = (p: string) => p.split(/[\\/]/).pop() ?? p;
 
   return (
     <div className="player-layout" hidden={!visible}>
@@ -250,19 +259,9 @@ export function PlayerView({ visible, settings, pendingFolder, onPendingHandled,
 
       <section className="stage-wrap">
         <div className="stage-bar">
-          <button className="btn" onClick={pickSkin} disabled={!mounted}>
-            <Icon name="folder" /> Cargar skin
+          <button className="btn" onClick={() => setSkinsOpen(true)} disabled={!mounted} title={skinLabel ? "Skin actual: " + skinLabel : "Skin clásica"}>
+            <Icon name="headphones" /> Skins
           </button>
-          {settings.recentSkins.length > 0 ? (
-            <select className="input" style={{ width: "auto" }} value="" onChange={(e) => e.target.value && loadSkinFromPath(e.target.value)} aria-label="Skins recientes" disabled={!mounted}>
-              <option value="">Skins recientes</option>
-              {settings.recentSkins.map((p) => (
-                <option key={p} value={p}>
-                  {skinName(p)}
-                </option>
-              ))}
-            </select>
-          ) : null}
           <button className="btn" onClick={toggleMilkdrop} disabled={!mounted} aria-pressed={milkdrop}>
             <Icon name="music" /> {milkdrop ? "Ocultar Milkdrop" : "Milkdrop"}
           </button>
@@ -301,6 +300,15 @@ export function PlayerView({ visible, settings, pendingFolder, onPendingHandled,
           </p>
         ) : null}
       </section>
+
+      <SkinGallery
+        open={skinsOpen}
+        onClose={() => setSkinsOpen(false)}
+        onApply={applySkinBytes}
+        onApplyDefault={applyDefaultSkin}
+        defaultSkin={settings.defaultSkin}
+        onDefaultSkin={(file) => onSettings({ defaultSkin: file })}
+      />
 
       <LyricsPane
         track={current}
