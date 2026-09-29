@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Manager, State};
 
@@ -40,22 +41,36 @@ pub struct AppState {
     active: Mutex<Option<ActiveJob>>,
 }
 
+/// The streaming engine process currently running (rip or repair).
 struct ActiveJob {
+    /// Distinguishes this job from a later one that may replace it in the
+    /// slot, so a finishing reader thread never takes somebody else's job.
+    id: u64,
     child: Child,
     stdin: ChildStdin,
 }
 
+static NEXT_JOB_ID: AtomicU64 = AtomicU64::new(1);
+
 // ------------------------------------------------------------ engine path
+
+/// Dev location of the engine: `<repo>/engine/bin/Release`, derived from the
+/// crate's manifest directory (`<repo>/src-tauri`).
+///
+/// Made absolute with `std::path::absolute`, which on Windows resolves `..`
+/// lexically (GetFullPathNameW) and never produces a `\\?\C:\...` verbatim
+/// path. `canonicalize()` would: that prefix is unreadable in the UI and does
+/// not match the entry Defender needs in its allow list.
+fn dev_engine_dir(manifest_dir: &Path) -> PathBuf {
+    let joined = manifest_dir.join("..").join("engine").join("bin").join("Release");
+    std::path::absolute(&joined).unwrap_or(joined)
+}
 
 /// Dev: `<repo>/engine/bin/Release`. Bundled: `<resources>/engine`.
 fn resolve_engine_dir(app: &AppHandle) -> PathBuf {
-    let dev = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("..")
-        .join("engine")
-        .join("bin")
-        .join("Release");
+    let dev = dev_engine_dir(Path::new(env!("CARGO_MANIFEST_DIR")));
     if dev.join("RayaoEngine.exe").exists() {
-        return dev.canonicalize().unwrap_or(dev);
+        return dev;
     }
     if let Ok(res) = app.path().resource_dir() {
         let bundled = res.join("engine");
@@ -66,8 +81,8 @@ fn resolve_engine_dir(app: &AppHandle) -> PathBuf {
     dev
 }
 
-fn engine_exe(state: &AppState) -> Result<PathBuf> {
-    let exe = state.engine_dir.join("RayaoEngine.exe");
+fn engine_exe(engine_dir: &Path) -> Result<PathBuf> {
+    let exe = engine_dir.join("RayaoEngine.exe");
     if !exe.exists() {
         return Err(AppError::Msg(format!(
             "No encuentro el motor en {}. Compílalo con `pnpm engine`.",
@@ -89,9 +104,10 @@ fn base_command(exe: &Path) -> Command {
     cmd
 }
 
-/// Runs a one-shot engine command and returns the last `result` line as JSON.
-fn run_oneshot(state: &AppState, args: &[&str]) -> Result<serde_json::Value> {
-    let exe = engine_exe(state)?;
+/// Runs a one-shot engine command to completion and returns the last
+/// `result` line as JSON. Blocking: callers run it on a blocking thread.
+fn run_oneshot(engine_dir: &Path, args: &[String]) -> Result<serde_json::Value> {
+    let exe = engine_exe(engine_dir)?;
     let output = base_command(&exe)
         .args(args)
         .stdout(Stdio::piped())
@@ -103,6 +119,14 @@ fn run_oneshot(state: &AppState, args: &[&str]) -> Result<serde_json::Value> {
         &String::from_utf8_lossy(&output.stderr),
         output.status.code(),
     )
+}
+
+/// Same as `run_oneshot`, off the async runtime so a ten-second lookup never
+/// freezes the UI thread pool.
+async fn run_oneshot_blocking(engine_dir: PathBuf, args: Vec<String>) -> Result<serde_json::Value> {
+    tauri::async_runtime::spawn_blocking(move || run_oneshot(&engine_dir, &args))
+        .await
+        .map_err(|e| AppError::Msg(format!("El motor no pudo ejecutarse: {e}")))?
 }
 
 /// Pure part of `run_oneshot`: picks the last `result` line out of the
@@ -149,6 +173,23 @@ fn parse_event_line(line: &str) -> Option<serde_json::Value> {
         serde_json::from_str::<serde_json::Value>(line)
             .unwrap_or_else(|_| serde_json::json!({ "ev": "raw", "text": line })),
     )
+}
+
+/// Error shown when a control command could not be written to the engine.
+/// A closed pipe on an engine that already exited is not a bug to surface
+/// as "io: broken pipe"; it means there is nothing left to control.
+fn control_write_error(engine_exited: bool, err: std::io::Error) -> AppError {
+    if engine_exited {
+        AppError::Msg("El motor ya terminó.".into())
+    } else {
+        AppError::Io(err)
+    }
+}
+
+/// Whether the reader thread that owns job `mine` may take the slot: only if
+/// the slot still holds that very job (a later job may have replaced it).
+fn owns_slot(slot_id: Option<u64>, mine: u64) -> bool {
+    slot_id == Some(mine)
 }
 
 #[cfg(test)]
@@ -201,6 +242,41 @@ mod tests {
         let v = parse_event_line("{\"ev\":\"read\",\"position\":10}").unwrap();
         assert_eq!(v["ev"], "read");
     }
+
+    #[test]
+    fn dev_engine_dir_is_plain_absolute_without_dotdot() {
+        let dir = dev_engine_dir(Path::new(r"C:\repo\Rayao\src-tauri"));
+        let text = dir.to_string_lossy().to_string();
+        assert_eq!(dir, PathBuf::from(r"C:\repo\Rayao\engine\bin\Release"));
+        assert!(!text.starts_with(r"\\?\"), "verbatim prefix leaked: {text}");
+        assert!(!text.contains(".."), "unresolved parent component: {text}");
+        assert!(dir.is_absolute());
+    }
+
+    #[test]
+    fn dev_engine_dir_for_the_real_tree_is_not_verbatim() {
+        // The manifest dir exists on disk, so a canonicalize() here would
+        // succeed and leak the \\?\ prefix; absolute() must not.
+        let dir = dev_engine_dir(Path::new(env!("CARGO_MANIFEST_DIR")));
+        let text = dir.to_string_lossy().to_string();
+        assert!(!text.starts_with(r"\\?\"), "verbatim prefix leaked: {text}");
+        assert!(!text.contains(".."), "unresolved parent component: {text}");
+        assert!(text.ends_with(r"engine\bin\Release"), "{text}");
+    }
+
+    #[test]
+    fn control_error_names_a_finished_engine() {
+        let broken = || std::io::Error::new(std::io::ErrorKind::BrokenPipe, "pipe");
+        assert_eq!(control_write_error(true, broken()).to_string(), "El motor ya terminó.");
+        assert_eq!(control_write_error(false, broken()).to_string(), "io: pipe");
+    }
+
+    #[test]
+    fn reader_thread_only_takes_its_own_job() {
+        assert!(owns_slot(Some(7), 7));
+        assert!(!owns_slot(Some(8), 7), "a newer job must not be taken");
+        assert!(!owns_slot(None, 7), "an empty slot must not be taken");
+    }
 }
 
 // ------------------------------------------------------------ settings
@@ -248,13 +324,13 @@ fn save_settings(state: State<AppState>, settings: serde_json::Value) -> Result<
 
 #[tauri::command]
 async fn engine_drives(state: State<'_, AppState>) -> Result<serde_json::Value> {
-    run_oneshot(&state, &["drives"])
+    run_oneshot_blocking(state.engine_dir.clone(), vec!["drives".into()]).await
 }
 
 #[tauri::command]
 async fn engine_lookup(state: State<'_, AppState>, drive: String) -> Result<serde_json::Value> {
     let d = drive.chars().next().unwrap_or('?').to_string();
-    run_oneshot(&state, &["lookup", "--drive", &d])
+    run_oneshot_blocking(state.engine_dir.clone(), vec!["lookup".into(), "--drive".into(), d]).await
 }
 
 // ------------------------------------------------------------ streaming jobs
@@ -266,7 +342,7 @@ fn spawn_streaming(app: AppHandle, state: &AppState, args: Vec<String>) -> Resul
             return Err(AppError::Msg("Ya hay un ripeo en curso.".into()));
         }
     }
-    let exe = engine_exe(state)?;
+    let exe = engine_exe(&state.engine_dir)?;
     let mut child = base_command(&exe)
         .args(&args)
         .stdout(Stdio::piped())
@@ -277,6 +353,15 @@ fn spawn_streaming(app: AppHandle, state: &AppState, args: Vec<String>) -> Resul
     let stderr = child.stderr.take();
     let stdin = child.stdin.take().ok_or_else(|| AppError::Msg("sin stdin".into()))?;
 
+    // Register the job before any reader thread runs: an engine that exits
+    // immediately must still find its slot when the stdout reader hits EOF.
+    let id = NEXT_JOB_ID.fetch_add(1, Ordering::Relaxed);
+    *guard = Some(ActiveJob { id, child, stdin });
+    drop(guard);
+
+    // stdout reader. Reaching EOF means the engine has written everything it
+    // will ever write, so this is the only place that may announce the exit:
+    // `done`/`error`/`stopped` always precede `engine-exit`.
     let app_out = app.clone();
     std::thread::spawn(move || {
         let reader = BufReader::new(stdout);
@@ -286,7 +371,21 @@ fn spawn_streaming(app: AppHandle, state: &AppState, args: Vec<String>) -> Resul
                 let _ = app_out.emit(ENGINE_EVENT, payload);
             }
         }
+        let state = app_out.state::<AppState>();
+        let taken = {
+            let mut guard = state.active.lock().unwrap();
+            if owns_slot(guard.as_ref().map(|j| j.id), id) {
+                guard.take()
+            } else {
+                None
+            }
+        };
+        if let Some(mut job) = taken {
+            let code = job.child.wait().ok().and_then(|s| s.code());
+            let _ = app_out.emit(ENGINE_EXIT_EVENT, serde_json::json!({ "code": code }));
+        }
     });
+
     if let Some(stderr) = stderr {
         let app_err = app.clone();
         std::thread::spawn(move || {
@@ -299,29 +398,6 @@ fn spawn_streaming(app: AppHandle, state: &AppState, args: Vec<String>) -> Resul
             }
         });
     }
-    *guard = Some(ActiveJob { child, stdin });
-    drop(guard);
-
-    // Watch for exit on a separate thread so the UI learns about crashes.
-    let app_exit = app.clone();
-    std::thread::spawn(move || loop {
-        std::thread::sleep(std::time::Duration::from_millis(300));
-        let state = app_exit.state::<AppState>();
-        let mut guard = state.active.lock().unwrap();
-        let Some(job) = guard.as_mut() else { break };
-        match job.child.try_wait() {
-            Ok(Some(status)) => {
-                let _ = app_exit.emit(ENGINE_EXIT_EVENT, serde_json::json!({ "code": status.code() }));
-                *guard = None;
-                break;
-            }
-            Ok(None) => {}
-            Err(_) => {
-                *guard = None;
-                break;
-            }
-        }
-    });
     Ok(())
 }
 
@@ -345,36 +421,28 @@ async fn start_repair(app: AppHandle, state: State<'_, AppState>, cue_path: Stri
     spawn_streaming(app, &state, vec!["repair".into(), "--cue".into(), cue_path])
 }
 
-/// `stop` or `pause` (pause toggles).
+/// `stop`, `pause` (toggles) or `kill`.
+///
+/// `kill` terminates the process outright; the stdout reader then sees EOF
+/// and emits `engine-exit` like for any other ending, so the UI always
+/// leaves the ripping phase.
 #[tauri::command]
 fn rip_control(state: State<AppState>, command: String) -> Result<()> {
     let mut guard = state.active.lock().unwrap();
     let Some(job) = guard.as_mut() else {
         return Err(AppError::Msg("No hay ripeo activo.".into()));
     };
-    writeln!(job.stdin, "{}", command.trim())?;
-    job.stdin.flush()?;
-    if command.trim() == "kill" {
+    let command = command.trim();
+    if command == "kill" {
         let _ = job.child.kill();
-        *guard = None;
+        return Ok(());
+    }
+    let written = writeln!(job.stdin, "{command}").and_then(|_| job.stdin.flush());
+    if let Err(err) = written {
+        let exited = !matches!(job.child.try_wait(), Ok(None));
+        return Err(control_write_error(exited, err));
     }
     Ok(())
-}
-
-#[tauri::command]
-fn read_text_file(path: String) -> Result<String> {
-    Ok(std::fs::read_to_string(path)?)
-}
-
-#[tauri::command]
-fn list_dir(path: String) -> Result<Vec<String>> {
-    let mut out = Vec::new();
-    for entry in std::fs::read_dir(path)? {
-        let entry = entry?;
-        out.push(entry.file_name().to_string_lossy().to_string());
-    }
-    out.sort();
-    Ok(out)
 }
 
 // ------------------------------------------------------------ app
@@ -412,8 +480,6 @@ pub fn run() {
             start_rip,
             start_repair,
             rip_control,
-            read_text_file,
-            list_dir,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Rayao");
