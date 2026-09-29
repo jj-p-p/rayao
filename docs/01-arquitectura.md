@@ -114,8 +114,18 @@ El shell escribe `stop` o `pause` (alterna) en el stdin del motor, que llama a
    Si no hay ninguna, no se escribe nada y se informa el estado.
 4. CUESheet reescribe el audio aplicando la paridad, y vuelve a verificar con
    AccurateRip lo reparado.
-5. Swap de archivos: originales a `original (con errores)`, reparados en su lugar,
-   carpeta temporal eliminada.
+5. Swap de archivos, no destructivo: solo se mueven los archivos que el `.cue` nombra
+   más el propio `.cue` y sus hermanos `.accurip`/`.m3u` (el `.log` del ripeo físico y
+   `folder.jpg` se quedan). Los originales van a una carpeta de resguardo nueva,
+   `original (con errores)` o `original (con errores) (2)`, `(3)`... si ya existía;
+   los reparados ocupan su lugar; ningún archivo se sobrescribe. Si cualquier
+   movimiento falla, todos los anteriores se deshacen y la carpeta queda como estaba.
+   La carpeta temporal se elimina solo si el motor la creó en esta ejecución y quedó
+   vacía. Con `repair --cue X --out D`, `D` debe ser nueva o estar vacía: los reparados
+   se escriben ahí y los originales no se tocan.
+6. Un `stop` recibido antes de que exista la hoja (apertura de unidad, consultas) o
+   entre el ripeo y la reparación queda latente y se aplica en el siguiente límite de
+   fase; nunca se ignora.
 
 ## Dónde viven las cosas
 

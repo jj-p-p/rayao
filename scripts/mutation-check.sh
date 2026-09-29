@@ -65,6 +65,13 @@ run_mutation "blank event lines not skipped" src-tauri/src/lib.rs \
     Some(' \
   'Some(' "$RUST"
 
+run_mutation "dev engine dir uses canonicalize (verbatim path)" src-tauri/src/lib.rs   'std::path::absolute(&joined).unwrap_or(joined)'   'joined.canonicalize().unwrap_or(joined)' "$RUST"
+run_mutation "dev engine dir leaves .. unresolved" src-tauri/src/lib.rs   'std::path::absolute(&joined).unwrap_or(joined)' 'joined' "$RUST"
+run_mutation "control error ignores that the engine exited" src-tauri/src/lib.rs   'if engine_exited {
+        AppError::Msg("El motor ya terminó.".into())'   'if false {
+        AppError::Msg("El motor ya terminó.".into())' "$RUST"
+run_mutation "reader thread takes any job in the slot" src-tauri/src/lib.rs   'slot_id == Some(mine)' 'slot_id.is_some()' "$RUST"
+
 echo "== C#: engine"
 run_mutation "EscapeTemplate never quotes" engine/Commands.cs \
   'if (dir.IndexOfAny(new[] { '"'"'['"'"', '"'"']'"'"', '"'"'%'"'"', '"'"'\'"'"''"'"' }) >= 0)' \
@@ -79,6 +86,31 @@ run_mutation "ParseDrive accepts empty input" engine/Session.cs \
   'if (string.IsNullOrWhiteSpace(drive))' 'if (drive == null)' "$CS"
 run_mutation "RipRequest default mode changed" engine/Protocol.cs \
   'public int mode = 1;' 'public int mode = 0;' "$CS"
+run_mutation "AlbumFiles ignores the audio files named by the cue" engine/Commands.cs \
+  'if (File.Exists(audio) && !files.Contains(audio)) files.Add(audio);' \
+  'if (false) files.Add(audio);' "$CS"
+run_mutation "SwapInPlace never rolls back" engine/Commands.cs \
+  'for (int i = moved.Count - 1; i >= 0; i--)' 'for (int i = -1; i >= 0; i--)' "$CS"
+run_mutation "SwapInPlace overwrites colliding files" engine/Commands.cs \
+  '                    if (File.Exists(to))
+                        throw new IOException("Ya existe " + to + " y no se sobrescribe.");' \
+  '                    if (File.Exists(to)) File.Delete(to);' "$CS"
+run_mutation "UniqueDir reuses an existing keep folder" engine/Commands.cs \
+  'if (!Directory.Exists(path)) return path;' 'return path;' "$CS"
+run_mutation "IsSharingViolation ignores lock violations" engine/Tagger.cs \
+  'if (code == ErrorSharingViolation || code == ErrorLockViolation) return true;' \
+  'if (code == ErrorSharingViolation) return true;' "$CS"
+run_mutation "IsSharingViolation ignores inner exceptions" engine/Tagger.cs \
+  'for (var e = ex; e != null; e = e.InnerException)' 'for (var e = ex; e != null; e = null)' "$CS"
+run_mutation "RetryWhileLocked retries every exception" engine/Tagger.cs \
+  'catch (Exception ex) when (IsSharingViolation(ex) && clock.ElapsedMilliseconds + delay <= timeoutMs)' \
+  'catch (Exception ex) when (clock.ElapsedMilliseconds + delay <= timeoutMs)' "$CS"
+run_mutation "RetryWhileLocked never gives up" engine/Tagger.cs \
+  'clock.ElapsedMilliseconds + delay <= timeoutMs)' 'true)' "$CS"
+run_mutation "ExtractPath returns the whole message" engine/Commands.cs \
+  'return a >= 0 && b > a ? message.Substring(a + 1, b - a - 1) : message;' 'return message;' "$CS"
+run_mutation "default folder template drops %unique%" engine/Protocol.cs \
+  "[ '('%unique%')']" "" "$CS"
 run_mutation "RipDone loses its ev discriminator" engine/Protocol.cs \
   'public string ev = "done";
         public string status;
@@ -108,12 +140,23 @@ run_mutation "verdict tolerates one failed sector" src/state.ts \
   'if (done.failedSectors > 0) return "errors";' 'if (done.failedSectors > 1) return "errors";' "$TS"
 run_mutation "verdict never reports repaired" src/state.ts \
   'if (done.repaired) return "repaired";' 'if (false) return "repaired";' "$TS"
+run_mutation "verdict ignores CTDB verification" src/state.ts \
+  'if (done.accurate || done.ctdbAccurate) return "exact";' 'if (done.accurate) return "exact";' "$TS"
+run_mutation "verifiedBy never says both" src/state.ts \
+  'if (done.accurate && done.ctdbAccurate) return "both";' 'if (false) return "both";' "$TS"
 run_mutation "log trimming off by one" src/state.ts \
   'const next = log.length >= MAX_LOG_LINES ? log.slice(log.length - MAX_LOG_LINES + 1) : log.slice();' \
   'const next = log.length > MAX_LOG_LINES ? log.slice(log.length - MAX_LOG_LINES + 1) : log.slice();' "$TS"
-run_mutation "repair merge keeps failed sectors" src/state.ts \
-  'merged.tracks = merged.tracks.map((t: TrackResultDto) => ({ ...t, failedSectors: 0 }));' \
-  'merged.tracks = merged.tracks.map((t: TrackResultDto) => ({ ...t }));' "$TS"
+run_mutation "repair-done keeps failed sectors on tracks" src/state.ts \
+  'merged.tracks = (e.tracks.length > 0 ? e.tracks : base.tracks).map((t: TrackResultDto) => ({ ...t, failedSectors: 0 }));' \
+  'merged.tracks = (e.tracks.length > 0 ? e.tracks : base.tracks).map((t: TrackResultDto) => ({ ...t }));' "$TS"
+run_mutation "repair-done leaves canRepair on after a failed attempt" src/state.ts \
+  '    cuePath: e.cuePath || base.cuePath,
+    canRepair: false,' \
+  '    cuePath: e.cuePath || base.cuePath,
+    canRepair: base.canRepair,' "$TS"
+run_mutation "repair-done drops the failure reason from the log" src/state.ts \
+  '"No se pudo reparar." + (e.repairStatus ? " " + e.repairStatus : "")' '"No se pudo reparar."' "$TS"
 run_mutation "template optional groups always rendered" src/template.ts \
   'if (inner.resolved) {
         out += inner.text;
@@ -124,8 +167,20 @@ run_mutation "template optional groups always rendered" src/template.ts \
 run_mutation "template treats empty variables as resolved" src/template.ts \
   'return s === "" ? null : s;' 'return s;' "$TS"
 run_mutation "mergeSettings ignores value types" src/settings.ts \
-  'if (v !== undefined && v !== null && typeof v === typeof DEFAULT_SETTINGS[key]) {' \
-  'if (v !== undefined && v !== null) {' "$TS"
+  'if (v === undefined || v === null || typeof v !== typeof DEFAULT_SETTINGS[key]) continue;' \
+  'if (v === undefined || v === null) continue;' "$TS"
+run_mutation "mergeSettings skips the domain validators" src/settings.ts \
+  'if (validate && !validate(v)) continue;' 'if (false) continue;' "$TS"
+run_mutation "mergeSettings accepts any mode" src/settings.ts \
+  'mode: (v) => v === 0 || v === 1 || v === 2,' 'mode: () => true,' "$TS"
+run_mutation "mergeSettings accepts flac levels above 8" src/settings.ts \
+  'flacLevel: (v) => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 8,' \
+  'flacLevel: (v) => Number.isInteger(v) && (v as number) >= 0,' "$TS"
+run_mutation "mergeSettings accepts fractional speeds" src/settings.ts \
+  'speed: (v) => Number.isInteger(v) && (v as number) >= 0,' \
+  'speed: (v) => typeof v === "number" && (v as number) >= 0,' "$TS"
+run_mutation "default folder template loses %unique%" src/settings.ts \
+  """[ '('%unique%')']\\\\%artist% - %album%",""" """\\\\%artist% - %album%",""" "$TS"
 
 echo
 echo "caught: $caught  survived: $survived"
