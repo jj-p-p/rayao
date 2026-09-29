@@ -2,7 +2,9 @@
 
 Ripea tus CDs de audio en calidad bit-perfect, con verificación contra AccurateRip y
 CUETools DB y reparación de sectores dañados usando la paridad que otros usuarios ya
-compartieron. Pensado para discos rayados y con daño físico.
+compartieron. Pensado para discos rayados y con daño físico. Y los escucha: modo
+"Escuchar" con Webamp (skins clásicas `.wsz`, ecualizador, visualizador Milkdrop),
+biblioteca de lo ripeado y panel de letras sincronizadas.
 
 Documentación: `docs/00-vision.md`, `docs/01-arquitectura.md`, `docs/02-plan.md`,
 decisiones en `docs/decisiones/`.
@@ -23,7 +25,8 @@ Herramientas: Rust estable, Node 24, pnpm 11, .NET SDK 8 o superior.
 
 ```powershell
 pnpm install          # dependencias de la interfaz (politica en pnpm-workspace.yaml)
-pnpm engine           # compila el motor C# en engine/bin/Release
+pnpm engine           # compila el ripper SCSI parcheado y el motor C# en engine/bin/Release
+pnpm engine:selftest  # autotests del motor (sin lectora)
 pnpm tauri dev        # interfaz + shell en modo desarrollo
 pnpm tauri build      # instalador NSIS en src-tauri/target/release/bundle
 ```
@@ -34,14 +37,20 @@ El motor se puede probar solo:
 cd engine\bin\Release
 .\RayaoEngine.exe drives
 .\RayaoEngine.exe lookup --drive I
+.\RayaoEngine.exe verify --cue "C:\Musica\Artista\Album\Artista - Album.cue" --retag
 ```
+
+Pruebas: `cargo test` en `src-tauri`, `node src/state.test.ts`, `node src/player/player.test.ts`,
+`pnpm engine:selftest`; `bash scripts/mutation-check.sh` comprueba que las pruebas fallan
+cuando el código se rompe a propósito.
 
 ## Estructura
 
 ```
 Rayao/
   engine/          motor C# (.NET Framework 4.7.2) sobre las librerias de CUETools
-  vendor/cuetools/ CUETools 2.2.6 sin modificar, verificado por SHA-256
+  vendor/cuetools/ CUETools 2.2.6 recortado a lo que se usa (release verificado por SHA-256)
+  vendor/cuetools-src/ fuentes v2.2.6 del ripper SCSI con el parche de Rayao (ADR-0007)
   src-tauri/       shell Tauri v2 en Rust: lanza el motor y reenvia sus eventos
   src/             interfaz React + Vite + TypeScript
   docs/            vision, arquitectura, plan, verificacion manual y ADRs
@@ -50,11 +59,14 @@ Rayao/
 ## Licencia
 
 Rayao se publica bajo GNU GPL-3.0 (`LICENSE`), porque enlaza y redistribuye las
-librerías de CUETools, que son GPL-2.0-or-later. El código de CUETools no se modifica y
-sus avisos de terceros están en `vendor/cuetools/License.txt`.
+librerías de CUETools, que son GPL-2.0-or-later. La única pieza modificada de CUETools es
+el ripper SCSI; su fuente y el parche están en `vendor/cuetools-src/`. Los avisos de terceros
+están en `vendor/cuetools/License.txt`. Webamp y Butterchurn son MIT.
 
 ## Créditos
 
 - CUETools y CUETools DB, de Grigory Chudov: https://cue.tools
 - AccurateRip, de Illustrate: https://www.accuraterip.com
 - Metadatos: MusicBrainz y freedb, a través de CUETools DB.
+- Webamp, de Jordan Eldredge, y Butterchurn, de Jordan Berg: https://webamp.org
+- Letras sincronizadas: LRCLIB (https://lrclib.net), solo si lo activas en ajustes.

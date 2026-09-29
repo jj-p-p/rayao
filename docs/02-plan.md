@@ -85,6 +85,11 @@ de Defender (ADR-0004). Checklist detallado en `docs/03-verificacion-manual.md`.
 
 ## Fase 5: reproductor
 
+Estado 2026-09-29: las cinco pistas implementadas y commiteadas (vetado en
+`docs/seguridad/vetado-reproductor-2026-09-28.md`, ADR-0005 y ADR-0006 aceptadas con
+condiciones). Pruebas: Rust 37, player 23, mutaciones 15 + 20 detectadas. Pendiente:
+validación manual en pantalla (skins, Milkdrop, letras) y code review de la fase.
+
 Diseño en `docs/04-reproductor.md`. Regla de entrada: no se instala ninguna dependencia
 hasta que `docs/seguridad/vetado-reproductor-2026-09-28.md` esté escrito y las
 ADR-0005 y ADR-0006 pasen de "propuesta" a "aceptada". Las cinco pistas son
