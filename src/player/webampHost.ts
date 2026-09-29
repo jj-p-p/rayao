@@ -235,6 +235,11 @@ export class WebampHost {
   isMilkdropOpen(): boolean {
     return this.milkdropOpen;
   }
+
+  /** Webamp's Redux store (internal API, pinned version); null before mount. */
+  getStore(): { getState(): unknown; dispatch(a: unknown): void; subscribe(l: () => void): () => void } | null {
+    return this.webamp ? (this.webamp.store as unknown as { getState(): unknown; dispatch(a: unknown): void; subscribe(l: () => void): () => void }) : null;
+  }
 }
 
 /** Wraps skin bytes in a Blob without copying; exported for the tests. */

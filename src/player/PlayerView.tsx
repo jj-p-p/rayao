@@ -7,6 +7,7 @@ import { onLibraryProgress, playerApi } from "./api.ts";
 import { findAlbumByFolder, sortTracks, toWebampTracks, trackForUrl } from "./library.ts";
 import { LibraryPane } from "./LibraryPane.tsx";
 import { LyricsPane } from "./LyricsPane.tsx";
+import { EqPanel } from "./eq/EqPanel.tsx";
 import { browserHttp, LyricsResolver, realClock } from "./lyrics.ts";
 import { webampHost } from "./webampHost.ts";
 import type { Album, LibraryIndex, LibraryProgress, Track } from "./types.ts";
@@ -33,6 +34,7 @@ export function PlayerView({ visible, settings, pendingFolder, onPendingHandled,
   const [current, setCurrent] = useState<Track | null>(null);
   const [mounted, setMounted] = useState(webampHost.ready);
   const [milkdrop, setMilkdrop] = useState(webampHost.isMilkdropOpen());
+  const [eqOpen, setEqOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const indexRef = useRef(index);
   indexRef.current = index;
@@ -266,6 +268,9 @@ export function PlayerView({ visible, settings, pendingFolder, onPendingHandled,
           <button className="btn" onClick={toggleMilkdrop} disabled={!mounted} aria-pressed={milkdrop}>
             <Icon name="music" /> {milkdrop ? "Ocultar Milkdrop" : "Milkdrop"}
           </button>
+          <button className="btn" onClick={() => setEqOpen((o) => !o)} disabled={!mounted} aria-pressed={eqOpen} aria-controls="eq-panel">
+            <Icon name="settings" /> Ecualizador
+          </button>
           <label className="volume">
             <Icon name="music" size={14} />
             <input
@@ -287,6 +292,17 @@ export function PlayerView({ visible, settings, pendingFolder, onPendingHandled,
             </span>
           ) : null}
         </div>
+        {mounted ? (
+          <EqPanel
+            open={eqOpen}
+            store={webampHost.getStore()}
+            current={current}
+            albums={index?.albums ?? []}
+            fallback={settings.eqFallback}
+            onFallback={(eqFallback) => onSettings({ eqFallback })}
+            onError={setError}
+          />
+        ) : null}
         <div ref={stageRef} className="webamp-stage">
           {!mounted ? (
             <div className="stage-loading">

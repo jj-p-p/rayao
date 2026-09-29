@@ -3,6 +3,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type { EmbeddedLyrics, LibraryIndex, LibraryProgress } from "./types.ts";
+import type { EqProfiles } from "./eq/model.ts";
 
 export const playerApi = {
   rootsGet: () => invoke<string[]>("library_roots_get"),
@@ -15,6 +16,11 @@ export const playerApi = {
   /** Binary transfer (tauri::ipc::Response on the Rust side): no JSON array of numbers. */
   readSkin: (path: string) => invoke<ArrayBuffer>("read_skin_file", { path }),
   saveLrc: (path: string, lrc: string) => invoke<void>("save_lrc_next_to_track", { path, lrc }),
+  // Equalizer profiles (ADR-0009)
+  eqProfilesGet: () => invoke<EqProfiles>("eq_profiles_get"),
+  eqProfilesSet: (profiles: EqProfiles) => invoke<void>("eq_profiles_set", { profiles }),
+  eqExportApo: (path: string, text: string) => invoke<void>("eq_export_apo", { path, text }),
+  eqImportFile: (path: string) => invoke<string>("eq_import_file", { path }),
 };
 
 export function onLibraryProgress(handler: (p: LibraryProgress) => void): Promise<UnlistenFn> {

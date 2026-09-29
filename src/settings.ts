@@ -33,6 +33,8 @@ export interface Settings {
   recentSkins: string[];
   /** Playback volume, 0..100. */
   volume: number;
+  /** Album without EQ profile: apply the global profile or leave the EQ as it is. */
+  eqFallback: "global" | "leave";
 }
 
 export type UiMode = "rip" | "listen";
@@ -64,6 +66,7 @@ export const DEFAULT_SETTINGS: Settings = {
   webampScale: 1,
   recentSkins: [],
   volume: 75,
+  eqFallback: "leave",
 };
 
 export const SPEED_PRESETS: { value: number; label: string; hint: string }[] = [
@@ -111,6 +114,7 @@ const VALIDATORS: Partial<Record<keyof Settings, (v: unknown) => boolean>> = {
   webampScale: (v) => v === 1 || v === 2,
   recentSkins: isStringArray,
   volume: (v) => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 100,
+  eqFallback: (v) => v === "global" || v === "leave",
 };
 
 function isStringArray(v: unknown): boolean {
