@@ -30,7 +30,6 @@ export function PlayerView({ visible, settings, pendingFolder, onPendingHandled,
   const [roots, setRoots] = useState<string[]>(settings.libraryRoots);
   const [selectedAlbumId, setSelectedAlbumId] = useState<string | null>(null);
   const [current, setCurrent] = useState<Track | null>(null);
-  const [position, setPosition] = useState(0);
   const [mounted, setMounted] = useState(webampHost.ready);
   const [milkdrop, setMilkdrop] = useState(webampHost.isMilkdropOpen());
   const [error, setError] = useState<string | null>(null);
@@ -143,15 +142,12 @@ export function PlayerView({ visible, settings, pendingFolder, onPendingHandled,
     if (!mounted) return;
     return webampHost.onTrackChange(({ url }) => {
       setCurrent(url ? trackForUrl(indexRef.current, url, convertFileSrc) : null);
-      setPosition(0);
     });
   }, [mounted]);
 
-  useEffect(() => {
-    if (!mounted || !visible) return;
-    const id = window.setInterval(() => setPosition(webampHost.timeElapsed()), 200);
-    return () => window.clearInterval(id);
-  }, [mounted, visible]);
+  // Stable reader for the lyrics pane; it polls on its own so this view never
+  // re-renders on playback ticks.
+  const getPosition = useCallback(() => (webampHost.ready ? webampHost.timeElapsed() : 0), []);
 
   const playAlbum = useCallback((album: Album, from?: Track) => {
     const tracks = sortTracks(album.tracks);
@@ -269,7 +265,14 @@ export function PlayerView({ visible, settings, pendingFolder, onPendingHandled,
         ) : null}
       </section>
 
-      <LyricsPane track={current} resolver={resolver} useLrclib={settings.useLrclib} position={position} onSaveLrc={(t, lrc) => playerApi.saveLrc(t.path, lrc)} />
+      <LyricsPane
+        track={current}
+        resolver={resolver}
+        useLrclib={settings.useLrclib}
+        getPosition={getPosition}
+        active={visible && mounted}
+        onSaveLrc={(t, lrc) => playerApi.saveLrc(t.path, lrc)}
+      />
     </div>
   );
 }

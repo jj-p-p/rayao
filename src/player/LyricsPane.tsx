@@ -8,10 +8,14 @@ interface Props {
   track: Track | null;
   resolver: LyricsResolver;
   useLrclib: boolean;
-  /** Playback position in seconds, sampled by the parent. */
-  position: number;
+  /** Reads the playback position in seconds; polled here so only this pane re-renders. */
+  getPosition: () => number;
+  /** Whether the pane is on screen; polling stops when hidden. */
+  active: boolean;
   onSaveLrc: (track: Track, lrc: string) => Promise<void>;
 }
+
+const POLL_MS = 200;
 
 const SOURCE_LABEL: Record<LyricsSource, string> = {
   embedded: "letra incrustada en el archivo",
@@ -20,9 +24,10 @@ const SOURCE_LABEL: Record<LyricsSource, string> = {
   none: "sin letra",
 };
 
-export function LyricsPane({ track, resolver, useLrclib, position, onSaveLrc }: Props) {
+export function LyricsPane({ track, resolver, useLrclib, getPosition, active: paneActive, onSaveLrc }: Props) {
   const [result, setResult] = useState<LyricsResult | null>(null);
   const [doc, setDoc] = useState<LrcDocument | null>(null);
+  const [position, setPosition] = useState(0);
   const [loading, setLoading] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -58,6 +63,16 @@ export function LyricsPane({ track, resolver, useLrclib, position, onSaveLrc }: 
     // Solo cuando cambia la pista.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [track?.path]);
+
+  // Poll the position only while a synced lyric is on screen: the parent (and the
+  // library list) never re-render because of playback ticks.
+  const synced = Boolean(doc && doc.synced);
+  useEffect(() => {
+    if (!synced || !paneActive) return;
+    setPosition(getPosition());
+    const id = window.setInterval(() => setPosition(getPosition()), POLL_MS);
+    return () => window.clearInterval(id);
+  }, [synced, paneActive, getPosition, track?.path]);
 
   const active = doc && doc.synced ? activeLineIndex(doc.lines, position) : -1;
 
