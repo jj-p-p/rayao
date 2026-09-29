@@ -134,6 +134,20 @@ export interface RipRequest {
   meta: ReleaseDto;
 }
 
+/** Final event of the standalone `repair` command (engine/Protocol.cs RepairDone). */
+export interface RepairDone {
+  ev: "done";
+  repaired: boolean;
+  status: string;
+  cuePath: string;
+  tracks: TrackResultDto[];
+}
+
+/**
+ * Everything the engine prints, plus two events only the Rust shell produces:
+ * `stderr` (a line the engine wrote to its stderr) and `raw` (a stdout line
+ * that was not JSON). The reducer treats a `done` without `outDir` as a RepairDone.
+ */
 export type EngineEvent =
   | { ev: "status"; text: string }
   | { ev: "speed"; requested: number; ok: boolean; problem?: string }
@@ -156,6 +170,7 @@ export type EngineEvent =
   | { ev: "repair-start"; cuePath: string }
   | { ev: "repair-entry"; confidence: number; choices: number }
   | RipDone
+  | RepairDone
   | { ev: "stopped" }
   | { ev: "error"; text: string; detail?: string }
   | { ev: "stderr"; text: string }

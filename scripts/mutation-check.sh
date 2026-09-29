@@ -10,7 +10,7 @@
 set -u
 cd "$(dirname "$0")/.."
 
-for f in src-tauri/src/lib.rs engine/Commands.cs engine/Session.cs engine/Protocol.cs; do
+for f in src-tauri/src/lib.rs engine/Commands.cs engine/Session.cs engine/Protocol.cs src/state.ts src/template.ts src/settings.ts; do
   if ! git diff --quiet -- "$f"; then
     echo "Working tree has uncommitted changes in $f; commit or stash first." >&2
     exit 2
@@ -88,6 +88,44 @@ run_mutation "RipDone loses its ev discriminator" engine/Protocol.cs \
         public string status;
         public string cuePath;
         public string outDir;' "$CS"
+
+TS="node src/state.test.ts >/dev/null 2>&1"
+
+echo "== TypeScript: src/state.ts, src/template.ts, src/settings.ts"
+run_mutation "readProgress ignores the pass cap" src/state.ts \
+  'const pass = Math.min(read.pass, quality);' 'const pass = read.pass;' "$TS"
+run_mutation "readProgress divides by quality instead of quality+1" src/state.ts \
+  'const value = read.passStart + range * ((pass + within) / (quality + 1));' \
+  'const value = read.passStart + range * ((pass + within) / (quality || 1));' "$TS"
+run_mutation "overallProgress forgets the Test & Copy lap" src/state.ts \
+  'if (state.ripTestAndCopy) return Math.min(1, (state.lap + p) / 2);' \
+  'if (state.ripTestAndCopy) return p;' "$TS"
+run_mutation "etaSeconds returns total instead of remaining" src/state.ts \
+  'return Math.max(0, elapsed / p - elapsed);' 'return Math.max(0, elapsed / p);' "$TS"
+run_mutation "trackStatuses marks the current track as done" src/state.ts \
+  'else if (n < current) out.push("done");' 'else if (n <= current) out.push("done");' "$TS"
+run_mutation "verdict tolerates one failed sector" src/state.ts \
+  'if (done.failedSectors > 0) return "errors";' 'if (done.failedSectors > 1) return "errors";' "$TS"
+run_mutation "verdict never reports repaired" src/state.ts \
+  'if (done.repaired) return "repaired";' 'if (false) return "repaired";' "$TS"
+run_mutation "log trimming off by one" src/state.ts \
+  'const next = log.length >= MAX_LOG_LINES ? log.slice(log.length - MAX_LOG_LINES + 1) : log.slice();' \
+  'const next = log.length > MAX_LOG_LINES ? log.slice(log.length - MAX_LOG_LINES + 1) : log.slice();' "$TS"
+run_mutation "repair merge keeps failed sectors" src/state.ts \
+  'merged.tracks = merged.tracks.map((t: TrackResultDto) => ({ ...t, failedSectors: 0 }));' \
+  'merged.tracks = merged.tracks.map((t: TrackResultDto) => ({ ...t }));' "$TS"
+run_mutation "template optional groups always rendered" src/template.ts \
+  'if (inner.resolved) {
+        out += inner.text;
+        resolved = true;
+      }' \
+  'out += inner.text;
+      resolved = true;' "$TS"
+run_mutation "template treats empty variables as resolved" src/template.ts \
+  'return s === "" ? null : s;' 'return s;' "$TS"
+run_mutation "mergeSettings ignores value types" src/settings.ts \
+  'if (v !== undefined && v !== null && typeof v === typeof DEFAULT_SETTINGS[key]) {' \
+  'if (v !== undefined && v !== null) {' "$TS"
 
 echo
 echo "caught: $caught  survived: $survived"
