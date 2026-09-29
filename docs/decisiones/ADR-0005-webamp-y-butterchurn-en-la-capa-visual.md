@@ -88,3 +88,13 @@ Condiciones de integración, sean cuales sean los resultados del vetado:
 
 Referencias: `docs/seguridad/vetado-reproductor-2026-09-28.md` (pendiente),
 `docs/04-reproductor.md`, lineamientos de MiniMnst en el vault.
+
+## Adenda 2026-09-29: `'unsafe-eval'` para Milkdrop
+
+Los presets de Milkdrop que Webamp empaqueta se compilan con `new Function`
+(`loadJSPreset` de Butterchurn), que el CSP bloqueaba. El usuario decidió permitir
+`'unsafe-eval'` en `script-src` para que los visualizadores funcionen. Riesgo acotado y
+documentado: la app no carga scripts remotos (`script-src` sigue limitado a `'self'`), la red
+está restringida a los orígenes listados en `connect-src` y `img-src`, y el único código que
+puede evaluar cadenas es el propio bundle empaquetado. Si más adelante Butterchurn distribuye
+presets precompilados a WebAssembly, se retira este permiso.

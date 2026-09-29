@@ -150,6 +150,9 @@ El shell escribe `stop` o `pause` (alterna) en el stdin del motor, que llama a
 
 ## Reproductor: CSP y asset protocol
 
+- `script-src 'unsafe-eval'` (2026-09-29): Milkdrop compila sus presets con `new Function`.
+  Decisión del usuario; detalle y riesgo en la adenda de ADR-0005.
+
 El reproductor (Fase 5) necesita que el webview lea archivos locales y ejecute
 Milkdrop. Cada apertura del CSP en `tauri.conf.json` tiene un motivo concreto y no se
 amplía más de lo necesario:
