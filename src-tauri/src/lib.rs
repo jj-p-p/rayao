@@ -6,6 +6,7 @@
 //! ones (rip, repair) as Tauri events, forwards stop/pause over stdin, and
 //! persists user settings.
 
+pub mod eq_profiles;
 pub mod flac;
 pub mod library;
 pub mod lyrics_cache;
@@ -366,6 +367,35 @@ fn trim_log(text: &str) -> &str {
 #[tauri::command]
 fn frontend_log_info(app: AppHandle) -> Result<String> {
     Ok(frontend_log_path(&app)?.to_string_lossy().to_string())
+}
+
+// ---------------------------------------------------------------- equalizer profiles (ADR-0009)
+
+fn eq_profiles_path(app: &AppHandle) -> Result<PathBuf> {
+    let dir = app.path().app_local_data_dir().map_err(|e| AppError::Msg(e.to_string()))?;
+    Ok(dir.join("eq-profiles.json"))
+}
+
+#[tauri::command]
+fn eq_profiles_get(app: AppHandle) -> Result<eq_profiles::EqProfiles> {
+    eq_profiles::load(&eq_profiles_path(&app)?).map_err(AppError::Msg)
+}
+
+#[tauri::command]
+fn eq_profiles_set(app: AppHandle, profiles: eq_profiles::EqProfiles) -> Result<()> {
+    eq_profiles::save(&eq_profiles_path(&app)?, &profiles.normalized()).map_err(AppError::Msg)
+}
+
+/// Writes an exported Equalizer APO config; never overwrites an existing file.
+#[tauri::command]
+fn eq_export_apo(path: String, text: String) -> Result<()> {
+    eq_profiles::export_apo(Path::new(&path), &text).map_err(AppError::Msg)
+}
+
+/// Reads a `.txt` config from Equalizer APO or Peace (bounded to 1 MiB).
+#[tauri::command]
+fn eq_import_file(path: String) -> Result<String> {
+    eq_profiles::read_import(Path::new(&path)).map_err(AppError::Msg)
 }
 
 #[tauri::command]
@@ -878,6 +908,10 @@ pub fn run() {
             lyrics_cache_set,
             read_skin_file,
             save_lrc_next_to_track,
+            eq_profiles_get,
+            eq_profiles_set,
+            eq_export_apo,
+            eq_import_file,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Rayao")

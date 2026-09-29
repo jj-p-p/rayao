@@ -1475,3 +1475,74 @@ details.adv summary {
   width: 110px;
   accent-color: var(--accent);
 }
+
+/* Ecualizador por álbum (ADR-0009) */
+.eq-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  padding: 0.75rem 0.9rem;
+}
+.eq-panel[hidden] {
+  display: none;
+}
+.eq-head {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+.eq-head .eq-status {
+  font-size: 0.8125rem;
+  color: var(--ink-3);
+}
+.eq-sliders {
+  display: grid;
+  grid-template-columns: repeat(11, minmax(34px, 1fr));
+  gap: 0.35rem;
+  align-items: end;
+}
+.eq-band {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.25rem;
+  font-size: 0.72rem;
+  color: var(--ink-3);
+}
+.eq-band input[type="range"] {
+  writing-mode: vertical-lr;
+  direction: rtl;
+  height: 120px;
+  width: 22px;
+  accent-color: var(--accent);
+}
+.eq-band.preamp {
+  border-right: 1px solid var(--line);
+  padding-right: 0.35rem;
+  margin-right: 0.15rem;
+}
+.eq-band .db {
+  font-family: var(--mono);
+  color: var(--ink-2);
+  min-width: 3.2em;
+  text-align: center;
+}
+.eq-actions {
+  display: flex;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.eq-note {
+  font-size: 0.8125rem;
+  color: var(--ink-3);
+}
+.eq-import {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 0.6rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}

@@ -293,6 +293,45 @@ run_mutation "clampVolume does not clamp the top" src/player/webampHost.ts \
 run_mutation "clampVolume passes NaN through" src/player/webampHost.ts \
   'if (!Number.isFinite(n)) return fallback;' 'if (false) return fallback;' "$PLAYER"
 
+EQ="node src/player/eq/eq.test.ts >/dev/null 2>&1"
+
+echo "== TypeScript: src/player/eq (ADR-0009)"
+run_mutation "clampDb does not clamp the low end" src/player/eq/model.ts \
+  'return round1(Math.min(EQ_MAX_DB, Math.max(EQ_MIN_DB, n)));' 'return round1(Math.min(EQ_MAX_DB, n));' "$EQ"
+run_mutation "eqfToDb treats 33 as +12" src/player/eq/model.ts \
+  'return clampDb(((v - 1) / 63) * 24 - 12);' 'return clampDb(((v - 1) / 63) * 24);' "$EQ"
+run_mutation "parseApoConfig ignores decimal commas" src/player/eq/model.ts \
+  'const num = (s: string) => Number(s.replace(",", "."));' 'const num = (s: string) => Number(s);' "$EQ"
+run_mutation "parseApoConfig treats OFF filters as ON" src/player/eq/model.ts \
+  'on: m[2].toUpperCase() === "ON",' 'on: true,' "$EQ"
+run_mutation "parseApoConfig forgets kHz" src/player/eq/model.ts \
+  'const fc = m[4] !== undefined ? num(m[4]) * (m[5] ? 1000 : 1) : NaN;' 'const fc = m[4] !== undefined ? num(m[4]) : NaN;' "$EQ"
+run_mutation "responseDb sums OFF filters too" src/player/eq/model.ts \
+  'for (const flt of config.filters) if (flt.on) db += biquadMagnitudeDb(biquadFor(flt), f);' \
+  'for (const flt of config.filters) db += biquadMagnitudeDb(biquadFor(flt), f);' "$EQ"
+run_mutation "peaking biquad ignores the gain" src/player/eq/model.ts \
+  'return { b0: 1 + alpha * A, b1: -2 * cos, b2: 1 - alpha * A, a0: 1 + alpha / A, a1: -2 * cos, a2: 1 - alpha / A };' \
+  'return { b0: 1 + alpha, b1: -2 * cos, b2: 1 - alpha, a0: 1 + alpha, a1: -2 * cos, a2: 1 - alpha };' "$EQ"
+run_mutation "graphicEqDb interpolates linearly in frequency" src/player/eq/model.ts \
+  'const t = (Math.log(f) - Math.log(f0)) / (Math.log(f1) - Math.log(f0));' 'const t = (f - f0) / (f1 - f0);' "$EQ"
+run_mutation "fromApoConfig never reports clipping" src/player/eq/model.ts \
+  'if (Math.abs(c - v) > 0.05) clippedBands.push(EQ_BANDS[i]);' 'if (false) clippedBands.push(EQ_BANDS[i]);' "$EQ"
+run_mutation "toApoConfig drops the preamp" src/player/eq/model.ts \
+  '`Preamp: ${fmt(p.preamp)} dB`,' '`Preamp: 0 dB`,' "$EQ"
+run_mutation "describeApproximation hides large deviations" src/player/eq/model.ts \
+  'if (r.maxDeviationDb <= 1) parts.push' 'if (r.maxDeviationDb <= 100) parts.push' "$EQ"
+run_mutation "albumIdForTrack matches any album" src/player/eq/model.ts \
+  'for (const a of albums) if (a.tracks.some((t) => t.path === path)) return a.id;' 'for (const a of albums) return a.id;' "$EQ"
+run_mutation "normalizeProfiles keeps empty album keys" src/player/eq/model.ts \
+  'for (const [k, v] of Object.entries(r.byAlbum)) if (k) out.byAlbum[k] = clampProfile(v, "Álbum");' \
+  'for (const [k, v] of Object.entries(r.byAlbum)) out.byAlbum[k] = clampProfile(v, "Álbum");' "$EQ"
+run_mutation "dbToSlider is off by half" src/player/eq/webampEq.ts \
+  'return Math.round(((clampDb(dB) + 12) / 24) * 100);' 'return Math.round((clampDb(dB) / 24) * 100);' "$EQ"
+run_mutation "applyProfile never turns the EQ on" src/player/eq/webampEq.ts \
+  'if (!isFlat(profile)) store.dispatch({ type: "SET_EQ_ON" });' 'if (false) store.dispatch({ type: "SET_EQ_ON" });' "$EQ"
+run_mutation "readProfile ignores the preamp slider" src/player/eq/webampEq.ts \
+  'preamp: sliderToDb(sliders["preamp"] ?? 50),' 'preamp: 0,' "$EQ"
+
 echo
 echo "caught: $caught  survived: $survived"
 [ "$survived" -eq 0 ]
