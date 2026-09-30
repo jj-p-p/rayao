@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { Icon } from "../components/Icon.tsx";
+import { reportFrontendError } from "../diagnostics.ts";
 import type { Settings } from "../settings.ts";
 import { onLibraryProgress, playerApi } from "./api.ts";
 import { findAlbumByFolder, sortTracks, toWebampTracks, trackForUrl } from "./library.ts";
@@ -45,7 +46,13 @@ export function PlayerView({ visible, settings, pendingFolder, onPendingHandled,
   const [milkdrop, setMilkdrop] = useState(webampHost.isMilkdropOpen());
   const [eqOpen, setEqOpen] = useState(false);
   const [muted, setMuted] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setErrorState] = useState<string | null>(null);
+  // Every message shown here also goes to the diagnostics log: a failure the user
+  // sees must be readable afterwards (frontend.log), not only on screen.
+  const setError = useCallback((message: string | null) => {
+    setErrorState(message);
+    if (message) void reportFrontendError("player", message);
+  }, []);
   const indexRef = useRef(index);
   indexRef.current = index;
 
@@ -138,7 +145,11 @@ export function PlayerView({ visible, settings, pendingFolder, onPendingHandled,
         setMounted(true);
         setMilkdrop(webampHost.isMilkdropOpen());
       })
-      .catch((err) => setError("No se pudo iniciar el reproductor: " + (err instanceof Error ? err.message : String(err))));
+      .catch((err) => {
+        // Keep the stack: the on-screen message alone does not say where Webamp failed.
+        void reportFrontendError("player:mount", err);
+        setError("No se pudo iniciar el reproductor: " + (err instanceof Error ? err.message : String(err)));
+      });
     return () => {
       cancelled = true;
     };
