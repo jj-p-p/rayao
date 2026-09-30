@@ -8,3 +8,4 @@ src-tauri/binaries
 *.log
 vendor/cuetools-src/**/obj
 vendor/cuetools-src/**/bin
+__pycache__/
