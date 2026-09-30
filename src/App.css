@@ -1717,6 +1717,8 @@ details.adv summary {
   border-radius: 5px;
   background: var(--bg-2);
   margin-right: 0.3em;
+}
+
 /* Galería de skins (ADR-0008) */
 .skin-gallery header .tabs {
   display: inline-flex;

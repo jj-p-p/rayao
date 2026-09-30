@@ -41,7 +41,7 @@ cd engine\bin\Release
 ```
 
 Pruebas: `cargo test` en `src-tauri`, `node src/state.test.ts`, `node src/player/player.test.ts`,
-`pnpm engine:selftest`; `bash scripts/mutation-check.sh` comprueba que las pruebas fallan
+`pnpm engine:selftest`, `python scripts/check-css.py`; `bash scripts/mutation-check.sh` comprueba que las pruebas fallan
 cuando el código se rompe a propósito.
 
 ## Estructura

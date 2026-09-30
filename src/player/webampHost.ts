@@ -107,6 +107,10 @@ export class WebampHost {
         const change: TrackChange = { url: info ? info.url : null };
         for (const cb of this.trackListeners) cb(change);
       });
+      // Webamp refuses a statically positioned node. The stylesheet gives the host
+      // `position: absolute`, but a broken or late stylesheet must not take the player
+      // down: enforce it on the node itself.
+      if (getComputedStyle(container).position === "static") container.style.position = "relative";
       await webamp.renderInto(container);
       this.webamp = webamp;
       this.scale = opts.doubleSize ? 2 : 1;
