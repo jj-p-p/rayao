@@ -28,7 +28,7 @@ pnpm install          # dependencias de la interfaz (politica en pnpm-workspace.
 pnpm engine           # compila el ripper SCSI parcheado y el motor C# en engine/bin/Release
 pnpm engine:selftest  # autotests del motor (sin lectora)
 pnpm tauri dev        # interfaz + shell en modo desarrollo
-pnpm tauri build      # instalador NSIS en src-tauri/target/release/bundle
+pnpm tauri build      # instaladores NSIS (.exe) y MSI (.msi) en src-tauri/target/release/bundle
 ```
 
 El motor se puede probar solo:

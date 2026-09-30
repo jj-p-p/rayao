@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!--
+    Rayao app icon. Same idea as the UI mark (src/components/Icon.tsx, Logo):
+    a disc crossed by a scratch that "heals" - a solid stroke that turns into dots.
+    Source of every icon and installer bitmap: see branding/README.md.
+  -->
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2a211c"/>
+      <stop offset="1" stop-color="#110d0b"/>
+    </linearGradient>
+    <radialGradient id="disc" cx="0.42" cy="0.38" r="0.75">
+      <stop offset="0" stop-color="#3a322d"/>
+      <stop offset="0.55" stop-color="#231c18"/>
+      <stop offset="1" stop-color="#15110e"/>
+    </radialGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#fbf5f0"/>
+      <stop offset="0.5" stop-color="#d9cfc7"/>
+      <stop offset="1" stop-color="#a99d94"/>
+    </linearGradient>
+    <linearGradient id="scratch" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0" stop-color="#ff7a45"/>
+      <stop offset="1" stop-color="#ff4d2e"/>
+    </linearGradient>
+  </defs>
+
+  <rect x="32" y="32" width="960" height="960" rx="220" fill="url(#tile)"/>
+
+  <!-- disc body, grooves and rim -->
+  <circle cx="512" cy="512" r="352" fill="url(#disc)"/>
+  <circle cx="512" cy="512" r="292" fill="none" stroke="#ffffff" stroke-opacity="0.07" stroke-width="10"/>
+  <circle cx="512" cy="512" r="236" fill="none" stroke="#ffffff" stroke-opacity="0.07" stroke-width="10"/>
+  <circle cx="512" cy="512" r="180" fill="none" stroke="#ffffff" stroke-opacity="0.07" stroke-width="10"/>
+  <circle cx="512" cy="512" r="352" fill="none" stroke="url(#rim)" stroke-width="52"/>
+
+  <!-- light sheen on the upper-left quadrant -->
+  <path d="M 262 382 A 286 286 0 0 1 382 262" fill="none" stroke="#ffffff" stroke-opacity="0.22"
+        stroke-width="26" stroke-linecap="round"/>
+
+  <!-- hub -->
+  <circle cx="512" cy="512" r="104" fill="#15110e" stroke="url(#rim)" stroke-width="44"/>
+
+  <!-- the scratch: solid where it happened, dotted where it heals -->
+  <path d="M 262 762 L 452 572" fill="none" stroke="url(#scratch)" stroke-width="72" stroke-linecap="round"/>
+  <path d="M 572 452 L 776 248" fill="none" stroke="url(#scratch)" stroke-width="72" stroke-linecap="round"
+        stroke-dasharray="0.1 96"/>
+</svg>
