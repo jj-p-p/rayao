@@ -33,8 +33,6 @@ run_mutation "A: rescale does not push what is below" src/player/webampLayout.ts
   'y: windows[id].y + (w.y >= g.y + before.height ? dy : 0),' 'y: windows[id].y,' "$PLAYER"
 run_mutation "A: rescale pushes windows that are not beside" src/player/webampLayout.ts \
   'x: windows[id].x + (w.x >= g.x + before.width && beside ? dx : 0),' 'x: windows[id].x + dx,' "$PLAYER"
-run_mutation "A: rescale ignores a same-scale request" src/player/webampLayout.ts \
-  'if (layout.scale === scale) return layout;' '' "$PLAYER"
 run_mutation "A: layout accepts any scale" src/player/webampLayout.ts \
   'if (r.scale !== 1 && r.scale !== 2) return null;' '' "$PLAYER"
 run_mutation "A: layout accepts missing windows" src/player/webampLayout.ts \

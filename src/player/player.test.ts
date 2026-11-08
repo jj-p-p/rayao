@@ -524,8 +524,12 @@ it("fitToStage pone en 0 una ventana más grande que el escenario", () => {
 it("fitToStage ignora las ventanas cerradas al calcular el grupo", () => {
   const l = reportedLayout();
   l.windows.milkdrop = { ...l.windows.milkdrop, open: false, x: 5000, y: 5000 };
-  const p = fitToStage(l, { width: 1188, height: 560 });
-  eq(p.main, { x: 20, y: 34 }, "Milkdrop cerrado no empuja a las demás");
+  // The open windows span 1230 px and stick out by 10: they fit as a group, so the
+  // whole group shifts. Counting the closed window would make it "not fit" instead.
+  l.windows.playlist = { ...l.windows.playlist, x: 700 };
+  const p = fitToStage(l, { width: 1240, height: 560 });
+  eq(p.main, { x: 10, y: 34 }, "Milkdrop cerrado no cuenta para el grupo");
+  eq(p.playlist.x, 690);
 });
 
 it("clampMoved solo devuelve al escenario las ventanas que el usuario soltó", () => {
@@ -548,7 +552,7 @@ it("rescaleLayout empuja lo que está debajo y a la derecha, sin solapar", () =>
   eq(big.windows.milkdrop.x, l.windows.milkdrop.x + 275);
   eq(big.windows.milkdrop.y, l.windows.milkdrop.y, "al lado no baja");
   eq(rescaleLayout(big, 1).windows.playlist.y, l.windows.playlist.y, "ida y vuelta");
-  eq(rescaleLayout(l, 1), l, "misma escala, nada que hacer");
+  eq(rescaleLayout(l, 1), l, "misma escala, misma disposición");
 });
 
 it("parseLayout acepta lo que guarda y rechaza archivos dañados", () => {

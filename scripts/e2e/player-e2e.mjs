@@ -330,9 +330,13 @@ async function main() {
     // ---------------------------------------------------------- the EQ's on button
     const eqStoreOn = () => cdp.ev(`(async () => (${HOST}).getStore().getState().equalizer.on)()`);
     await pickTool("Ecualizador");
+    const eqPressed = () => cdp.ev(`document.querySelector(".eq-head button").getAttribute("aria-pressed")`);
+    await dispatch({ type: "SET_EQ_ON" });
+    await sleep(100);
+    check("encender el EQ en Winamp se ve en Rayao", (await eqPressed()) === "true");
     await dispatch({ type: "SET_EQ_OFF" });
     await sleep(100);
-    check("apagar el EQ en Winamp se ve en Rayao", (await cdp.ev(`document.querySelector(".eq-head button").getAttribute("aria-pressed")`)) === "false");
+    check("apagar el EQ en Winamp se ve en Rayao", (await eqPressed()) === "false");
     const eqPower = await center(".eq-head button");
     await clickAt(eqPower.x, eqPower.y);
     await sleep(100);

@@ -195,7 +195,6 @@ export function clampMoved(layout: PlayerLayout, moved: Iterable<WindowId>, stag
  * difference: windows that touched keep touching instead of overlapping.
  */
 export function rescaleLayout(layout: PlayerLayout, scale: Scale): PlayerLayout {
-  if (layout.scale === scale) return layout;
   const windows = { ...layout.windows };
   for (const growing of ["main", "equalizer"] as const) {
     const g = layout.windows[growing];
