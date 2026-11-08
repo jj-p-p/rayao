@@ -12,7 +12,15 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Folders Rayao itself creates that must never be indexed as albums.
-const IGNORED_DIRS: [&str; 2] = ["original (con errores)", "_rayao_reparando"];
+const IGNORED_DIRS: [&str; 4] = [
+    ASIDE_DIR,
+    "_rayao_reparando",
+    "original (imagen completa)",
+    "_rayao_separando",
+];
+
+/// Where a broken FLAC goes when the user sets it aside. The library ignores it.
+pub const ASIDE_DIR: &str = "original (con errores)";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -340,14 +348,38 @@ where
             tracks,
         });
     }
-    albums.sort_by(|a, b| {
-        (a.artist.to_lowercase(), &a.year, a.title.to_lowercase())
-            .cmp(&(b.artist.to_lowercase(), &b.year, b.title.to_lowercase()))
-    });
+    albums.sort_by(album_order);
     LibraryIndex {
         scanned_at: iso_timestamp_now(),
         roots: roots.to_vec(),
         albums,
+    }
+}
+
+/// The order of the albums in an index.
+fn album_order(a: &Album, b: &Album) -> std::cmp::Ordering {
+    (a.artist.to_lowercase(), &a.year, a.title.to_lowercase())
+        .cmp(&(b.artist.to_lowercase(), &b.year, b.title.to_lowercase()))
+}
+
+/// Puts an album in its place, keeping the index in the order a full scan gives.
+pub fn insert_album_sorted(albums: &mut Vec<Album>, album: Album) {
+    let at = albums.partition_point(|a| album_order(a, &album) != std::cmp::Ordering::Greater);
+    albums.insert(at, album);
+}
+
+/// Extensions a cached cover can have (`cover_extension` gives one of these).
+const COVER_EXTENSIONS: [&str; 2] = ["jpg", "png"];
+
+/// Removes the cached covers of an album other than `keep`: a cover that changed
+/// from JPEG to PNG must not leave the old file behind, and an album without a
+/// cover must not keep showing one.
+pub fn purge_stale_covers(covers_dir: &Path, id: &str, keep: Option<&str>) {
+    for ext in COVER_EXTENSIONS {
+        let path = covers_dir.join(format!("{id}.{ext}"));
+        if keep != Some(path.to_string_lossy().as_ref()) {
+            let _ = std::fs::remove_file(&path);
+        }
     }
 }
 
@@ -466,6 +498,9 @@ mod tests {
         assert!(is_ignored_dir("original (con errores)"));
         assert!(is_ignored_dir("Original (Con Errores)"));
         assert!(is_ignored_dir("_rayao_reparando"));
+        assert!(is_ignored_dir("original (imagen completa)"));
+        assert!(is_ignored_dir("Original (Imagen Completa)"));
+        assert!(is_ignored_dir("_rayao_separando"));
         assert!(!is_ignored_dir("original"));
         assert!(!is_ignored_dir("The Smiths"));
     }
@@ -630,6 +665,65 @@ mod tests {
         let files = collect_flac_files(&[dir.to_string_lossy().to_string()]);
         assert_eq!(files.len(), 1);
         assert!(files[0].ends_with("01. a.FLAC"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn collect_flac_files_skips_the_folders_of_a_split() {
+        let dir = std::env::temp_dir().join(format!("rayao-walk2-{}", std::process::id()));
+        let album = dir.join("R.E.M").join("Album");
+        for keep in ["original (imagen completa)", "_rayao_separando"] {
+            std::fs::create_dir_all(album.join(keep)).unwrap();
+            std::fs::write(album.join(keep).join("imagen.flac"), "x").unwrap();
+        }
+        std::fs::write(album.join("01. a.flac"), "x").unwrap();
+        let files = collect_flac_files(&[dir.to_string_lossy().to_string()]);
+        assert_eq!(files, vec![album.join("01. a.flac")]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn album_named(artist: &str, year: &str, title: &str) -> Album {
+        Album {
+            id: stable_id(title),
+            artist: artist.into(),
+            title: title.into(),
+            year: year.into(),
+            folder: format!(r"C:\M\{title}"),
+            cover_path: None,
+            tracks: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn insert_album_sorted_finds_the_place_a_full_scan_would_give() {
+        let mut albums = vec![
+            album_named("abba", "1979", "Voulez-Vous"),
+            album_named("Pixies", "1988", "Surfer Rosa"),
+            album_named("Pixies", "1989", "Doolittle"),
+            album_named("The Smiths", "1986", "Queen"),
+        ];
+        insert_album_sorted(&mut albums, album_named("PIXIES", "1988", "Come On Pilgrim"));
+        insert_album_sorted(&mut albums, album_named("Aaa", "2000", "First"));
+        insert_album_sorted(&mut albums, album_named("Zed", "2000", "Last"));
+        let titles: Vec<&str> = albums.iter().map(|a| a.title.as_str()).collect();
+        assert_eq!(titles, vec!["First", "Voulez-Vous", "Come On Pilgrim", "Surfer Rosa", "Doolittle", "Queen", "Last"]);
+    }
+
+    #[test]
+    fn purge_stale_covers_keeps_only_the_named_file_of_that_album() {
+        let dir = std::env::temp_dir().join(format!("rayao-purge-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in ["aa.jpg", "aa.png", "bb.jpg"] {
+            std::fs::write(dir.join(name), "x").unwrap();
+        }
+        let keep = dir.join("aa.png").to_string_lossy().to_string();
+        purge_stale_covers(&dir, "aa", Some(&keep));
+        assert!(!dir.join("aa.jpg").exists(), "the old extension goes away");
+        assert!(dir.join("aa.png").exists());
+        assert!(dir.join("bb.jpg").exists(), "another album is not touched");
+        purge_stale_covers(&dir, "aa", None);
+        assert!(!dir.join("aa.png").exists(), "no cover left for this album");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
