@@ -1098,6 +1098,68 @@ test("cover rechaza lo que supera el máximo, anunciado o real", async () => {
 
 // ---------------------------------------------------------------- portadas y menú
 
+// Tal como lo escribe un ripeo por pistas con los silencios al final de la anterior.
+const GAPS_APPENDED_CUE = `PERFORMER "R.E.M."
+TITLE "Part Lies"
+FILE "01. Gardening at Night.flac" WAVE
+  TRACK 01 AUDIO
+    TITLE "Gardening at Night"
+    INDEX 01 00:00:00
+  TRACK 02 AUDIO
+    TITLE "Radio Free Europe"
+    INDEX 00 03:29:00
+FILE "02. Radio Free Europe.flac" WAVE
+    INDEX 01 00:00:00
+FILE "03. Talk About the Passion.flac" WAVE
+  TRACK 03 AUDIO
+    TITLE "Talk About the Passion"
+    INDEX 01 00:00:00
+  TRACK 04 AUDIO
+    TITLE "Sitting Still"
+    INDEX 00 03:19:70
+FILE "04. Sitting Still.flac" WAVE
+    INDEX 01 00:00:00
+`;
+
+function piecesInspection(names: string[]): AlbumInspection {
+  return { folder: "C:\\x", cue: { fileName: "a.cue", text: GAPS_APPENDED_CUE }, flacs: names.map((n) => ({ path: "C:\\x\\" + n, sizeBytes: 1, declaredSeconds: 200, audioEndSeconds: 200, md5Unset: false })) };
+}
+
+const PIECES = ["01. Gardening at Night.flac", "02. Radio Free Europe.flac", "03. Talk About the Passion.flac", "04. Sitting Still.flac"];
+
+test("parseCue asigna cada pista al archivo de su INDEX 01, no al de su línea TRACK", () => {
+  const sheet = parseCue(GAPS_APPENDED_CUE);
+  eq(sheet.tracks.map((t) => t.file), PIECES);
+  eq(sheet.tracks[1].index00, 3 * 60 + 29, "el silencio sigue siendo suyo");
+});
+
+test("assess no toma por imagen las pistas de un disco ya separado", () => {
+  const r = assess({ ...remAlbum(), tracks: [] }, piecesInspection(PIECES));
+  eq(r.image, null, "ninguna se ofrece para apartar");
+  eq(r.lockedPaths, []);
+  eq(r.missing, [], "están todas");
+});
+
+test("assess reporta solo la pista que de verdad falta en un disco separado", () => {
+  const r = assess({ ...remAlbum(), tracks: [] }, piecesInspection(PIECES.filter((n) => !n.startsWith("03"))));
+  eq(r.image, null);
+  eq(r.missing.map((t) => t.number), [3]);
+});
+
+test("assess no ve una imagen en un cue con más de un FILE, aunque uno tenga varias pistas", () => {
+  const cue = `FILE "a.flac" WAVE
+  TRACK 01 AUDIO
+    INDEX 01 00:00:00
+  TRACK 02 AUDIO
+    INDEX 01 01:00:00
+FILE "b.flac" WAVE
+  TRACK 03 AUDIO
+    INDEX 01 00:00:00
+`;
+  const flacs = ["a.flac", "b.flac"].map((n) => ({ path: "C:\\x\\" + n, sizeBytes: 1, declaredSeconds: 200, audioEndSeconds: 200, md5Unset: false }));
+  eq(assess({ ...remAlbum(), tracks: [] }, { folder: "C:\\x", cue: { fileName: "a.cue", text: cue }, flacs }).image, null);
+});
+
 test("buildEdit avisa qué archivos no debe tocar la portada", () => {
   const base = draftFromAlbum(twoTracks());
   const path = base.tracks[1].path;

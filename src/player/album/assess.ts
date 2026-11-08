@@ -83,8 +83,13 @@ function titleKey(s: string): string {
     .trim();
 }
 
-/** The FLAC named by a FILE line that holds several tracks (a .wav in the cue still matches its .flac). */
+/**
+ * The FLAC named by a FILE line that holds several tracks (a .wav in the cue still
+ * matches its .flac). As for the engine, only a cue with a single FILE describes an
+ * image: with more, the disc is already in pieces and none of them may be set aside.
+ */
 function findImage(sheet: CueSheet, flacs: InspectedFlac[]): { flac: InspectedFlac; tracks: CueTrack[] } | null {
+  if (sheet.files.length !== 1) return null;
   for (const file of sheet.files) {
     const tracks = sheet.tracks.filter((t) => t.file === file).sort((a, b) => trackStart(a) - trackStart(b));
     if (tracks.length < 2) continue;

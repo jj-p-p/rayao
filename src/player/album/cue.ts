@@ -8,7 +8,11 @@ export interface CueTrack {
   title: string;
   /** Falls back to the sheet's PERFORMER. */
   performer: string;
-  /** File named by the last FILE line before this track. */
+  /**
+   * File that holds the track's audio: the one in force at its INDEX 01. A rip with
+   * gaps appended opens the next TRACK inside the previous FILE, for its INDEX 00,
+   * and names the track's own file only after that.
+   */
   file: string | null;
   /** Seconds from the start of `file`; null when the sheet does not say. */
   index00: number | null;
@@ -100,6 +104,7 @@ export function parseCue(text: unknown): CueSheet {
       case "INDEX": {
         const idx = /^(\d+)\s+(\S+)/.exec(rest);
         if (!idx || !track) break;
+        if (Number(idx[1]) === 1) track.file = file;
         const at = msfToSeconds(idx[2]);
         if (at === null) break;
         if (Number(idx[1]) === 0) track.index00 = at;

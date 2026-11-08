@@ -368,3 +368,7 @@ run_mutation "review: the gear cannot close its menu" src/components/Menu.tsx \
   ' && !anchor?.current?.contains(target)' '' "$E2E_D"
 run_mutation "review: lookup results are not tied to their disc" src/player/album/DiscLookup.tsx \
   'onAddReleases(releases, toc?.tocId)' 'onAddReleases(releases, "otro")' "$E2E_D"
+run_mutation "review: a track belongs to the file of its TRACK line" $CUE \
+  'if (Number(idx[1]) === 1) track.file = file;' '' "$ALBUM"
+run_mutation "review: a cue with several FILE lines can be an image" $AS \
+  'if (sheet.files.length !== 1) return null;' '' "$ALBUM"
