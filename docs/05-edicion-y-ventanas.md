@@ -111,6 +111,9 @@ interface AlbumEdit {
   tracks: Array<{ path: string; set: Record<string, string>; remove: string[] }>;
   // "staged": lo último de album_cover_stage; "file": imagen elegida en el disco.
   cover: { kind: "staged" } | { kind: "file"; path: string } | null;
+  // La portada va a todos los FLAC de la carpeta, salvo estos: los que el editor
+  // muestra como "no se modifica" (una imagen truncada o redundante).
+  locked: string[];
   writeFolderImage: boolean; // crea folder.jpg/png solo si no existe ninguno
 }
 interface AlbumApplyResult {
@@ -167,6 +170,25 @@ Detalles del contrato tal como quedó:
   archivos finales. Una pista que no se pudo etiquetar aborta la separación.
 - La portada incrustada se copia tal cual, sin redimensionar. Una imagen sin portada incrustada
   produce pistas sin portada, aunque exista `folder.jpg`, que se queda en la carpeta.
+
+### Lo que dejó la revisión final
+
+- **Versión de la portada:** cada álbum trae `coverVersion`, un hash de los bytes de su imagen.
+  El archivo en caché conserva su nombre, así que la versión es lo que obliga al webview a
+  pedirlo de nuevo. Cambia solo en el álbum editado: el resto no recarga su miniatura.
+  `scannedAt` no cambia al refrescar una carpeta, porque no hubo escaneo completo.
+- **Escaneo y edición:** un escaneo completo retiene el índice de principio a fin. Una edición
+  que llega mientras tanto escribe sus archivos, espera, y al terminar el escaneo relee su carpeta.
+- **`.cue` aceptados al separar:** nombres sin comillas y un `.wav` cuyo archivo es hoy el `.flac`
+  del mismo nombre. El nombre exacto siempre gana.
+- **Imagen sin terminar:** sin largo declarado ni MD5 no se puede saber si la última pista está
+  entera. La interfaz no ofrece separarla y el motor se niega.
+- **Búsqueda por disco:** los resultados de MusicBrainz llevan el `tocId` del disco consultado y
+  se descartan si en la lectora ya hay otro.
+- **Búsqueda sobre la edición en blanco:** reemplaza artista y álbum escritos a mano si los títulos
+  siguen sin tocar. Es a propósito: esos campos suelen ser lo que se escribió para buscar.
+- **Ventanas:** `player_layout_set` y `album_cover_stage` corren fuera del hilo principal. Las
+  escrituras de disposición van de a una y solo se escribe la más nueva de las que se juntan.
 
 ### Carpetas reservadas
 

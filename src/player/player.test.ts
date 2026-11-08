@@ -463,6 +463,15 @@ it("windowPixelSize dobla solo Winamp y el ecualizador, y respeta el modo enroll
   eq(windowPixelSize("milkdrop", { shade: false, size: [12, 12] }, 2), { width: 575, height: 464 });
 });
 
+it("defaultLayout ajusta la columna a la escala: Milkdrop al lado y el playlist del mismo ancho", () => {
+  const one = defaultLayout(1, true).windows;
+  eq(one.milkdrop.x - one.main.x, 275);
+  eq(one.playlist.size[0], 0);
+  const two = defaultLayout(2, true).windows;
+  eq(two.milkdrop.x - two.main.x, 550);
+  eq(two.playlist.size[0], 11, "275 px más en segmentos de 25");
+});
+
 it("defaultLayout cabe en el escenario más bajo a 1x y a 2x, con Milkdrop a la vista", () => {
   for (const scale of [1, 2] as const) {
     const l = defaultLayout(scale, true);

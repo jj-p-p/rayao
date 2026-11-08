@@ -59,7 +59,7 @@ reproducción, visualizador a pantalla completa y letras que siguen la canción.
 - Streaming o servicios en línea de música.
 - ReplayGain y normalización de volumen.
 - Reproducción gapless perfecta (se acepta un hueco mínimo entre pistas).
-- Edición de tags desde el reproductor.
+- ~~Edición de tags desde el reproductor.~~ Implementada en la Fase 7: ver `docs/05-edicion-y-ventanas.md`.
 - Skins modernas de Winamp 3/5 (`.wal`).
 - Conversión de formatos.
 
