@@ -144,3 +144,27 @@ errores" y los archivos se conservan igual: nunca se descarta audio leído.
 Nota: a partir de este build, todo error no capturado, promesa rechazada y bloqueo del CSP
 queda en `AppData\Local\com.kakas.rayao\frontend.log`, y una sección que falla muestra el
 error con un botón para volver en vez de dejar la ventana vacía.
+
+## 10. Botones en la miniatura de la barra de tareas (ADR-0015)
+
+Sin ejecutar todavía. Requiere el build de Rayao con la interfaz conectada a `rayao://taskbar`
+y a `taskbar_set_playing`. Sin esa conexión solo aplican los pasos 1, 2, 3 y 8.
+
+Hazlo sin ningún ripeo en curso: el paso 7 reinicia Explorer. Ten abierto
+`AppData\Local\com.kakas.rayao\frontend.log` y busca líneas con `[barra de tareas]`.
+
+| Paso | Acción | Aprobado si |
+|---|---|---|
+| 1 | Abre Rayao y pasa el puntero por su icono en la barra de tareas | Bajo la miniatura aparecen tres botones, en orden: anterior, reproducir, siguiente |
+| 2 | Deja el puntero sobre cada botón | Ayudas "Anterior", "Reproducir" y "Siguiente" |
+| 3 | Mira los glifos de cerca, con la escala de pantalla al 100 % y luego al 150 % (reinicia Rayao al cambiarla) | Blancos, nítidos, sin fondo ni borde negro y del tamaño de otros botones de la barra. Si se ven borrosos o pequeños, anótalo: ADR-0015 explica la diferencia entre `SM_CXSMICON` y `SM_CXICON` |
+| 4 | Con una pista cargada, pulsa el botón central | Empieza a sonar; el botón pasa a pausa, con la ayuda "Pausar". Otro clic pausa y vuelve a "Reproducir" |
+| 5 | Pulsa siguiente y anterior | Cambia la pista en el sentido correcto, y la miniatura sigue abierta tras el clic |
+| 6 | Pausa y reanuda desde la propia ventana de Rayao | El botón central de la miniatura sigue el estado sin tocarlo |
+| 7 | Con música sonando, reinicia Explorer: `Stop-Process -Name explorer` (Windows lo vuelve a abrir; si no, ejecuta `explorer.exe`) | La música no se corta, Rayao sigue abierta y, al volver la barra, los tres botones reaparecen con el central en pausa |
+| 8 | Minimiza Rayao y usa los botones desde la miniatura | Los tres responden sin restaurar la ventana, y el botón central cambia de estado |
+| 9 | Cierra Rayao | Se cierra sin error; el proceso desaparece del Administrador de tareas |
+| 10 | Revisa `frontend.log` | Sin líneas `[barra de tareas]` de error. Una línea "botones pendientes de TaskbarButtonCreated" al arrancar es aceptable si los botones aparecen |
+
+Un `S_OK` de COM no prueba que los botones existan (ADR-0015): el resultado de esta sección es
+lo que se ve en pantalla, no la ausencia de errores en el registro.
