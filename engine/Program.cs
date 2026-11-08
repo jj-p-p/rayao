@@ -5,6 +5,9 @@
 //   RayaoEngine rip --request <json file>      (streams events; reads "stop"/"pause" on stdin)
 //   RayaoEngine repair --cue <path> [--out <dir>]
 //   RayaoEngine verify --cue <path> [--retag]   (re-check an existing rip, optionally rewrite its tags)
+//   RayaoEngine split --cue <path> [--track-template "%tracknumber%. %title%"] [--no-cover]
+//       (one image plus cue to one FLAC per track, proven identical by PCM MD5; offline;
+//        streams split-progress and ends in split-done; reads "stop" on stdin)
 //
 // Everything on stdout is JSON lines (see Protocol.cs). Anything CUETools
 // might print goes to stderr so it can never corrupt the protocol stream.
@@ -32,7 +35,7 @@ namespace Rayao.Engine
 
             if (args.Length == 0)
             {
-                Out.Error("uso: RayaoEngine drives | lookup --drive X | rip --request file.json | repair --cue file.cue");
+                Out.Error("uso: RayaoEngine drives | lookup --drive X | rip --request file.json | repair --cue file.cue | verify --cue file.cue | split --cue file.cue");
                 return 2;
             }
 
@@ -66,6 +69,12 @@ namespace Rayao.Engine
                     case "verify":
                         StartControlThread();
                         Commands.Verify(Get(opts, "cue"), opts.ContainsKey("retag"));
+                        return 0;
+                    case "split":
+                        StartControlThread();
+                        Commands.SplitCommand(Get(opts, "cue"),
+                            opts.ContainsKey("track-template") ? opts["track-template"] : null,
+                            embedCover: !opts.ContainsKey("no-cover"));
                         return 0;
                     default:
                         Out.Error("comando desconocido: " + args[0]);
