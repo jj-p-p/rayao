@@ -864,8 +864,9 @@ namespace Rayao.Engine
             catch (StopException) { throw; }
             catch (Exception ex)
             {
+                string of = info != null && info.TotalSamples > 0 ? " de " + FormatSamples(info.TotalSamples) : "";
                 throw new Exception("No se pudo decodificar la imagen completa: el decodificador falló en " +
-                    FormatSamples(reached) + " (" + ex.Message + "). Puede estar truncada o dañada; no se tocó nada.");
+                    FormatSamples(reached) + of + " (" + ex.Message + "). Puede estar truncada o dañada; no se tocó nada.");
             }
             string problem = ImageProblem(pcm.Samples, Math.Max(pcm.Declared, info?.TotalSamples ?? 0), layout.LastIndexSectors * SamplesPerSector)
                 ?? StreamInfoProblem(pcm, info);

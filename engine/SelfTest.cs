@@ -614,7 +614,7 @@ namespace Rayao.Engine
                     File.WriteAllBytes(image, bytes.Take(bytes.Length * 2 / 3).ToArray());
                     PatchStreamInfo(image, TrackSectors * 3 * 588L, new byte[16]);
                     string message = RefusalLeavesAlbumIntact(cue, dir);
-                    return message != null ? true : Fail("no se negó");
+                    return message != null && message.Contains("de 0:06") ? true : Fail(message);
                 }));
 
             Check("split niega una imagen con un frame dañado aunque su MD5 esté en ceros",
