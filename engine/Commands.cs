@@ -795,6 +795,7 @@ namespace Rayao.Engine
                 progress.Report(98, "Reemplazando la imagen por las pistas...", force: true);
                 CheckStopRequested();
                 RequireNoCollision(srcDir, Directory.GetFiles(staging).Select(Path.GetFileName), albumFiles);
+                ReleaseLeakedCueReaders();
                 string keep = SwapInPlace(srcDir, staging, albumFiles, SplitKeepDirName, move);
                 progress.Report(100, "Listo.", force: true);
                 return new SplitOutcome
@@ -818,6 +819,18 @@ namespace Rayao.Engine
                 _active = null;
                 try { sheet.Close(); } catch { }
             }
+        }
+
+        /// <summary>
+        /// CUESheet.StreamReader_UTF_ANSI abandons its first reader, still open, when a cue
+        /// is not valid UTF-8, as the ANSI cues of older CUETools versions are. That handle
+        /// blocks moving the cue until the reader is finalized, and sheet.Open() goes through
+        /// the same code, so no reading of ours could avoid it.
+        /// </summary>
+        private static void ReleaseLeakedCueReaders()
+        {
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
         }
 
         internal static CUEConfig NewSplitConfig(string template)

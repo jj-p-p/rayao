@@ -564,6 +564,23 @@ namespace Rayao.Engine
                         && Commands.HashPcm(new[] { audio[0] }, config).Samples == 150 * 588;
                 }, pregapSectors: 150));
 
+            Check("split separa un cue ANSI, aunque CUETools deje abierto un lector sobre él",
+                () => WithAlbum((cue, dir, pcm) =>
+                {
+                    var ansi = System.Text.Encoding.Default;
+                    File.WriteAllBytes(cue, ansi.GetBytes(File.ReadAllText(cue)));
+                    var hooks = new Commands.SplitHooks
+                    {
+                        // The same abandoned reader, late enough that no collection during the
+                        // encode can have finalized it by chance.
+                        afterTracksWritten = staging => CUESheet.StreamReader_UTF_ANSI(cue).Dispose(),
+                    };
+                    var outcome = Commands.Split(cue, null, true, null, hooks);
+                    if (!File.Exists(Path.Combine(outcome.keepDir, "Album.cue"))) return Fail("cue sin mover");
+                    using (var f = TagLib.File.Create(new TagLib.File.LocalFileAbstraction(Path.Combine(dir, "01. Uno.flac"))))
+                        return f.Tag.Album == "Álbum sintético" ? true : Fail("álbum: " + f.Tag.Album);
+                }));
+
             Check("split no reutiliza una carpeta de resguardo que ya existe",
                 () => WithAlbum((cue, dir, pcm) =>
                 {
@@ -981,7 +998,13 @@ namespace Rayao.Engine
             string dir = Path.Combine(Path.GetTempPath(), "rayao-selftest-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(dir);
             try { return body(dir); }
-            finally { try { Directory.Delete(dir, true); } catch { } }
+            finally
+            {
+                // CUETools abandons an open reader on any cue that is not valid UTF-8.
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+                try { Directory.Delete(dir, true); } catch { }
+            }
         }
 
         private static void Check(string name, Func<bool> test)

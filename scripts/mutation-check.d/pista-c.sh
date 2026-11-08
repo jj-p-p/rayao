@@ -84,6 +84,9 @@ run_mutation "split: collision check is case sensitive" engine/Commands.cs \
   'if (albumFiles.Contains(target, StringComparer.OrdinalIgnoreCase)) continue;' 'if (albumFiles.Contains(target)) continue;' "$CS"
 run_mutation "split: collision check misses folders" engine/Commands.cs \
   'if (File.Exists(target) || Directory.Exists(target))' 'if (File.Exists(target))' "$CS"
+run_mutation "split: abandoned cue reader blocks the swap" engine/Commands.cs \
+  '                ReleaseLeakedCueReaders();
+' '' "$CS"
 run_mutation "split: originals go to the repair keep folder" engine/Commands.cs \
   'SwapInPlace(srcDir, staging, albumFiles, SplitKeepDirName, move)' 'SwapInPlace(srcDir, staging, albumFiles, KeepDirName, move)' "$CS"
 run_mutation "repair: keep folder default changed" engine/Commands.cs \
