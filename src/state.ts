@@ -101,6 +101,7 @@ export type Action =
   | { type: "lookup"; lookup: LookupResult }
   | { type: "no-disc" }
   | { type: "select-release"; index: number }
+  | { type: "add-releases"; releases: ReleaseDto[] }
   | { type: "edit-meta"; patch: Partial<ReleaseDto> }
   | { type: "edit-track"; index: number; patch: Partial<MetaTrackDto> }
   | { type: "various-artists"; value: boolean }
@@ -115,6 +116,15 @@ export type Action =
 
 function cloneRelease(r: ReleaseDto): ReleaseDto {
   return { ...r, tracks: r.tracks.map((t) => ({ ...t })) };
+}
+
+function releaseKey(r: ReleaseDto): string {
+  return r.source + "|" + (r.id ?? `${r.artist}|${r.album}`);
+}
+
+/** Títulos de "Track 01" tal como los deja el motor: nadie escribió nada en ellos. */
+function titlesUntouched(meta: ReleaseDto, release: ReleaseDto): boolean {
+  return meta.tracks.every((t, i) => t.title === release.tracks[i]?.title);
 }
 
 function pushLog(log: LogLine[], line: LogLine): LogLine[] {
@@ -233,6 +243,31 @@ export function reducer(state: State, action: Action): State {
       return {
         ...state,
         releaseIndex: action.index,
+        meta,
+        variousArtists: meta.tracks.some((t) => t.artist && t.artist !== meta.artist),
+      };
+    }
+
+    case "add-releases": {
+      // Durante el ripeo la edición ya se envió al motor: no se cambia nada.
+      if (!state.lookup || state.phase !== "ready") return state;
+      const seen = new Set(state.lookup.releases.map(releaseKey));
+      const fresh = action.releases.filter((r) => {
+        const k = releaseKey(r);
+        if (seen.has(k)) return false;
+        seen.add(k);
+        return true;
+      });
+      if (fresh.length === 0) return state;
+      const lookup = { ...state.lookup, releases: [...state.lookup.releases, ...fresh] };
+      const current = state.lookup.releases[state.releaseIndex];
+      // Solo reemplaza la edición en blanco, y sin perder títulos escritos a mano.
+      if (current?.source !== "blank" || !state.meta || !titlesUntouched(state.meta, current)) return { ...state, lookup };
+      const meta = cloneRelease(fresh[0]);
+      return {
+        ...state,
+        lookup,
+        releaseIndex: state.lookup.releases.length,
         meta,
         variousArtists: meta.tracks.some((t) => t.artist && t.artist !== meta.artist),
       };
