@@ -103,6 +103,21 @@ Comando: `RayaoEngine.exe verify --cue "<ruta al .cue>" --retag`.
 | `done.untaggedFiles` | Lista vacía; si no, los archivos listados siguen bloqueados por otro programa. |
 | Tags | Las 13 pistas con título, artista, álbum, carátula, `LOG`, `CTDBTRACKCONFIDENCE` y `ACCURATERIPCOUNT`. |
 
+## 6c. Separar una imagen en pistas (ADR-0014)
+
+Siempre sobre una copia en `%TEMP%`, copiando también los archivos ocultos (`folder.jpg` y
+`AlbumArtSmall.jpg` lo son en el disco de R.E.M.; en PowerShell, `Copy-Item -Recurse -Force`).
+Comando: `RayaoEngine.exe split --cue "<ruta al .cue>"`.
+
+| Caso | Aprobado si |
+|---|---|
+| Imagen completa (R.E.M., disco 1) | `split-done` con `tracks: 21`, `pcmVerified: true` y `pcmMd5` igual a `streamInfoMd5` (`ff029caf6f0d215c8269cd185e944e63`). |
+| Originales | La imagen, el `.cue` y el `.accurip` están en `original (imagen completa)` y son idénticos byte a byte a los de Música. `.log`, `folder.jpg` y `AlbumArtSmall.jpg` no se movieron. |
+| Sin red | `Get-NetTCPConnection -OwningProcess <pid>` no muestra conexiones durante `split`. |
+| Después | `verify --cue` abre el `.cue` nuevo y AccurateRip responde `rip accurate`. `repair --cue X --out <carpeta nueva>` abre el `.cue` sin error de apertura. |
+| `stop` a mitad de la codificación | Evento `stopped`, código de salida 0, carpeta idéntica y sin `_rayao_separando`. |
+| Imagen truncada (The Strokes) | Evento `error`, código de salida 1 y carpeta idéntica, sin pistas ni carpetas nuevas. |
+
 ## 7. Casos negativos
 
 | Caso | Aprobado si |

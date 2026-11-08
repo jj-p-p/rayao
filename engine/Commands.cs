@@ -1,4 +1,4 @@
-// The four engine commands: drives, lookup, rip, repair.
+// The engine commands: drives, lookup, rip, verify, repair, split.
 
 using System;
 using System.Collections.Generic;
@@ -6,11 +6,13 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Net;
+using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 using System.Threading;
 using CUETools.AccurateRip;
 using CUETools.CDImage;
 using CUETools.CTDB;
+using CUETools.Codecs;
 using CUETools.Processor;
 using CUETools.Ripper;
 
@@ -119,6 +121,12 @@ namespace Rayao.Engine
             if (_stopRequested) throw new StopException();
         }
 
+        /// <summary>The self-test asks for stops in-process, then has to go on running.</summary>
+        internal static void ClearStopRequest()
+        {
+            _stopRequested = false;
+        }
+
         private static void CheckStopRequested()
         {
             if (_stopRequested) throw new StopException();
@@ -137,13 +145,7 @@ namespace Rayao.Engine
             config.extractAlbumArt = req.saveCoverFile;
             config.embedLog = req.embedLog;
             config.createEACLOG = req.writeLog;
-            try
-            {
-                CUETools.Codecs.CUEToolsFormat flac;
-                if (config.formats.TryGetValue("flac", out flac) && flac.encoderLossless != null)
-                    flac.encoderLossless.Settings.EncoderMode = Math.Max(0, Math.Min(8, req.flacLevel)).ToString();
-            }
-            catch (Exception ex) { Out.Status("Nivel FLAC no aplicado: " + ex.Message); }
+            SetFlacLevel(config, req.flacLevel);
             var started = DateTime.Now;
 
             // 1. Speed first, before the ripper opens the device.
@@ -377,6 +379,17 @@ namespace Rayao.Engine
                 try { sheet?.Close(); } catch { }
                 try { ripper?.Close(); } catch { }
             }
+        }
+
+        private static void SetFlacLevel(CUEConfig config, int level)
+        {
+            try
+            {
+                CUEToolsFormat flac;
+                if (config.formats.TryGetValue("flac", out flac) && flac.encoderLossless != null)
+                    flac.encoderLossless.Settings.EncoderMode = Math.Max(0, Math.Min(8, level)).ToString();
+            }
+            catch (Exception ex) { Out.Status("Nivel FLAC no aplicado: " + ex.Message); }
         }
 
         /// <summary>Pulls the quoted path out of a Windows "cannot access the file 'X'" message.</summary>
@@ -627,6 +640,517 @@ namespace Rayao.Engine
             }
         }
 
+        // ------------------------------------------------------------- split
+
+        // The same names as IGNORED_DIRS on the Rust side (docs/05-edicion-y-ventanas.md).
+        private const string SplitStagingDirName = "_rayao_separando";
+        private const string SplitKeepDirName = "original (imagen completa)";
+        private const string DefaultTrackTemplate = "%tracknumber%. %title%";
+
+        public class SplitOutcome
+        {
+            public int tracks;
+            public string keepDir;
+            public string cuePath;
+            /// <summary>MD5 of the decoded PCM, identical for the image and the new tracks.</summary>
+            public string pcmMd5;
+            /// <summary>MD5 declared by the image's STREAMINFO; null when it is unset or not FLAC.</summary>
+            public string streamInfoMd5;
+        }
+
+        /// <summary>Test seams: production leaves them null.</summary>
+        internal class SplitHooks
+        {
+            /// <summary>Runs after CUETools wrote the tracks, before Rayao tags them.</summary>
+            public Action<string> beforeTagging;
+            /// <summary>Runs after the tracks are written and tagged, before the identity check.</summary>
+            public Action<string> afterTracksWritten;
+            public Action<string, string> move;
+        }
+
+        /// <summary>
+        /// CLI entry point of Split: streams its events and turns a stop into "stopped".
+        /// Refusals and failures propagate, so Program reports them with a non-zero exit.
+        /// </summary>
+        public static void SplitCommand(string cuePath, string trackTemplate, bool embedCover)
+        {
+            try
+            {
+                var outcome = Split(cuePath, trackTemplate, embedCover, e => Out.Emit(e));
+                Out.Emit(new SplitDone
+                {
+                    tracks = outcome.tracks,
+                    keepDir = outcome.keepDir,
+                    cuePath = outcome.cuePath,
+                    pcmVerified = true,
+                    pcmMd5 = outcome.pcmMd5,
+                    streamInfoMd5 = outcome.streamInfoMd5,
+                });
+            }
+            catch (StopException)
+            {
+                Out.Emit(new StoppedEvent());
+            }
+        }
+
+        /// <summary>
+        /// Splits a single-file image into one FLAC per track with appended gaps, offline.
+        ///
+        /// Non-destructive by design: the image is decoded in full before anything is
+        /// written, and a truncated or damaged one is refused. The tracks go to a staging
+        /// folder, and only when their concatenated PCM matches the image's bit for bit are
+        /// the originals moved to a keep folder and the tracks moved into their place. The
+        /// rip's .log and every other file in the folder stay where they are.
+        /// </summary>
+        internal static SplitOutcome Split(string cuePath, string trackTemplate, bool embedCover,
+            Action<SplitProgressEvent> onProgress, SplitHooks hooks = null)
+        {
+            if (!File.Exists(cuePath)) throw new Exception("No existe el cue: " + cuePath);
+            cuePath = Path.GetFullPath(cuePath);
+            string srcDir = Path.GetDirectoryName(cuePath);
+            var progress = new SplitProgressReporter(onProgress);
+            var move = hooks?.move ?? ((from, to) => Tagger.RetryWhileLocked(() => File.Move(from, to), 10000));
+
+            string template = NormalizeTrackTemplate(trackTemplate);
+            var layout = ReadCueLayout(cuePath);
+            RequireImageCue(layout);
+            string image = CueAudioFiles(cuePath).Single();
+            if (!string.Equals(Path.GetDirectoryName(Path.GetFullPath(image)), srcDir, StringComparison.OrdinalIgnoreCase))
+                throw new Exception("El cue nombra una imagen fuera de su carpeta: " + image);
+
+            string staging = Path.Combine(srcDir, SplitStagingDirName);
+            bool createStaging = RequireFreeStaging(staging);
+
+            var config = NewSplitConfig(template);
+
+            // 1. Decode the whole image before writing anything. Readers end short without
+            //    complaint when the frames run out, so the sample count is what proves it.
+            progress.Report(0, "Comprobando la imagen...", force: true);
+            var info = ReadFlacStreamInfo(image);
+            var imagePcm = HashImage(image, config, info, layout, progress);
+            string streamInfoMd5 = info != null && info.Md5IsSet ? ToHex(info.Md5) : null;
+
+            var sheet = new CUESheet(config);
+            bool stagingTouched = false;
+            try
+            {
+                progress.Report(30, "Abriendo el cue...", force: true);
+                sheet.Open(cuePath);
+                Activate(sheet);
+                sheet.Action = CUEAction.Encode;
+                sheet.OutputStyle = CUEStyle.GapsAppended;
+                string newCueName = Path.GetFileName(cuePath);
+                string stagedCue = Path.Combine(staging, newCueName);
+                sheet.GenerateFilenames(AudioEncoderType.Lossless, "flac", stagedCue);
+
+                // Fail before minutes of encoding, when the names alone already rule it out.
+                var names = new List<string> { newCueName };
+                if (sheet.TOC.Pregap > 0) names.Add(sheet.HTOAFilename);
+                for (int i = 0; i < sheet.TrackCount; i++) names.Add(sheet.TrackFilenames[i]);
+                var albumFiles = AlbumFiles(cuePath);
+                string namesProblem = TrackNamesProblem(names);
+                if (namesProblem != null) throw new Exception(namesProblem);
+                RequireNoCollision(srcDir, names, albumFiles);
+
+                // With embedAlbumArt off, Open() loaded no art: this list decides what gets embedded.
+                if (embedCover) sheet.AlbumArt.AddRange(EmbeddedPictures(image, config));
+
+                // 2. Encode into the staging folder.
+                stagingTouched = true;
+                Directory.CreateDirectory(staging);
+                sheet.CUEToolsProgress += (s, e) => progress.Report(30 + 45 * e.percent, "Escribiendo pistas...");
+                try
+                {
+                    sheet.Go();
+                }
+                catch (IOException ex) when (Tagger.IsSharingViolation(ex))
+                {
+                    // Go() reopens the files for tags at the very end; Tagger below retries.
+                    // Should it come from anywhere earlier, the identity check catches it.
+                    Out.Status("Otro programa tenía abierto un archivo recién escrito: " + ex.Message);
+                }
+
+                // 3. Tags before the identity check, so the check covers the final files.
+                progress.Report(75, "Escribiendo etiquetas...", force: true);
+                hooks?.beforeTagging?.Invoke(staging);
+                var plan = Tagger.PlanFor(sheet, config, image: false, embedCover: true, embedLog: false, logText: null);
+                var untagged = Tagger.WriteAll(plan);
+                if (untagged.Count > 0)
+                    throw new IOException("No se pudieron etiquetar las pistas nuevas: " +
+                        string.Join(", ", untagged.Select(Path.GetFileName)) + ". No se reemplazó nada.");
+                int trackCount = sheet.TrackCount;
+
+                _active = null;
+                sheet.Close(); // releases the image, which is about to move
+                hooks?.afterTracksWritten?.Invoke(staging);
+
+                // 4. Identity: the new tracks, in cue order, must decode to the image's PCM.
+                progress.Report(78, "Comprobando que el audio sea idéntico...", force: true);
+                var tracksPcm = HashPcm(CueAudioFiles(stagedCue), config, n =>
+                    progress.Report(78 + 20.0 * n / Math.Max(1, imagePcm.Samples), "Comprobando que el audio sea idéntico..."));
+                string identityProblem = IdentityProblem(imagePcm, tracksPcm);
+                if (identityProblem != null) throw new Exception(identityProblem);
+
+                // 5. Swap. Nothing above this line touched the album's files.
+                progress.Report(98, "Reemplazando la imagen por las pistas...", force: true);
+                CheckStopRequested();
+                RequireNoCollision(srcDir, Directory.GetFiles(staging).Select(Path.GetFileName), albumFiles);
+                ReleaseLeakedCueReaders();
+                string keep = SwapInPlace(srcDir, staging, albumFiles, SplitKeepDirName, move);
+                progress.Report(100, "Listo.", force: true);
+                return new SplitOutcome
+                {
+                    tracks = trackCount,
+                    keepDir = keep,
+                    cuePath = Path.Combine(srcDir, newCueName),
+                    pcmMd5 = ToHex(imagePcm.Md5),
+                    streamInfoMd5 = streamInfoMd5,
+                };
+            }
+            catch
+            {
+                _active = null;
+                try { sheet.Close(); } catch { }
+                if (stagingTouched) CleanStaging(staging, createStaging);
+                throw;
+            }
+            finally
+            {
+                _active = null;
+                try { sheet.Close(); } catch { }
+            }
+        }
+
+        /// <summary>
+        /// CUESheet.StreamReader_UTF_ANSI abandons its first reader, still open, when a cue
+        /// is not valid UTF-8, as the ANSI cues of older CUETools versions are. That handle
+        /// blocks moving the cue until the reader is finalized, and sheet.Open() goes through
+        /// the same code, so no reading of ours could avoid it.
+        /// </summary>
+        private static void ReleaseLeakedCueReaders()
+        {
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+        }
+
+        internal static CUEConfig NewSplitConfig(string template)
+        {
+            var config = Session.NewConfig();
+            config.trackFilenameFormat = template;
+            config.createEACLOG = false;    // don't pretend the split copy is a fresh rip log
+            config.extractLog = false;      // the rip's .log stays where it is
+            config.embedLog = false;
+            config.useHTOALengthThreshold = false; // a short pregap is audio too: keep it, in its own file
+            config.extractAlbumArt = false; // folder.jpg stays where it is
+            config.embedAlbumArt = false;   // or Open() would load folder.jpg as the cover to embed
+            SetFlacLevel(config, new RipRequest().flacLevel);
+            return config;
+        }
+
+        /// <summary>Decodes the image and refuses it when incomplete or damaged.</summary>
+        private static PcmDigest HashImage(string image, CUEConfig config, FlacStreamInfo info, CueLayout layout, SplitProgressReporter progress)
+        {
+            long reached = 0;
+            long total = Math.Max(1, info?.TotalSamples ?? 0);
+            PcmDigest pcm;
+            try
+            {
+                pcm = HashPcm(new List<string> { image }, config, n =>
+                {
+                    reached = n;
+                    progress.Report(30.0 * n / total, "Comprobando la imagen...");
+                });
+            }
+            catch (StopException) { throw; }
+            catch (Exception ex)
+            {
+                string of = info != null && info.TotalSamples > 0 ? " de " + FormatSamples(info.TotalSamples) : "";
+                throw new Exception("No se pudo decodificar la imagen completa: el decodificador falló en " +
+                    FormatSamples(reached) + of + " (" + ex.Message + "). Puede estar truncada o dañada; no se tocó nada.");
+            }
+            string problem = ImageProblem(pcm.Samples, Math.Max(pcm.Declared, info?.TotalSamples ?? 0), layout.LastIndexSectors * SamplesPerSector)
+                ?? StreamInfoProblem(pcm, info);
+            if (problem != null) throw new Exception(problem);
+            return pcm;
+        }
+
+        /// <summary>The pictures embedded in the file, byte for byte (no resizing, no folder.jpg).</summary>
+        private static TagLib.IPicture[] EmbeddedPictures(string path, CUEConfig config)
+        {
+            TagLib.UserDefined.AdditionalFileTypes.Config = config.advanced;
+            using (var file = TagLib.File.Create(new TagLib.File.LocalFileAbstraction(path)))
+                return file.Tag.Pictures ?? new TagLib.IPicture[0];
+        }
+
+        /// <summary>The default when none was given; a template must name a file, not a path.</summary>
+        internal static string NormalizeTrackTemplate(string template)
+        {
+            if (string.IsNullOrWhiteSpace(template)) return DefaultTrackTemplate;
+            if (template.IndexOfAny(new[] { '\\', '/' }) >= 0 || template.Contains(".."))
+                throw new Exception("La plantilla de pistas solo puede nombrar archivos, no carpetas: " + template);
+            return template;
+        }
+
+        // ---- cue layout
+
+        private const int SamplesPerSector = 588;
+
+        internal class CueLayout
+        {
+            /// <summary>Every FILE line's name, once each, including unquoted ones.</summary>
+            public List<string> Files = new List<string>();
+            public int Tracks;
+            /// <summary>Where the last INDEX starts, in sectors; -1 without any.</summary>
+            public long LastIndexSectors = -1;
+        }
+
+        internal static CueLayout ReadCueLayout(string cuePath)
+        {
+            var layout = new CueLayout();
+            using (var reader = CUESheet.StreamReader_UTF_ANSI(cuePath))
+            {
+                string line;
+                while ((line = reader.ReadLine()) != null)
+                {
+                    line = line.Trim();
+                    var file = Regex.Match(line, "^FILE\\s+(?:\"(.+?)\"|(\\S+))\\s+\\w+$", RegexOptions.IgnoreCase);
+                    if (file.Success)
+                    {
+                        string name = file.Groups[1].Success ? file.Groups[1].Value : file.Groups[2].Value;
+                        if (!layout.Files.Contains(name, StringComparer.OrdinalIgnoreCase)) layout.Files.Add(name);
+                        continue;
+                    }
+                    if (Regex.IsMatch(line, "^TRACK\\s+\\d+\\s+\\S+", RegexOptions.IgnoreCase))
+                    {
+                        layout.Tracks++;
+                        continue;
+                    }
+                    var index = Regex.Match(line, "^INDEX\\s+\\d+\\s+(\\d+):(\\d+):(\\d+)$", RegexOptions.IgnoreCase);
+                    if (index.Success)
+                    {
+                        long sectors = (long.Parse(index.Groups[1].Value) * 60 + long.Parse(index.Groups[2].Value)) * 75 + long.Parse(index.Groups[3].Value);
+                        layout.LastIndexSectors = Math.Max(layout.LastIndexSectors, sectors);
+                    }
+                }
+            }
+            return layout;
+        }
+
+        /// <summary>Only one FILE holding several tracks is an image; refuses anything else.</summary>
+        internal static void RequireImageCue(CueLayout layout)
+        {
+            if (layout.Files.Count == 0)
+                throw new Exception("El cue no nombra ningún archivo de audio.");
+            if (layout.Files.Count > 1)
+                throw new Exception("Este disco ya está separado: el cue nombra " + layout.Files.Count + " archivos de audio. No hay nada que separar.");
+            if (layout.Tracks < 2)
+                throw new Exception("El cue tiene " + (layout.Tracks == 1 ? "una sola pista" : "un archivo sin pistas") + ". No hay nada que separar.");
+        }
+
+        // ---- PCM identity
+
+        internal class PcmDigest
+        {
+            public byte[] Md5;
+            public long Samples;
+            /// <summary>What the readers announced before decoding; can exceed Samples.</summary>
+            public long Declared;
+        }
+
+        /// <summary>
+        /// MD5 of the concatenated decoded PCM, in the form FLAC defines it: little-endian
+        /// interleaved samples. Honors a stop between buffers.
+        /// </summary>
+        internal static PcmDigest HashPcm(IEnumerable<string> files, CUEConfig config, Action<long> onSamples = null)
+        {
+            var digest = new PcmDigest();
+            using (var md5 = MD5.Create())
+            {
+                foreach (var path in files)
+                {
+                    var source = AudioReadWrite.GetAudioSource(path, null, config);
+                    try
+                    {
+                        digest.Declared += source.Length;
+                        var buffer = new AudioBuffer(source.PCM, 0x10000);
+                        while (true)
+                        {
+                            CheckStopRequested();
+                            int read = source.Read(buffer, -1);
+                            if (read <= 0) break;
+                            md5.TransformBlock(buffer.Bytes, 0, buffer.ByteLength, null, 0);
+                            digest.Samples += read;
+                            onSamples?.Invoke(digest.Samples);
+                        }
+                    }
+                    finally { source.Close(); }
+                }
+                md5.TransformFinalBlock(new byte[0], 0, 0);
+                digest.Md5 = md5.Hash;
+            }
+            return digest;
+        }
+
+        /// <summary>
+        /// Why this much decoded audio cannot be split, or null when it can. The audio must
+        /// reach what the file declares, and go past the start of the cue's last index.
+        /// </summary>
+        internal static string ImageProblem(long decodedSamples, long declaredSamples, long lastIndexSample)
+        {
+            if (decodedSamples < declaredSamples)
+                return "La imagen está truncada: declara " + FormatSamples(declaredSamples) + ", pero su audio termina en " +
+                    FormatSamples(decodedSamples) + ". Separarla produciría pistas falsas o cortadas; no se tocó nada.";
+            if (decodedSamples <= lastIndexSample)
+                return "La imagen no llega hasta donde indica el cue: la última pista empieza en " + FormatSamples(lastIndexSample) +
+                    ", pero el audio termina en " + FormatSamples(decodedSamples) + ". Separarla produciría pistas falsas o cortadas; no se tocó nada.";
+            return null;
+        }
+
+        /// <summary>Why the image's decoded audio contradicts its own STREAMINFO MD5, or null.</summary>
+        internal static string StreamInfoProblem(PcmDigest image, FlacStreamInfo info)
+        {
+            if (info == null || !info.Md5IsSet || info.Md5.SequenceEqual(image.Md5)) return null;
+            return "La imagen está dañada: su audio decodificado tiene MD5 " + ToHex(image.Md5) +
+                ", pero STREAMINFO declara " + ToHex(info.Md5) + ". No se tocó nada.";
+        }
+
+        /// <summary>Why the new tracks are not the image, or null when they are.</summary>
+        internal static string IdentityProblem(PcmDigest image, PcmDigest tracks)
+        {
+            if (image.Samples == tracks.Samples && image.Md5.SequenceEqual(tracks.Md5)) return null;
+            return "Las pistas nuevas no son idénticas a la imagen (MD5 " + ToHex(image.Md5) + " con " + image.Samples + " muestras, contra " +
+                ToHex(tracks.Md5) + " con " + tracks.Samples + "). No se reemplazó nada.";
+        }
+
+        internal static string ToHex(byte[] bytes)
+        {
+            return BitConverter.ToString(bytes).Replace("-", "").ToLowerInvariant();
+        }
+
+        /// <summary>Samples at CD rate as m:ss, the form the player shows durations in.</summary>
+        internal static string FormatSamples(long samples)
+        {
+            long seconds = samples / 44100;
+            return (seconds / 60) + ":" + (seconds % 60).ToString("00");
+        }
+
+        // ---- STREAMINFO
+
+        internal class FlacStreamInfo
+        {
+            public long TotalSamples;
+            public byte[] Md5;
+            /// <summary>Encoders may leave the MD5 in zeros, which means "unknown".</summary>
+            public bool Md5IsSet { get { return Md5.Any(b => b != 0); } }
+        }
+
+        /// <summary>
+        /// STREAMINFO read straight from the file, independent of any decoder. Null when
+        /// this is not a FLAC stream (a .wav image, say). Tolerates a leading ID3v2 tag.
+        /// </summary>
+        internal static FlacStreamInfo ReadFlacStreamInfo(string path)
+        {
+            using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                var id3 = new byte[10];
+                if (fs.Read(id3, 0, 10) != 10) return null;
+                long start = 0;
+                if (id3[0] == 'I' && id3[1] == 'D' && id3[2] == '3')
+                {
+                    start = 10 + ((id3[6] & 0x7F) << 21 | (id3[7] & 0x7F) << 14 | (id3[8] & 0x7F) << 7 | (id3[9] & 0x7F));
+                    if ((id3[5] & 0x10) != 0) start += 10; // footer
+                }
+                fs.Position = start;
+                var b = new byte[42]; // "fLaC", the block header and the 34 bytes of STREAMINFO
+                int got = 0, n;
+                while (got < b.Length && (n = fs.Read(b, got, b.Length - got)) > 0) got += n;
+                if (got < b.Length || b[0] != 'f' || b[1] != 'L' || b[2] != 'a' || b[3] != 'C' || (b[4] & 0x7F) != 0)
+                    return null;
+                var info = new FlacStreamInfo { Md5 = new byte[16] };
+                info.TotalSamples = (long)(b[21] & 0x0F) << 32 | (long)b[22] << 24 | (long)b[23] << 16 | (long)b[24] << 8 | b[25];
+                Array.Copy(b, 26, info.Md5, 0, 16);
+                return info;
+            }
+        }
+
+        // ---- staging and collisions
+
+        /// <summary>Fails when the staging folder holds anything; true when this run must create it.</summary>
+        internal static bool RequireFreeStaging(string staging)
+        {
+            if (!Directory.Exists(staging)) return true;
+            if (Directory.EnumerateFileSystemEntries(staging).Any())
+                throw new Exception("La carpeta temporal ya existe y no está vacía: " + staging +
+                    ". Revísala y elimínala a mano antes de reintentar.");
+            return false;
+        }
+
+        /// <summary>
+        /// Empties the staging folder, which this run found empty or absent, so everything in
+        /// it is this run's. Removes the folder only if this run created it.
+        /// </summary>
+        internal static void CleanStaging(string staging, bool createdByThisRun)
+        {
+            if (!Directory.Exists(staging)) return;
+            foreach (var file in Directory.GetFiles(staging))
+            {
+                try { Tagger.RetryWhileLocked(() => File.Delete(file), 10000); }
+                catch (Exception ex) { Out.Status("No se pudo borrar " + file + ": " + ex.Message); }
+            }
+            if (createdByThisRun) TryDeleteEmptyDir(staging);
+        }
+
+        /// <summary>
+        /// Refuses when a new file would land on something that is not moving out of the way.
+        /// Runs before any move: the rollback would restore the folder, but there is no need.
+        /// </summary>
+        internal static void RequireNoCollision(string srcDir, IEnumerable<string> newNames, List<string> albumFiles)
+        {
+            foreach (var name in newNames)
+            {
+                string target = Path.Combine(srcDir, name);
+                if (albumFiles.Contains(target, StringComparer.OrdinalIgnoreCase)) continue;
+                if (File.Exists(target) || Directory.Exists(target))
+                    throw new IOException("Ya existe \"" + name + "\" en la carpeta del disco y Rayao no sobrescribe archivos. " +
+                        "Muévelo o elimínalo antes de separar. No se tocó nada.");
+            }
+        }
+
+        /// <summary>The names must be plain, distinct files, or tracks would overwrite each other.</summary>
+        internal static string TrackNamesProblem(List<string> names)
+        {
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var name in names)
+            {
+                if (string.IsNullOrWhiteSpace(name) || Path.GetFileName(name) != name)
+                    return "La plantilla de pistas produce un nombre de archivo inválido: \"" + name + "\".";
+                if (!seen.Add(name))
+                    return "La plantilla de pistas repite el nombre \"" + name + "\"; incluye %tracknumber% para distinguirlas.";
+            }
+            return null;
+        }
+
+        /// <summary>Rate-limited progress that never moves backwards.</summary>
+        internal sealed class SplitProgressReporter
+        {
+            private readonly Action<SplitProgressEvent> _sink;
+            private readonly Stopwatch _clock = Stopwatch.StartNew();
+            private long _last = -1000;
+            private double _max;
+
+            public SplitProgressReporter(Action<SplitProgressEvent> sink) { _sink = sink; }
+
+            public void Report(double percent, string text, bool force = false)
+            {
+                if (_sink == null) return;
+                long now = _clock.ElapsedMilliseconds;
+                if (!force && now - _last < 200) return;
+                _last = now;
+                _max = Math.Max(_max, Math.Min(100, percent));
+                _sink(new SplitProgressEvent { percent = Math.Round(_max, 1), text = text });
+            }
+        }
+
         /// <summary>
         /// The files that belong to this album: the audio files the cue sheet names,
         /// the cue itself and its .accurip/.m3u siblings. Nothing else in the folder
@@ -671,13 +1195,19 @@ namespace Rayao.Engine
         }
 
         /// <summary>
-        /// Moves the original album files into a fresh keep folder and the repaired
-        /// files into their place. Any failure rolls every move back, so the folder is
-        /// never left half-swapped.
+        /// Moves the original album files into a fresh keep folder and the new files
+        /// into their place. Any failure rolls every move back, so the folder is never
+        /// left half-swapped; if a rollback move itself fails, the exception names what
+        /// stayed where instead of pretending the folder was restored.
         /// </summary>
-        internal static void SwapInPlace(string srcDir, string repairDir, List<string> albumFiles)
+        /// <param name="keepDirName">Name of the keep folder; repair's by default.</param>
+        /// <param name="move">File mover, for retries and fault injection; File.Move by default.</param>
+        /// <returns>The keep folder that was created.</returns>
+        internal static string SwapInPlace(string srcDir, string stagingDir, List<string> albumFiles,
+            string keepDirName = KeepDirName, Action<string, string> move = null)
         {
-            string keep = UniqueDir(Path.Combine(srcDir, KeepDirName));
+            move = move ?? File.Move;
+            string keep = UniqueDir(Path.Combine(srcDir, keepDirName));
             Directory.CreateDirectory(keep);
             var moved = new List<KeyValuePair<string, string>>(); // from -> to
             try
@@ -685,28 +1215,34 @@ namespace Rayao.Engine
                 foreach (var f in albumFiles)
                 {
                     string to = Path.Combine(keep, Path.GetFileName(f));
-                    File.Move(f, to);
+                    move(f, to);
                     moved.Add(new KeyValuePair<string, string>(f, to));
                 }
-                foreach (var f in Directory.GetFiles(repairDir))
+                foreach (var f in Directory.GetFiles(stagingDir))
                 {
                     string to = Path.Combine(srcDir, Path.GetFileName(f));
                     if (File.Exists(to))
                         throw new IOException("Ya existe " + to + " y no se sobrescribe.");
-                    File.Move(f, to);
+                    move(f, to);
                     moved.Add(new KeyValuePair<string, string>(f, to));
                 }
             }
-            catch
+            catch (Exception failure)
             {
+                var stranded = new List<string>();
                 for (int i = moved.Count - 1; i >= 0; i--)
                 {
-                    try { File.Move(moved[i].Value, moved[i].Key); } catch { }
+                    try { move(moved[i].Value, moved[i].Key); }
+                    catch { stranded.Add(moved[i].Value + " (debía volver a " + moved[i].Key + ")"); }
                 }
                 TryDeleteEmptyDir(keep);
+                if (stranded.Count > 0)
+                    throw new IOException("No se pudo revertir el cambio tras un error (" + failure.Message +
+                        "). Revisa estos archivos: " + string.Join("; ", stranded), failure);
                 throw;
             }
-            TryDeleteEmptyDir(repairDir);
+            TryDeleteEmptyDir(stagingDir);
+            return keep;
         }
 
         internal static string UniqueDir(string path)

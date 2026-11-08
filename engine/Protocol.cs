@@ -266,6 +266,28 @@ namespace Rayao.Engine
         public List<TrackResultDto> tracks;
     }
 
+    /// <summary>Progress of the standalone `split` command, 0..100 and never backwards.</summary>
+    public class SplitProgressEvent
+    {
+        public string ev = "split-progress";
+        public double percent;
+        public string text;
+    }
+
+    /// <summary>Final event of `split`: the originals are in keepDir and the tracks in place.</summary>
+    public class SplitDone
+    {
+        public string ev = "split-done";
+        public int tracks;
+        public string keepDir;
+        public string cuePath;
+        /// <summary>Always true: an identity mismatch ends in "error" and no swap.</summary>
+        public bool pcmVerified;
+        public string pcmMd5;
+        /// <summary>The image's own MD5; absent when its STREAMINFO left it in zeros.</summary>
+        public string streamInfoMd5;
+    }
+
     public class TrackResultDto
     {
         public int number;

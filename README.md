@@ -38,7 +38,12 @@ cd engine\bin\Release
 .\RayaoEngine.exe drives
 .\RayaoEngine.exe lookup --drive I
 .\RayaoEngine.exe verify --cue "C:\Musica\Artista\Album\Artista - Album.cue" --retag
+.\RayaoEngine.exe split --cue "C:\Musica\Artista\Album\Artista - Album.cue"
 ```
+
+`split` separa una imagen de un solo archivo en pistas FLAC, sin red y sin tocar la lectora. Solo
+reemplaza la imagen si el audio de las pistas es idéntico; la original queda en
+`original (imagen completa)`. Una imagen truncada o dañada se rechaza sin tocar nada.
 
 Pruebas: `cargo test` en `src-tauri`, `node src/state.test.ts`, `node src/player/player.test.ts`,
 `pnpm engine:selftest`, `python scripts/check-css.py`; `bash scripts/mutation-check.sh` comprueba que las pruebas fallan

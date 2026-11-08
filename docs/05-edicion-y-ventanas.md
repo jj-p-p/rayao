@@ -149,6 +149,25 @@ imagen contra el de las pistas nuevas; solo entonces la imagen, el `.cue` y sus 
 falla revierte todo. Si el audio decodificado es más corto que lo que indica el `.cue`, el
 motor se niega y no toca nada.
 
+Detalles del contrato tal como quedó:
+
+- `split-done` trae además `pcmMd5` (el MD5 común de la imagen y las pistas) y, si la imagen
+  lo declara, `streamInfoMd5`. Un `stop` termina con `{ "ev": "stopped" }` y código de salida 0,
+  igual que `rip` y `verify`.
+- La imagen se decodifica entera antes de escribir nada, porque el decodificador de CUETools
+  (`CUETools.Codecs.Flake`) devuelve lecturas cortas sin avisar cuando se acaban los frames y
+  lanza una excepción si el último quedó cortado. Se niega si las muestras decodificadas no
+  llegan a lo que declaran el lector o STREAMINFO, si no pasan del último `INDEX` del `.cue`,
+  si el decodificador falla o si el MD5 de STREAMINFO no coincide.
+- El audio previo a la pista 1 se conserva como `00. (HTOA).flac`, aunque dure menos de los
+  5 segundos que CUETools descarta por defecto: sin él, la prueba de identidad no se cumpliría.
+  Ese archivo no lleva etiquetas, igual que en un ripeo.
+- `tracks` cuenta las pistas del `.cue`, sin el archivo HTOA.
+- Las etiquetas se escriben antes de calcular el MD5 de las pistas, así la prueba cubre los
+  archivos finales. Una pista que no se pudo etiquetar aborta la separación.
+- La portada incrustada se copia tal cual, sin redimensionar. Una imagen sin portada incrustada
+  produce pistas sin portada, aunque exista `folder.jpg`, que se queda en la carpeta.
+
 ### Carpetas reservadas
 
 `IGNORED_DIRS` (Rust) debe incluir `original (imagen completa)` y `_rayao_separando`, además

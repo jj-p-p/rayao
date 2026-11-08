@@ -12,6 +12,8 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Collections.Generic;
+using CUETools.Codecs;
+using CUETools.Processor;
 using Newtonsoft.Json;
 
 namespace Rayao.Engine
@@ -20,6 +22,8 @@ namespace Rayao.Engine
     {
         private static int _failed;
         private static int _passed;
+        /// <summary>Why the check in progress failed, when it has more to say than false.</summary>
+        private static string _lastFailure;
 
         public static int Run()
         {
@@ -221,9 +225,772 @@ namespace Rayao.Engine
                 () => Commands.ExtractPath("El proceso no puede obtener acceso al archivo 'C:\\x\\09. Pista.flac' porque está en uso.") == "C:\\x\\09. Pista.flac"
                     && Commands.ExtractPath("sin comillas") == "sin comillas");
 
+            RunSplitChecks();
+
             Console.Error.WriteLine("selftest: {0} ok, {1} fallidas", _passed, _failed);
             Out.Emit(new { ev = "result", passed = _passed, failed = _failed });
             return _failed == 0 ? 0 : 1;
+        }
+
+        // ---------------------------------------------------------------- split
+
+        private static void RunSplitChecks()
+        {
+            Check("ReadCueLayout cuenta archivos, pistas y el último índice, incluso sin comillas",
+                () => WithTempDir(dir =>
+                {
+                    string cue = Path.Combine(dir, "a.cue");
+                    File.WriteAllText(cue, "REM FILE \"falso.flac\" WAVE\r\nFILE \"Uno.flac\" WAVE\r\n  TRACK 01 AUDIO\r\n    INDEX 01 00:00:00\r\n" +
+                        "  TRACK 02 AUDIO\r\n    INDEX 00 02:00:00\r\n    INDEX 01 02:00:50\r\nFILE Dos.flac WAVE\r\n  TRACK 03 AUDIO\r\n    INDEX 01 01:00:10\r\n");
+                    var layout = Commands.ReadCueLayout(cue);
+                    return layout.Files.SequenceEqual(new[] { "Uno.flac", "Dos.flac" }) && layout.Tracks == 3
+                        && layout.LastIndexSectors == 2 * 60 * 75 + 50;
+                }));
+
+            Check("RequireImageCue acepta una imagen y rechaza lo que ya está por pistas",
+                () =>
+                {
+                    Func<Commands.CueLayout, string> refusal = layout =>
+                    {
+                        try { Commands.RequireImageCue(layout); return null; }
+                        catch (Exception ex) { return ex.Message; }
+                    };
+                    var image = new Commands.CueLayout { Tracks = 2 };
+                    image.Files.Add("a.flac");
+                    var perTrack = new Commands.CueLayout { Tracks = 2 };
+                    perTrack.Files.AddRange(new[] { "a.flac", "b.flac" });
+                    var single = new Commands.CueLayout { Tracks = 1 };
+                    single.Files.Add("a.flac");
+                    return refusal(image) == null
+                        && refusal(perTrack).Contains("ya está separado")
+                        && refusal(single).Contains("una sola pista")
+                        && refusal(new Commands.CueLayout { Tracks = 2 }).Contains("ningún archivo");
+                });
+
+            Check("ReadFlacStreamInfo lee muestras de 36 bits y MD5, salta ID3 y rechaza lo demás",
+                () => WithTempDir(dir =>
+                {
+                    long total = (1L << 33) + 5;
+                    var flac = new byte[42];
+                    System.Text.Encoding.ASCII.GetBytes("fLaC").CopyTo(flac, 0);
+                    flac[7] = 34;
+                    flac[20] = 0x42; // rate/channels bits must not leak into the sample count
+                    flac[21] = (byte)(0xF0 | total >> 32);
+                    flac[22] = (byte)(total >> 24); flac[23] = (byte)(total >> 16); flac[24] = (byte)(total >> 8); flac[25] = (byte)total;
+                    for (int i = 0; i < 16; i++) flac[26 + i] = (byte)(i + 1);
+                    string plain = Path.Combine(dir, "plain.flac");
+                    File.WriteAllBytes(plain, flac);
+                    var info = Commands.ReadFlacStreamInfo(plain);
+                    if (info == null || info.TotalSamples != total || !info.Md5IsSet || info.Md5[0] != 1 || info.Md5[15] != 16) return false;
+
+                    // A 200-byte ID3v2 tag: its size is syncsafe, so 0x01 0x48 means 1 * 128 + 72.
+                    var id3 = new byte[210 + flac.Length];
+                    System.Text.Encoding.ASCII.GetBytes("ID3").CopyTo(id3, 0);
+                    id3[8] = 1; id3[9] = 72;
+                    flac.CopyTo(id3, 210);
+                    string tagged = Path.Combine(dir, "tagged.flac");
+                    File.WriteAllBytes(tagged, id3);
+                    var withId3 = Commands.ReadFlacStreamInfo(tagged);
+                    if (withId3 == null || withId3.TotalSamples != total) return false;
+
+                    // The footer flag adds ten more bytes after the tag.
+                    var footer = new byte[220 + flac.Length];
+                    System.Text.Encoding.ASCII.GetBytes("ID3").CopyTo(footer, 0);
+                    footer[5] = 0x10; footer[8] = 1; footer[9] = 72;
+                    flac.CopyTo(footer, 220);
+                    File.WriteAllBytes(tagged, footer);
+                    var withFooter = Commands.ReadFlacStreamInfo(tagged);
+                    if (withFooter == null || withFooter.TotalSamples != total) return false;
+
+                    for (int i = 26; i < 42; i++) flac[i] = 0;
+                    File.WriteAllBytes(plain, flac);
+                    if (Commands.ReadFlacStreamInfo(plain).Md5IsSet) return false;
+
+                    string wav = Path.Combine(dir, "a.wav");
+                    File.WriteAllBytes(wav, new byte[100]);
+                    string shortFile = Path.Combine(dir, "corto.flac");
+                    File.WriteAllBytes(shortFile, System.Text.Encoding.ASCII.GetBytes("fLaC"));
+                    return Commands.ReadFlacStreamInfo(wav) == null && Commands.ReadFlacStreamInfo(shortFile) == null;
+                }));
+
+            Check("ImageProblem niega el caso real truncado (declara 52:20, termina en 43:12) y sus límites exactos",
+                () =>
+                {
+                    long declared = (52 * 60 + 20) * 44100L, ended = (43 * 60 + 12) * 44100L, lastIndex = (49 * 60 + 8) * 44100L;
+                    string real = Commands.ImageProblem(ended, declared, lastIndex);
+                    if (real == null || !real.Contains("truncada") || !real.Contains("52:20") || !real.Contains("43:12")) return false;
+                    string cue = Commands.ImageProblem(ended, ended, lastIndex);
+                    if (cue == null || !cue.Contains("49:08") || !cue.Contains("43:12")) return false;
+                    return Commands.ImageProblem(declared - 1, declared, 0) != null        // one sample short
+                        && Commands.ImageProblem(1000, 1000, 1000) != null                 // the last track would be empty
+                        && Commands.ImageProblem(1001, 1000, 1000) == null
+                        && Commands.ImageProblem(declared, declared, lastIndex) == null;
+                });
+
+            Check("IdentityProblem exige mismo MD5 y mismas muestras; StreamInfoProblem ignora el MD5 en ceros",
+                () =>
+                {
+                    byte[] a = Enumerable.Repeat((byte)0xAA, 16).ToArray(), b = Enumerable.Repeat((byte)0xBB, 16).ToArray();
+                    var image = new Commands.PcmDigest { Md5 = a, Samples = 10 };
+                    string differs = Commands.IdentityProblem(image, new Commands.PcmDigest { Md5 = b, Samples = 10 });
+                    if (differs == null || !differs.Contains(Commands.ToHex(a)) || !differs.Contains(Commands.ToHex(b))) return false;
+                    if (Commands.IdentityProblem(image, new Commands.PcmDigest { Md5 = a, Samples = 11 }) == null) return false;
+                    if (Commands.IdentityProblem(image, new Commands.PcmDigest { Md5 = a, Samples = 10 }) != null) return false;
+
+                    var zeros = new Commands.FlacStreamInfo { Md5 = new byte[16] };
+                    var same = new Commands.FlacStreamInfo { Md5 = a };
+                    var other = new Commands.FlacStreamInfo { Md5 = b };
+                    string bad = Commands.StreamInfoProblem(image, other);
+                    return Commands.StreamInfoProblem(image, null) == null && Commands.StreamInfoProblem(image, zeros) == null
+                        && Commands.StreamInfoProblem(image, same) == null && bad != null && bad.Contains("STREAMINFO");
+                });
+
+            Check("Los nombres de pista deben ser archivos simples y distintos; la plantilla no admite carpetas",
+                () =>
+                {
+                    bool templateRefused = true;
+                    foreach (var bad in new[] { "sub\\%title%", "sub/%title%", "..%title%" })
+                    {
+                        try { Commands.NormalizeTrackTemplate(bad); templateRefused = false; }
+                        catch (Exception ex) { templateRefused &= ex.Message.Contains("plantilla"); }
+                    }
+                    return templateRefused
+                        && Commands.NormalizeTrackTemplate(null) == "%tracknumber%. %title%"
+                        && Commands.NormalizeTrackTemplate("  ") == "%tracknumber%. %title%"
+                        && Commands.NormalizeTrackTemplate("%title%") == "%title%"
+                        && Commands.TrackNamesProblem(new List<string> { "a.cue", "1.flac", "2.flac" }) == null
+                        && Commands.TrackNamesProblem(new List<string> { "1.flac", "1.FLAC" }).Contains("repite")
+                        && Commands.TrackNamesProblem(new List<string> { "x\\1.flac" }).Contains("inválido")
+                        && Commands.TrackNamesProblem(new List<string> { "" }).Contains("inválido");
+                });
+
+            Check("RequireNoCollision nombra el archivo ajeno y deja pasar los que se mueven, sin distinguir mayúsculas",
+                () => WithTempDir(dir =>
+                {
+                    File.WriteAllText(Path.Combine(dir, "Album.cue"), "x");
+                    File.WriteAllText(Path.Combine(dir, "01. Ajena.flac"), "x");
+                    Directory.CreateDirectory(Path.Combine(dir, "02. Carpeta.flac"));
+                    var album = new List<string> { Path.Combine(dir, "Album.cue") };
+                    Commands.RequireNoCollision(dir, new[] { "ALBUM.CUE", "03. Libre.flac" }, album);
+                    Func<string, bool> refused = name =>
+                    {
+                        try { Commands.RequireNoCollision(dir, new[] { "03. Libre.flac", name }, album); return false; }
+                        catch (IOException ex) { return ex.Message.Contains(name); }
+                    };
+                    return refused("01. Ajena.flac") && refused("02. Carpeta.flac");
+                }));
+
+            Check("La carpeta temporal ocupada se rechaza intacta; la limpieza respeta la carpeta que ya existía",
+                () => WithTempDir(dir =>
+                {
+                    string staging = Path.Combine(dir, "_rayao_separando");
+                    if (!Commands.RequireFreeStaging(staging)) return false;
+                    Directory.CreateDirectory(staging);
+                    if (Commands.RequireFreeStaging(staging)) return false;
+                    string occupant = Path.Combine(staging, "ajeno.txt");
+                    File.WriteAllText(occupant, "ajeno");
+                    try { Commands.RequireFreeStaging(staging); return false; }
+                    catch (Exception ex) { if (!ex.Message.Contains(staging)) return false; }
+                    if (File.ReadAllText(occupant) != "ajeno") return false;
+
+                    Commands.CleanStaging(staging, createdByThisRun: false);
+                    if (File.Exists(occupant) || !Directory.Exists(staging)) return false;
+                    File.WriteAllText(occupant, "x");
+                    Commands.CleanStaging(staging, createdByThisRun: true);
+                    return !Directory.Exists(staging);
+                }));
+
+            Check("SwapInPlace con otro nombre de resguardo mueve imagen, cue, accurip y m3u; log y folder.jpg se quedan",
+                () => WithTempDir(dir =>
+                {
+                    string cue = Path.Combine(dir, "Album.cue");
+                    File.WriteAllText(cue, "FILE \"Album.flac\" WAVE\n");
+                    foreach (var f in new[] { "Album.flac", "Album.accurip", "Album.m3u", "Album.log", "folder.jpg" })
+                        File.WriteAllText(Path.Combine(dir, f), "viejo");
+                    string staging = Path.Combine(dir, "_rayao_separando");
+                    Directory.CreateDirectory(staging);
+                    File.WriteAllText(Path.Combine(staging, "01. Uno.flac"), "nuevo");
+                    File.WriteAllText(Path.Combine(staging, "Album.cue"), "nuevo");
+                    string keep = Commands.SwapInPlace(dir, staging, Commands.AlbumFiles(cue), "original (imagen completa)");
+                    return keep == Path.Combine(dir, "original (imagen completa)")
+                        && new[] { "Album.flac", "Album.cue", "Album.accurip", "Album.m3u" }.All(f => File.Exists(Path.Combine(keep, f)))
+                        && File.ReadAllText(Path.Combine(dir, "Album.cue")) == "nuevo"
+                        && File.ReadAllText(Path.Combine(dir, "01. Uno.flac")) == "nuevo"
+                        && File.ReadAllText(Path.Combine(dir, "Album.log")) == "viejo" && File.ReadAllText(Path.Combine(dir, "folder.jpg")) == "viejo"
+                        && !File.Exists(Path.Combine(dir, "Album.flac")) && !File.Exists(Path.Combine(dir, "Album.accurip")) && !File.Exists(Path.Combine(dir, "Album.m3u"))
+                        && !Directory.Exists(staging) && !Directory.Exists(Path.Combine(dir, "original (con errores)"));
+                }));
+
+            Check("SwapInPlace avisa qué archivos quedaron fuera de lugar si la reversión también falla",
+                () => WithTempDir(dir =>
+                {
+                    string cue = Path.Combine(dir, "Album.cue");
+                    File.WriteAllText(cue, "FILE \"Album.flac\" WAVE\n");
+                    File.WriteAllText(Path.Combine(dir, "Album.flac"), "viejo");
+                    string staging = Path.Combine(dir, "_rayao_separando");
+                    Directory.CreateDirectory(staging);
+                    File.WriteAllText(Path.Combine(staging, "01. Uno.flac"), "nuevo");
+                    int calls = 0;
+                    Action<string, string> move = (from, to) =>
+                    {
+                        calls++;
+                        if (calls >= 3) throw new IOException("fallo inyectado");
+                        File.Move(from, to);
+                    };
+                    try { Commands.SwapInPlace(dir, staging, Commands.AlbumFiles(cue), "resguardo", move); return false; }
+                    catch (IOException ex) { return ex.Message.Contains("revertir") && ex.Message.Contains("Album.flac"); }
+                }));
+
+            Check("La configuración de split no genera un log de ripeo falso",
+                () =>
+                {
+                    // Today CUETools only honors this for a CD source, so no end-to-end check can
+                    // tell. The contract asks for the option anyway, so it is pinned here.
+                    var config = Commands.NewSplitConfig("%title%");
+                    return !config.createEACLOG && config.trackFilenameFormat == "%title%";
+                });
+
+            Check("HashPcm atiende stop entre búferes, sin decodificar lo que falta",
+                () => WithAlbum((cue, dir, pcm) =>
+                {
+                    int reads = 0;
+                    try
+                    {
+                        Commands.HashPcm(new[] { Path.Combine(dir, "Album.flac") }, Session.NewConfig(), n =>
+                        {
+                            reads++;
+                            Commands.Control("stop");
+                        });
+                        return Fail("ignoró stop");
+                    }
+                    catch (StopException) { return reads == 1 ? true : Fail("siguió leyendo: " + reads); }
+                    finally { Commands.ClearStopRequest(); }
+                }));
+
+            Check("El progreso de split nunca retrocede ni pasa de 100",
+                () =>
+                {
+                    var seen = new List<double>();
+                    var reporter = new Commands.SplitProgressReporter(e => seen.Add(e.percent));
+                    reporter.Report(50, "a", force: true);
+                    reporter.Report(40, "b", force: true);
+                    reporter.Report(150, "c", force: true);
+                    return seen.SequenceEqual(new double[] { 50, 50, 100 });
+                });
+
+            // ---- end to end, on a synthetic image encoded with the rip's own codec
+
+            Check("split separa, verifica, etiqueta y deja los originales a salvo",
+                () => WithAlbum((cue, dir, pcm) =>
+                {
+                    var events = new List<SplitProgressEvent>();
+                    string originalImage = FileMd5(Path.Combine(dir, "Album.flac")), originalCue = FileMd5(cue);
+                    var outcome = Commands.Split(cue, null, true, events.Add);
+                    string keep = Path.Combine(dir, "original (imagen completa)");
+
+                    // The hash is compared with the generator's own bytes, not with the engine's reader.
+                    string expected = Commands.ToHex(System.Security.Cryptography.MD5.Create().ComputeHash(pcm));
+                    if (outcome.tracks != 3 || outcome.keepDir != keep || outcome.cuePath != cue) return Fail("resultado");
+                    if (outcome.pcmMd5 != expected || outcome.streamInfoMd5 != expected) return Fail("md5");
+
+                    string[] tracks = { "01. Uno.flac", "02. Dos.flac", "03. Tres.flac" };
+                    var audio = Commands.CueAudioFiles(cue).Select(Path.GetFileName).ToList();
+                    if (!audio.SequenceEqual(tracks)) return Fail("cue: " + string.Join("|", audio));
+                    string newCue = File.ReadAllText(cue);
+                    if (!newCue.Contains("REM ACCURATERIPID 000a1b2c-003d4e5f-12345678") || !newCue.Contains("REM DATE 1999") || !newCue.Contains("ISRC USAAA0000002"))
+                        return Fail("el cue nuevo perdió datos del original");
+                    if (!tracks.All(t => File.Exists(Path.Combine(dir, t)))) return Fail("pistas");
+                    if (Directory.Exists(Path.Combine(dir, "_rayao_separando"))) return Fail("temporal");
+                    if (File.Exists(Path.Combine(dir, "Album.flac")) || File.Exists(Path.Combine(dir, "Album.accurip")) || File.Exists(Path.Combine(dir, "Album.m3u")))
+                        return Fail("originales fuera de resguardo");
+                    if (FileMd5(Path.Combine(keep, "Album.flac")) != originalImage || FileMd5(Path.Combine(keep, "Album.cue")) != originalCue)
+                        return Fail("originales alterados");
+                    if (!File.Exists(Path.Combine(keep, "Album.accurip")) || !File.Exists(Path.Combine(keep, "Album.m3u"))) return Fail("hermanos");
+                    if (File.ReadAllText(Path.Combine(dir, "Album.log")) != "log" || File.ReadAllText(Path.Combine(dir, "folder.jpg")) != "portada")
+                        return Fail("log o folder.jpg");
+
+                    // Nothing else may appear next to the tracks: no fake log, no extracted art, no accurip.
+                    var present = Directory.GetFiles(dir).Select(Path.GetFileName).OrderBy(x => x, StringComparer.Ordinal).ToList();
+                    if (!present.SequenceEqual(new[] { "01. Uno.flac", "02. Dos.flac", "03. Tres.flac", "Album.cue", "Album.log", "folder.jpg" }))
+                        return Fail("archivos: " + string.Join("|", present));
+
+                    // Gaps appended: track 1 holds its own audio plus the gap before track 2.
+                    var config = Session.NewConfig();
+                    long[] lengths = tracks.Select(t => Commands.HashPcm(new[] { Path.Combine(dir, t) }, config).Samples).ToArray();
+                    if (!lengths.All(n => n == TrackSectors * 588)) return Fail("largos: " + string.Join(",", lengths));
+
+                    using (var f = TagLib.File.Create(new TagLib.File.LocalFileAbstraction(Path.Combine(dir, "02. Dos.flac"))))
+                    {
+                        var xiph = (TagLib.Ogg.XiphComment)f.GetTag(TagLib.TagTypes.Xiph);
+                        if (f.Tag.Title != "Dos" || f.Tag.Performers.FirstOrDefault() != "Artista" || f.Tag.Album != "Álbum sintético" || f.Tag.Year != 1999)
+                            return Fail("etiquetas: " + f.Tag.Title + "/" + f.Tag.Album + "/" + f.Tag.Year);
+                        if (xiph.GetFirstField("TRACKNUMBER") != "02" || xiph.GetFirstField("DISCNUMBER") != "2" || xiph.GetFirstField("ISRC") != "USAAA0000002")
+                            return Fail("etiquetas de disco");
+                        if (xiph.GetField("CUESHEET").Length != 0) return Fail("cuesheet de imagen en una pista");
+                        if (f.Tag.Pictures.Length != 1 || !f.Tag.Pictures[0].Data.Data.SequenceEqual(CoverBytes)) return Fail("portada");
+                    }
+
+                    // The new cue must open the way verify and repair open it, with the same disc TOC.
+                    string tocAfter, tocBefore;
+                    int trackCount;
+                    var after = new CUESheet(Session.NewConfig());
+                    try { after.Open(cue); tocAfter = after.TOC.TOCID; trackCount = after.TrackCount; } finally { after.Close(); }
+                    var before = new CUESheet(Session.NewConfig());
+                    try { before.Open(Path.Combine(keep, "Album.cue")); tocBefore = before.TOC.TOCID; } finally { before.Close(); }
+                    if (trackCount != 3 || tocAfter != tocBefore) return Fail("toc " + tocAfter + " contra " + tocBefore);
+
+                    bool ordered = events.Zip(events.Skip(1), (x, y) => x.percent <= y.percent).All(ok => ok);
+                    if (!ordered || events.First().percent != 0 || events.Last().percent != 100) return Fail("progreso");
+                    return true;
+                }));
+
+            Check("split --no-cover no incrusta portada y respeta la plantilla",
+                () => WithAlbum((cue, dir, pcm) =>
+                {
+                    Commands.Split(cue, "%title%", false, null);
+                    string track = Path.Combine(dir, "Dos.flac");
+                    if (!File.Exists(track)) return Fail("plantilla");
+                    using (var f = TagLib.File.Create(new TagLib.File.LocalFileAbstraction(track)))
+                        return f.Tag.Pictures.Length == 0;
+                }));
+
+            Check("split conserva el audio previo a la pista 1 (HTOA corto) y lo deja primero en el cue",
+                () => WithAlbum((cue, dir, pcm) =>
+                {
+                    var outcome = Commands.Split(cue, null, true, null);
+                    var audio = Commands.CueAudioFiles(cue);
+                    var config = Session.NewConfig();
+                    return outcome.tracks == 3 && audio.Count == 4
+                        && Commands.HashPcm(new[] { audio[0] }, config).Samples == 150 * 588;
+                }, pregapSectors: 150));
+
+            Check("split separa un cue ANSI, aunque CUETools deje abierto un lector sobre él",
+                () => WithAlbum((cue, dir, pcm) =>
+                {
+                    var ansi = System.Text.Encoding.Default;
+                    File.WriteAllBytes(cue, ansi.GetBytes(File.ReadAllText(cue)));
+                    var hooks = new Commands.SplitHooks
+                    {
+                        // The same abandoned reader, late enough that no collection during the
+                        // encode can have finalized it by chance.
+                        afterTracksWritten = staging => CUESheet.StreamReader_UTF_ANSI(cue).Dispose(),
+                    };
+                    var outcome = Commands.Split(cue, null, true, null, hooks);
+                    if (!File.Exists(Path.Combine(outcome.keepDir, "Album.cue"))) return Fail("cue sin mover");
+                    using (var f = TagLib.File.Create(new TagLib.File.LocalFileAbstraction(Path.Combine(dir, "01. Uno.flac"))))
+                        return f.Tag.Album == "Álbum sintético" ? true : Fail("álbum: " + f.Tag.Album);
+                }));
+
+            Check("split no reutiliza una carpeta de resguardo que ya existe",
+                () => WithAlbum((cue, dir, pcm) =>
+                {
+                    string previous = Path.Combine(dir, "original (imagen completa)");
+                    Directory.CreateDirectory(previous);
+                    File.WriteAllText(Path.Combine(previous, "ajeno.txt"), "ajeno");
+                    var outcome = Commands.Split(cue, null, true, null);
+                    return outcome.keepDir == previous + " (2)" && File.Exists(Path.Combine(outcome.keepDir, "Album.flac"))
+                        && Directory.GetFiles(previous).Length == 1;
+                }));
+
+            Check("split niega una imagen cuyos frames terminan antes de lo declarado, sin relleno ni pistas (caso The Strokes)",
+                () => WithAlbum((cue, dir, pcm) =>
+                {
+                    // Frames valid up to a frame boundary inside the last track, so the cue alone
+                    // cannot tell; MD5 in zeros; STREAMINFO still declaring the whole disc.
+                    string image = Path.Combine(dir, "Album.flac");
+                    File.Delete(image);
+                    int sectors = TrackSectors * 3;
+                    WriteFlac(image, pcm.Take(sectors * 5 / 6 * 588 * 4).ToArray());
+                    PatchStreamInfo(image, sectors * 588L, new byte[16]);
+                    string message = RefusalLeavesAlbumIntact(cue, dir);
+                    return message != null && message.Contains("truncada") ? true : Fail(message);
+                }));
+
+            Check("split niega una imagen cortada a mitad de un frame",
+                () => WithAlbum((cue, dir, pcm) =>
+                {
+                    string image = Path.Combine(dir, "Album.flac");
+                    var bytes = File.ReadAllBytes(image);
+                    File.WriteAllBytes(image, bytes.Take(bytes.Length * 2 / 3).ToArray());
+                    PatchStreamInfo(image, TrackSectors * 3 * 588L, new byte[16]);
+                    string message = RefusalLeavesAlbumIntact(cue, dir);
+                    return message != null && message.Contains("de 0:06") ? true : Fail(message);
+                }));
+
+            Check("split niega una imagen con un frame dañado aunque su MD5 esté en ceros",
+                () => WithAlbum((cue, dir, pcm) =>
+                {
+                    string image = Path.Combine(dir, "Album.flac");
+                    var bytes = File.ReadAllBytes(image);
+                    for (int i = 0; i < 16; i++) bytes[bytes.Length / 2 + i] ^= 0x5A;
+                    File.WriteAllBytes(image, bytes);
+                    PatchStreamInfo(image, TrackSectors * 3 * 588L, new byte[16]);
+                    string message = RefusalLeavesAlbumIntact(cue, dir);
+                    return message != null && message.Contains("decodificar") ? true : Fail(message);
+                }));
+
+            Check("split niega una imagen cuyo audio no coincide con el MD5 de STREAMINFO",
+                () => WithAlbum((cue, dir, pcm) =>
+                {
+                    PatchStreamInfo(Path.Combine(dir, "Album.flac"), TrackSectors * 3 * 588L, Enumerable.Repeat((byte)0x77, 16).ToArray());
+                    string message = RefusalLeavesAlbumIntact(cue, dir);
+                    return message != null && message.Contains("STREAMINFO") ? true : Fail(message);
+                }));
+
+            Check("split niega una imagen consistente que no llega a la última pista del cue",
+                () => WithAlbum((cue, dir, pcm) =>
+                {
+                    File.WriteAllText(cue, File.ReadAllText(cue) + "  TRACK 04 AUDIO\r\n    INDEX 01 59:00:00\r\n", new System.Text.UTF8Encoding(true));
+                    string message = RefusalLeavesAlbumIntact(cue, dir);
+                    return message != null && message.Contains("no llega") && message.Contains("59:00") ? true : Fail(message);
+                }));
+
+            Check("split niega un cue por pistas y una imagen que no existe",
+                () => WithAlbum((cue, dir, pcm) =>
+                {
+                    File.WriteAllText(Path.Combine(dir, "Otra.flac"), "x");
+                    string album = File.ReadAllText(cue);
+                    File.WriteAllText(cue, album.Replace("  TRACK 02 AUDIO", "FILE \"Otra.flac\" WAVE\r\n  TRACK 02 AUDIO"), new System.Text.UTF8Encoding(true));
+                    string message = RefusalLeavesAlbumIntact(cue, dir);
+                    if (message == null || !message.Contains("ya está separado")) return Fail(message);
+                    File.WriteAllText(cue, album.Replace("Album.flac", "NoExiste.flac"), new System.Text.UTF8Encoding(true));
+                    message = RefusalLeavesAlbumIntact(cue, dir);
+                    return message != null && message.Contains("NoExiste.flac") ? true : Fail(message);
+                }));
+
+            Check("split falla antes de mover nada si una pista nueva chocaría, nombrando el archivo",
+                () => WithAlbum((cue, dir, pcm) =>
+                {
+                    File.WriteAllText(Path.Combine(dir, "02. Dos.flac"), "ajeno");
+                    bool encoded = false;
+                    var hooks = new Commands.SplitHooks { beforeTagging = staging => encoded = true };
+                    string message = RefusalLeavesAlbumIntact(cue, dir, hooks);
+                    if (message == null || !message.Contains("02. Dos.flac")) return Fail(message);
+                    return encoded ? Fail("codificó antes de ver el choque") : true;
+                }));
+
+            Check("split vuelve a comprobar choques tras codificar, antes del primer movimiento",
+                () => WithAlbum((cue, dir, pcm) =>
+                {
+                    int moves = 0;
+                    string late = Path.Combine(dir, "02. Dos.flac");
+                    var hooks = new Commands.SplitHooks
+                    {
+                        afterTracksWritten = staging => File.WriteAllText(late, "ajeno"),
+                        move = (from, to) => { moves++; File.Move(from, to); },
+                    };
+                    string message = null;
+                    try { Commands.Split(cue, null, true, null, hooks); }
+                    catch (IOException ex) { message = ex.Message; }
+                    if (message == null || !message.Contains("Rayao no sobrescribe")) return Fail(message);
+                    return moves == 0 && File.ReadAllText(late) == "ajeno" && File.Exists(Path.Combine(dir, "Album.flac"))
+                        && !Directory.Exists(Path.Combine(dir, "_rayao_separando")) ? true : Fail("movió " + moves);
+                }));
+
+            Check("split niega un cue que nombra una imagen fuera de su carpeta",
+                () => WithAlbum((cue, dir, pcm) =>
+                {
+                    string sub = Path.Combine(dir, "sub");
+                    Directory.CreateDirectory(sub);
+                    string inner = Path.Combine(sub, "Album.cue");
+                    File.WriteAllText(inner, File.ReadAllText(cue).Replace("\"Album.flac\"", "\"..\\Album.flac\""), new System.Text.UTF8Encoding(true));
+                    string message = RefusalLeavesAlbumIntact(inner, dir);
+                    return message != null && message.Contains("fuera de su carpeta") ? true : Fail(message);
+                }));
+
+            Check("split niega una plantilla que daría el mismo nombre a dos pistas",
+                () => WithAlbum((cue, dir, pcm) =>
+                {
+                    File.WriteAllText(cue, File.ReadAllText(cue).Replace("TITLE \"Tres\"", "TITLE \"Dos\""), new System.Text.UTF8Encoding(true));
+                    var before = Snapshot(dir);
+                    try { Commands.Split(cue, "%title%", true, null); return Fail("no se negó"); }
+                    catch (Exception ex)
+                    {
+                        if (!ex.Message.Contains("repite")) return Fail(ex.Message);
+                    }
+                    return Snapshot(dir).SequenceEqual(before) ? true : Fail("tocó algo");
+                }));
+
+            Check("split no reemplaza nada si una pista no se pudo etiquetar",
+                () => WithAlbum((cue, dir, pcm) =>
+                {
+                    var hooks = new Commands.SplitHooks { beforeTagging = staging => File.Delete(Path.Combine(staging, "02. Dos.flac")) };
+                    string message = RefusalLeavesAlbumIntact(cue, dir, hooks);
+                    return message != null && message.Contains("etiquetar") && message.Contains("02. Dos.flac") ? true : Fail(message);
+                }));
+
+            Check("split falla con la carpeta temporal ocupada sin borrar lo ajeno",
+                () => WithAlbum((cue, dir, pcm) =>
+                {
+                    string staging = Path.Combine(dir, "_rayao_separando");
+                    Directory.CreateDirectory(staging);
+                    File.WriteAllText(Path.Combine(staging, "ajeno.txt"), "ajeno");
+                    string message = RefusalLeavesAlbumIntact(cue, dir);
+                    return message != null && message.Contains("_rayao_separando") ? true : Fail(message);
+                }));
+
+            Check("split no toca nada si las pistas nuevas no dan el mismo MD5",
+                () => WithAlbum((cue, dir, pcm) =>
+                {
+                    var hooks = new Commands.SplitHooks
+                    {
+                        afterTracksWritten = staging =>
+                        {
+                            // Same length and valid FLAC, one sample off: only the hash can tell.
+                            var tampered = pcm.Skip(TrackSectors * 588 * 4).Take(TrackSectors * 588 * 4).ToArray();
+                            tampered[1000] ^= 1;
+                            string track = Path.Combine(staging, "02. Dos.flac");
+                            File.Delete(track);
+                            WriteFlac(track, tampered);
+                        },
+                    };
+                    string message = RefusalLeavesAlbumIntact(cue, dir, hooks);
+                    return message != null && message.Contains("idénticas") ? true : Fail(message);
+                }));
+
+            Check("split revierte todo si falla un movimiento a mitad del reemplazo",
+                () => WithAlbum((cue, dir, pcm) =>
+                {
+                    var hooks = new Commands.SplitHooks
+                    {
+                        move = (from, to) =>
+                        {
+                            if (Path.GetFileName(to) == "03. Tres.flac" && Path.GetDirectoryName(to) == dir)
+                                throw new IOException("fallo inyectado");
+                            File.Move(from, to);
+                        },
+                    };
+                    string message = RefusalLeavesAlbumIntact(cue, dir, hooks);
+                    return message != null && message.Contains("fallo inyectado") ? true : Fail(message);
+                }));
+
+            Check("split espera a un archivo bloqueado por otro programa en vez de abortar el reemplazo",
+                () => WithAlbum((cue, dir, pcm) =>
+                {
+                    string image = Path.Combine(dir, "Album.flac");
+                    FileStream held = null;
+                    var hooks = new Commands.SplitHooks
+                    {
+                        afterTracksWritten = staging =>
+                        {
+                            held = new FileStream(image, FileMode.Open, FileAccess.Read, FileShare.None);
+                            var lockHolder = held;
+                            new Thread(() => { Thread.Sleep(1500); lockHolder.Dispose(); }) { IsBackground = true }.Start();
+                        },
+                    };
+                    var outcome = Commands.Split(cue, null, true, null, hooks);
+                    return File.Exists(Path.Combine(outcome.keepDir, "Album.flac"));
+                }));
+
+            Check("split atiende stop: limpia lo escrito y no toca los originales",
+                () => WithAlbum((cue, dir, pcm) =>
+                {
+                    // Twice: during the image check, and with tracks already in the staging folder.
+                    var before = Snapshot(dir);
+                    Commands.Control("stop");
+                    try { Commands.Split(cue, null, true, null); return Fail("ignoró stop antes de empezar"); }
+                    catch (StopException) { }
+                    finally { Commands.ClearStopRequest(); }
+                    if (!Snapshot(dir).SequenceEqual(before)) return Fail("tocó algo");
+
+                    var hooks = new Commands.SplitHooks { afterTracksWritten = staging => Commands.Control("stop") };
+                    try { Commands.Split(cue, null, true, null, hooks); return Fail("ignoró stop"); }
+                    catch (StopException) { }
+                    finally { Commands.ClearStopRequest(); }
+                    if (!Snapshot(dir).SequenceEqual(before)) return Fail("no limpió");
+
+                    // At the two later boundaries: before encoding starts, and just before the swap.
+                    bool encoded = false;
+                    var noEncode = new Commands.SplitHooks { beforeTagging = staging => encoded = true };
+                    Action<SplitProgressEvent> stopAtOpen = e => { if (e.text.StartsWith("Abriendo")) Commands.Control("stop"); };
+                    try { Commands.Split(cue, null, true, stopAtOpen, noEncode); return Fail("ignoró stop al abrir"); }
+                    catch (StopException) { }
+                    finally { Commands.ClearStopRequest(); }
+                    if (encoded || !Snapshot(dir).SequenceEqual(before)) return Fail("siguió tras stop al abrir");
+
+                    Action<SplitProgressEvent> stopAtSwap = e => { if (e.text.StartsWith("Reemplazando")) Commands.Control("stop"); };
+                    try { Commands.Split(cue, null, true, stopAtSwap); return Fail("ignoró stop antes del reemplazo"); }
+                    catch (StopException) { }
+                    finally { Commands.ClearStopRequest(); }
+                    return Snapshot(dir).SequenceEqual(before) ? true : Fail("reemplazó tras stop");
+                }));
+
+            Check("El comando split de la línea de órdenes emite split-done, y al negarse da error con salida distinta de cero",
+                () => WithAlbum((cue, dir, pcm) =>
+                {
+                    string image = Path.Combine(dir, "Album.flac");
+                    var original = File.ReadAllBytes(image);
+                    File.WriteAllBytes(image, original.Take(original.Length / 2).ToArray());
+                    int code;
+                    var lines = RunEngine("split --cue \"" + cue + "\"", null, out code);
+                    if (code == 0 || (string)lines.Last()["ev"] != "error" || !File.Exists(image)) return Fail("negativa: " + code);
+
+                    File.WriteAllBytes(image, original);
+                    lines = RunEngine("split --cue \"" + cue + "\" --track-template \"%tracknumber% %title%\" --no-cover", null, out code);
+                    var done = lines.Last();
+                    if (code != 0 || (string)done["ev"] != "split-done") return Fail("salida " + code + ": " + (string)done["ev"]);
+                    if (Convert.ToInt32(done["tracks"]) != 3 || !(bool)done["pcmVerified"] || (string)done["cuePath"] != cue
+                        || (string)done["keepDir"] != Path.Combine(dir, "original (imagen completa)"))
+                        return Fail("campos de split-done");
+                    if (lines.Count < 3 || (string)lines[0]["ev"] != "split-progress") return Fail("progreso");
+                    if (!File.Exists(Path.Combine(dir, "02 Dos.flac"))) return Fail("plantilla por CLI");
+                    using (var f = TagLib.File.Create(new TagLib.File.LocalFileAbstraction(Path.Combine(dir, "02 Dos.flac"))))
+                        return f.Tag.Pictures.Length == 0 ? true : Fail("--no-cover por CLI");
+                }));
+
+            Check("El comando split lee stop por stdin, informa stopped y sale limpio",
+                () => WithAlbum((cue, dir, pcm) =>
+                {
+                    var before = Snapshot(dir);
+                    int code;
+                    var lines = RunEngine("split --cue \"" + cue + "\"", "stop", out code);
+                    return code == 0 && (string)lines.Last()["ev"] == "stopped" && Snapshot(dir).SequenceEqual(before);
+                }));
+        }
+
+        private const int TrackSectors = 150;
+        private static readonly byte[] CoverBytes = { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3, 4, 5, 6, 7, 8 };
+
+        private static bool Fail(string why)
+        {
+            _lastFailure = why;
+            return false;
+        }
+
+        /// <summary>
+        /// A folder with a 3-track image (2 seconds each), its cue and the files around it,
+        /// as a real rip leaves them. Passes the PCM bytes the image was encoded from.
+        /// </summary>
+        private static bool WithAlbum(Func<string, string, byte[], bool> body, int pregapSectors = 0)
+        {
+            return WithTempDir(dir =>
+            {
+                byte[] pcm = SyntheticPcm((TrackSectors * 3 + pregapSectors) * 588);
+                string image = Path.Combine(dir, "Album.flac");
+                WriteFlac(image, pcm);
+                using (var f = TagLib.File.Create(new TagLib.File.LocalFileAbstraction(image)))
+                {
+                    f.Tag.Pictures = new TagLib.IPicture[] { new TagLib.Picture { Data = new TagLib.ByteVector(CoverBytes), MimeType = "image/png", Type = TagLib.PictureType.FrontCover } };
+                    f.Save();
+                }
+                string cue = Path.Combine(dir, "Album.cue");
+                Func<int, string> msf = sectors => string.Format("{0:00}:{1:00}:{2:00}", sectors / 4500, sectors / 75 % 60, sectors % 75);
+                string text = "REM ACCURATERIPID 000a1b2c-003d4e5f-12345678\r\nREM DATE 1999\r\nREM DISCNUMBER 2\r\nREM TOTALDISCS 3\r\nPERFORMER \"Artista\"\r\nTITLE \"Álbum sintético\"\r\nFILE \"Album.flac\" WAVE\r\n";
+                string[] titles = { "Uno", "Dos", "Tres" };
+                for (int i = 0; i < 3; i++)
+                {
+                    int start = pregapSectors + i * TrackSectors;
+                    text += "  TRACK 0" + (i + 1) + " AUDIO\r\n    PERFORMER \"Artista\"\r\n    TITLE \"" + titles[i] + "\"\r\n    ISRC USAAA000000" + (i + 1) + "\r\n";
+                    if (i == 0 && pregapSectors > 0) text += "    INDEX 00 00:00:00\r\n";
+                    if (i > 0) text += "    INDEX 00 " + msf(start - 30) + "\r\n";
+                    text += "    INDEX 01 " + msf(start) + "\r\n";
+                }
+                File.WriteAllText(cue, text, new System.Text.UTF8Encoding(true));
+                File.WriteAllText(Path.Combine(dir, "Album.accurip"), "accurip");
+                File.WriteAllText(Path.Combine(dir, "Album.m3u"), "m3u");
+                File.WriteAllText(Path.Combine(dir, "Album.log"), "log");
+                File.WriteAllText(Path.Combine(dir, "folder.jpg"), "portada");
+                return body(cue, dir, pcm);
+            });
+        }
+
+        /// <summary>Stereo 16-bit, a tone plus noise from a fixed generator: reproducible and not trivially compressible.</summary>
+        private static byte[] SyntheticPcm(int samples)
+        {
+            var bytes = new byte[samples * 4];
+            uint noise = 12345;
+            for (int i = 0; i < samples; i++)
+            {
+                noise = noise * 1664525 + 1013904223;
+                short left = (short)(8000 * Math.Sin(i * 0.031) + (noise >> 24));
+                short right = (short)(5000 * Math.Sin(i * 0.017) - (noise >> 26));
+                bytes[i * 4] = (byte)left; bytes[i * 4 + 1] = (byte)(left >> 8);
+                bytes[i * 4 + 2] = (byte)right; bytes[i * 4 + 3] = (byte)(right >> 8);
+            }
+            return bytes;
+        }
+
+        private static void WriteFlac(string path, byte[] pcm)
+        {
+            int samples = pcm.Length / 4;
+            var dest = AudioReadWrite.GetAudioDest(AudioEncoderType.Lossless, path, AudioPCMConfig.RedBook, samples, 0, ".flac", Session.NewConfig());
+            var buffer = new AudioBuffer(AudioPCMConfig.RedBook, samples);
+            buffer.Prepare(pcm, samples);
+            dest.Write(buffer);
+            dest.Close();
+        }
+
+        /// <summary>Rewrites what STREAMINFO declares: the total sample count and the MD5.</summary>
+        private static void PatchStreamInfo(string path, long totalSamples, byte[] md5)
+        {
+            using (var fs = new FileStream(path, FileMode.Open, FileAccess.ReadWrite))
+            {
+                var head = new byte[42];
+                fs.Read(head, 0, head.Length);
+                head[21] = (byte)(head[21] & 0xF0 | (int)(totalSamples >> 32));
+                head[22] = (byte)(totalSamples >> 24); head[23] = (byte)(totalSamples >> 16);
+                head[24] = (byte)(totalSamples >> 8); head[25] = (byte)totalSamples;
+                md5.CopyTo(head, 26);
+                fs.Position = 0;
+                fs.Write(head, 0, head.Length);
+            }
+        }
+
+        /// <summary>The refusal's message; null when Split did not refuse or the folder changed in any way.</summary>
+        private static string RefusalLeavesAlbumIntact(string cue, string dir, Commands.SplitHooks hooks = null)
+        {
+            var before = Snapshot(dir);
+            string message = null;
+            try { Commands.Split(cue, null, true, null, hooks); }
+            catch (StopException) { throw; }
+            catch (Exception ex) { message = ex.Message; }
+            if (message == null) { _lastFailure = "no se negó"; return null; }
+            if (!Snapshot(dir).SequenceEqual(before)) { _lastFailure = "la carpeta cambió tras: " + message; return null; }
+            return message;
+        }
+
+        /// <summary>Every file and folder under dir, each file with the hash of its contents.</summary>
+        private static List<string> Snapshot(string dir)
+        {
+            var entries = new List<string>();
+            foreach (var d in Directory.GetDirectories(dir, "*", SearchOption.AllDirectories)) entries.Add(d);
+            foreach (var f in Directory.GetFiles(dir, "*", SearchOption.AllDirectories)) entries.Add(f + " " + FileMd5(f));
+            entries.Sort(StringComparer.Ordinal);
+            return entries;
+        }
+
+        private static string FileMd5(string path)
+        {
+            using (var md5 = System.Security.Cryptography.MD5.Create())
+            using (var fs = File.OpenRead(path))
+                return Commands.ToHex(md5.ComputeHash(fs));
+        }
+
+        /// <summary>Runs this same executable as the shell would; returns its JSON lines.</summary>
+        private static List<Dictionary<string, object>> RunEngine(string arguments, string stdin, out int exitCode)
+        {
+            var info = new System.Diagnostics.ProcessStartInfo(System.Reflection.Assembly.GetEntryAssembly().Location, arguments)
+            {
+                UseShellExecute = false,
+                RedirectStandardInput = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                StandardOutputEncoding = new System.Text.UTF8Encoding(false),
+            };
+            using (var process = System.Diagnostics.Process.Start(info))
+            {
+                process.ErrorDataReceived += (s, e) => { };
+                process.BeginErrorReadLine();
+                if (stdin != null) process.StandardInput.WriteLine(stdin);
+                process.StandardInput.Close();
+                var lines = new List<Dictionary<string, object>>();
+                string line;
+                while ((line = process.StandardOutput.ReadLine()) != null)
+                    lines.Add(JsonConvert.DeserializeObject<Dictionary<string, object>>(line));
+                process.WaitForExit();
+                exitCode = process.ExitCode;
+                return lines;
+            }
         }
 
         private static bool WithTempDir(Func<string, bool> body)
@@ -231,15 +998,24 @@ namespace Rayao.Engine
             string dir = Path.Combine(Path.GetTempPath(), "rayao-selftest-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(dir);
             try { return body(dir); }
-            finally { try { Directory.Delete(dir, true); } catch { } }
+            finally
+            {
+                // CUETools abandons an open reader on any cue that is not valid UTF-8.
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+                try { Directory.Delete(dir, true); } catch { }
+            }
         }
 
         private static void Check(string name, Func<bool> test)
         {
             bool ok;
             string detail = null;
+            _lastFailure = null;
             try { ok = test(); }
             catch (Exception ex) { ok = false; detail = ex.Message; }
+            if (!ok && detail == null) detail = _lastFailure;
+            Commands.ClearStopRequest();
             if (ok) _passed++; else _failed++;
             Console.Error.WriteLine("  [{0}] {1}{2}", ok ? "ok" : "FALLA", name, detail == null ? "" : " -> " + detail);
         }
