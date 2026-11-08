@@ -9,7 +9,7 @@ import { activeLineIndex, formatLrc, parseLrc, centeredScrollTop } from "./lrc.t
 import { cacheKey, LyricsResolver, nextDelayMs, parseCacheEntry, pickSearchHit, CACHE_TTL_MS, ERROR_TTL_MS, type Backend, type Http, type Clock, type LrclibHit } from "./lyrics.ts";
 import { clampVolume, skinBlob } from "./webampHost.ts";
 import { captureLayout, clampMoved, defaultLayout, fitToStage, parseLayout, positionsOf, rescaleLayout, sameLayout, toWebampWindowLayout, windowPixelSize, type PlayerLayout, type WebampWindowsState } from "./webampLayout.ts";
-import { latestOnly, reconcileVolume, scaleFromDoubled } from "./webampSync.ts";
+import { latestOnly, reconcileVolume, scaleFromDoubled, withoutSongTitle } from "./webampSync.ts";
 import { clampMenuPosition, nextEnabledIndex } from "../components/menuLogic.ts";
 import { fileNameFromUrl, fromPlaylist, moveId, pathFromAssetUrl, removeIds, totalDuration } from "./queue/queue.ts";
 import { dirOf, isAbsolutePath, parseM3u, resolveEntryPath, serializeM3u } from "./queue/m3u.ts";
@@ -934,6 +934,23 @@ it("centeredScrollTop centra la línea sin salirse de la lista", () => {
   eq(centeredScrollTop(10, 30, 400, 3000), 0, "arriba del todo");
   eq(centeredScrollTop(2950, 30, 400, 3000), 2600, "abajo del todo");
   eq(centeredScrollTop(50, 30, 400, 200), 0, "todo cabe");
+});
+
+it("withoutSongTitle deja el visualizador sin el título de la canción", () => {
+  const seen: unknown[] = [];
+  const titles: string[] = [];
+  const dispatch = withoutSongTitle()((a) => seen.push(a));
+  const made = { launchSongTitleAnim: (t: string) => titles.push(t), render: () => "dibuja" };
+  dispatch({ type: "GOT_BUTTERCHURN", butterchurn: { createVisualizer: (x: unknown) => { eq(x, "canvas", "los argumentos pasan tal cual"); return made; } } });
+  const got = seen[0] as { type: string; butterchurn: { createVisualizer: (x: unknown) => typeof made } };
+  eq(got.type, "GOT_BUTTERCHURN");
+  const visualizer = got.butterchurn.createVisualizer("canvas");
+  visualizer.launchSongTitleAnim("Baby's in Black");
+  eq(titles, [], "no se dibuja");
+  eq(visualizer.render(), "dibuja", "el resto sigue igual");
+  const other = { type: "PLAY" };
+  dispatch(other);
+  eq(seen[1], other, "las demás acciones pasan intactas");
 });
 
 it("latestOnly escribe de a una y solo la última de las que se juntaron", async () => {

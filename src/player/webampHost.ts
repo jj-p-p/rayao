@@ -9,6 +9,7 @@
 // they decided, fits it to the stage and reports changes so they can be saved.
 
 import type Webamp from "webamp/butterchurn";
+import { withoutSongTitle } from "./webampSync.ts";
 import type { WebampTrack } from "./library.ts";
 import type { PlaylistTrackLike } from "./queue/queue.ts";
 import {
@@ -84,6 +85,7 @@ export class WebampHost {
         enableMediaSession: true,
         enableDoubleSizeMode: opts.doubleSize,
         windowLayout: toWebampWindowLayout(opts.layout),
+        __customMiddlewares: [() => withoutSongTitle()],
       });
       webamp.onTrackDidChange((info) => {
         const change: TrackChange = { url: info ? info.url : null };

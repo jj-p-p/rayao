@@ -503,6 +503,10 @@ async function main() {
     await cdp.ev(`document.getElementById("__tall").remove()`);
     await sleep(100);
 
+    // ---------------------------------------------------------- no title over the visuals
+    const titleOff = await cdp.ev(`(async () => { const h = ${HOST}; return h.getStore().getState().milkdrop.butterchurn.createVisualizer.toString().includes("launchSongTitleAnim"); })()`);
+    check("Rayao intercepta el visualizador que crea Webamp", titleOff === true);
+
     // ---------------------------------------------------------- the queue plays what it shows
     const secondPlay = await cdp.ev(`(() => { const r = document.querySelectorAll('.library-list button[aria-label^="Reproducir "]')[1].getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
     await clickAt(secondPlay.x, secondPlay.y);
@@ -521,9 +525,10 @@ async function main() {
     const playingNow = await cdp.ev(`(async () => { const h = ${HOST}; delete h.playTrack; h.playTrack(${wanted.id}); const s = h.getStore().getState(); return { id: s.playlist.currentTrack, url: s.tracks[s.playlist.currentTrack]?.url }; })()`);
     check("Webamp pasa a esa pista y no a una de otro disco", playingNow.id === wanted.id && playingNow.url === wanted.url, JSON.stringify([wanted, playingNow]));
     await shot("06b-reproductor");
-    await cdp.ev(`(async () => { const h = ${HOST}; h.timeElapsed = window.__timeElapsed; h.stop(); return true; })()`);
+    // The test's audio cannot load and Webamp keeps skipping: with no tracks left, it settles.
+    await cdp.ev(`(async () => { const h = ${HOST}; h.timeElapsed = window.__timeElapsed; h.clearPlaylist(); h.stop(); return true; })()`);
     await dispatch({ type: "STOP" });
-    await sleep(200);
+    await sleep(500);
 
     // ---------------------------------------------------------- taskbar thumbnail buttons
     const spied = await cdp.ev(`(async () => { const h = ${HOST}; window.__calls = []; for (const m of ["previous", "next", "play", "pause"]) { h[m] = () => window.__calls.push(m); } return true; })()`);

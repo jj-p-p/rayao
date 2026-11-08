@@ -101,3 +101,7 @@ run_mutation "A: a piled-up layout write is lost" src/player/webampSync.ts \
         const next' "$PLAYER"
 run_mutation "A: a lyric line is centered past the end of the list" src/player/lrc.ts \
   'Math.max(0, Math.min(top, Math.max(0, contentHeight - viewHeight)))' 'Math.max(0, top)' "$PLAYER"
+run_mutation "A: the visualizer still draws the song title" src/player/webampSync.ts \
+  'visualizer.launchSongTitleAnim = () => {};' '' "$PLAYER"
+run_mutation "A: Webamp is created without the title filter" src/player/webampHost.ts \
+  '__customMiddlewares: [() => withoutSongTitle()],' '' "$E2E"
