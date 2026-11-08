@@ -545,8 +545,8 @@ mod win {
         }
 
         pub(super) fn add_buttons(&self, hwnd: Hwnd, buttons: &[ffi::ThumbButton; 3]) -> Result<(), String> {
-            // SAFETY: `object` is live and `buttons` holds the count passed. Explorer
-            // copies the data before returning. A bad `hwnd` is an E_INVALIDARG.
+            // SAFETY: `object` is live and `buttons` holds the count passed, for the
+            // whole call. The icons stay ours; the taskbar makes its own copies.
             check(unsafe { (self.vtbl().thumb_bar_add_buttons)(self.object.as_ptr(), hwnd, 3, buttons.as_ptr()) })
         }
 
@@ -1591,15 +1591,18 @@ mod win_tests {
     // ------------------------------------------------ the real system
 
     #[test]
-    fn the_real_taskbar_list_is_created_and_refuses_a_null_window() {
+    fn the_real_taskbar_list_is_created_and_survives_the_calls() {
         init_com();
         let list = TaskbarList::create().expect("the GUIDs resolve to a real ITaskbarList3 and HrInit works");
+        let hwnd = message_window();
         let icons = Icons::create(16).expect("icons");
         let buttons = thumb_buttons(&icons, false);
-        let err = list.add_buttons(null_mut(), &buttons).expect_err("a null window is not ours");
-        assert!(err.contains("0x80070057"), "E_INVALIDARG as documented, got {err}");
-        let err = list.update_buttons(null_mut(), &buttons).expect_err("a null window is not ours");
-        assert!(err.contains("0x80070057"), "E_INVALIDARG as documented, got {err}");
+        // Only that the slots can be called and the object released. The answers
+        // prove nothing: Explorer says S_OK even with no taskbar button (ADR-0015).
+        let _ = list.add_buttons(hwnd, &buttons);
+        let _ = list.update_buttons(hwnd, &buttons);
+        drop(list);
+        destroy(hwnd);
     }
 
     #[test]
