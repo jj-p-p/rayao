@@ -12,6 +12,7 @@ pub mod library;
 pub mod lyrics_cache;
 pub mod playlists;
 pub mod skins;
+pub mod taskbar;
 
 use library::{EmbeddedLyrics, LibraryIndex, ScanProgress};
 use lyrics_cache::LyricsCache;
@@ -960,6 +961,7 @@ pub fn run() {
             let _ = std::fs::create_dir_all(&state.library.covers_dir);
             let roots = current_roots(&state);
             sync_asset_roots(&handle, &state, &roots);
+            taskbar::install(&handle);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -996,6 +998,7 @@ pub fn run() {
             eq_import_file,
             playlist_write,
             playlist_read,
+            taskbar::taskbar_set_playing,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Rayao")
