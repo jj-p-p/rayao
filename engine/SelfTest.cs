@@ -441,6 +441,32 @@ namespace Rayao.Engine
                     catch (IOException ex) { return ex.Message.Contains("revertir") && ex.Message.Contains("Album.flac"); }
                 }));
 
+            Check("La configuración de split no genera un log de ripeo falso",
+                () =>
+                {
+                    // Today CUETools only honors this for a CD source, so no end-to-end check can
+                    // tell. The contract asks for the option anyway, so it is pinned here.
+                    var config = Commands.NewSplitConfig("%title%");
+                    return !config.createEACLOG && config.trackFilenameFormat == "%title%";
+                });
+
+            Check("HashPcm atiende stop entre búferes, sin decodificar lo que falta",
+                () => WithAlbum((cue, dir, pcm) =>
+                {
+                    int reads = 0;
+                    try
+                    {
+                        Commands.HashPcm(new[] { Path.Combine(dir, "Album.flac") }, Session.NewConfig(), n =>
+                        {
+                            reads++;
+                            Commands.Control("stop");
+                        });
+                        return Fail("ignoró stop");
+                    }
+                    catch (StopException) { return reads == 1 ? true : Fail("siguió leyendo: " + reads); }
+                    finally { Commands.ClearStopRequest(); }
+                }));
+
             Check("El progreso de split nunca retrocede ni pasa de 100",
                 () =>
                 {
@@ -599,7 +625,7 @@ namespace Rayao.Engine
                 {
                     File.WriteAllText(cue, File.ReadAllText(cue) + "  TRACK 04 AUDIO\r\n    INDEX 01 59:00:00\r\n", new System.Text.UTF8Encoding(true));
                     string message = RefusalLeavesAlbumIntact(cue, dir);
-                    return message != null && message.Contains("59:00") ? true : Fail(message);
+                    return message != null && message.Contains("no llega") && message.Contains("59:00") ? true : Fail(message);
                 }));
 
             Check("split niega un cue por pistas y una imagen que no existe",

@@ -752,7 +752,7 @@ namespace Rayao.Engine
                 if (namesProblem != null) throw new Exception(namesProblem);
                 RequireNoCollision(srcDir, names, albumFiles);
 
-                sheet.AlbumArt.Clear();
+                // With embedAlbumArt off, Open() loaded no art: this list decides what gets embedded.
                 if (embedCover) sheet.AlbumArt.AddRange(EmbeddedPictures(image, config));
 
                 // 2. Encode into the staging folder.
@@ -773,7 +773,7 @@ namespace Rayao.Engine
                 // 3. Tags before the identity check, so the check covers the final files.
                 progress.Report(75, "Escribiendo etiquetas...", force: true);
                 hooks?.beforeTagging?.Invoke(staging);
-                var plan = Tagger.PlanFor(sheet, config, image: false, embedCover: embedCover, embedLog: false, logText: null);
+                var plan = Tagger.PlanFor(sheet, config, image: false, embedCover: true, embedLog: false, logText: null);
                 var untagged = Tagger.WriteAll(plan);
                 if (untagged.Count > 0)
                     throw new IOException("No se pudieron etiquetar las pistas nuevas: " +
@@ -820,7 +820,7 @@ namespace Rayao.Engine
             }
         }
 
-        private static CUEConfig NewSplitConfig(string template)
+        internal static CUEConfig NewSplitConfig(string template)
         {
             var config = Session.NewConfig();
             config.trackFilenameFormat = template;
@@ -829,7 +829,7 @@ namespace Rayao.Engine
             config.embedLog = false;
             config.useHTOALengthThreshold = false; // a short pregap is audio too: keep it, in its own file
             config.extractAlbumArt = false; // folder.jpg stays where it is
-            config.embedAlbumArt = false;   // Tagger embeds the image's own pictures, untouched
+            config.embedAlbumArt = false;   // or Open() would load folder.jpg as the cover to embed
             SetFlacLevel(config, new RipRequest().flacLevel);
             return config;
         }

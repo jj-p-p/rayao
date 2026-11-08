@@ -54,6 +54,8 @@ run_mutation "split: fake rip log" engine/Commands.cs \
   'config.createEACLOG = false;    // don'"'"'t pretend the split' 'config.createEACLOG = true;    // don'"'"'t pretend the split' "$CS"
 run_mutation "split: album art extracted over folder.jpg" engine/Commands.cs \
   'config.extractAlbumArt = false;' 'config.extractAlbumArt = true;' "$CS"
+run_mutation "split: folder.jpg embedded as the cover" engine/Commands.cs \
+  'config.embedAlbumArt = false;' 'config.embedAlbumArt = true;' "$CS"
 run_mutation "split: cover embedded despite --no-cover" engine/Commands.cs \
   'if (embedCover) sheet.AlbumArt.AddRange' 'if (true) sheet.AlbumArt.AddRange' "$CS"
 run_mutation "split: cover lost" engine/Commands.cs \
