@@ -6,15 +6,11 @@ STATE="node src/state.test.ts >/dev/null 2>&1"
 E2E="node scripts/e2e/player-e2e.mjs >/dev/null 2>&1"
 
 echo "== Pista A: lógica pura de ventanas y controles"
-run_mutation "A: doubled size applies to every window" src/player/webampLayout.ts \
-  'const factor = canDouble(id) ? scale : 1;' 'const factor = scale;' "$PLAYER"
 run_mutation "A: shaded windows keep their full height" src/player/webampLayout.ts \
-  '(w.shade ? SHADE_HEIGHT : WINDOW_HEIGHT + w.size[1] * SEGMENT_HEIGHT)' '(WINDOW_HEIGHT + w.size[1] * SEGMENT_HEIGHT)' "$PLAYER"
+  'height: w.shade ? SHADE_HEIGHT : WINDOW_HEIGHT + w.size[1] * SEGMENT_HEIGHT,' 'height: WINDOW_HEIGHT + w.size[1] * SEGMENT_HEIGHT,' "$PLAYER"
 run_mutation "A: closed windows push the group" src/player/webampLayout.ts \
   '    if (!w.open) continue;
-    const size = windowPixelSize(id, w, scale);
-    box = box' '    const size = windowPixelSize(id, w, scale);
-    box = box' "$PLAYER"
+    const size = windowSize(w);' '    const size = windowSize(w);' "$PLAYER"
 run_mutation "A: fitting never moves the group as one" src/player/webampLayout.ts \
   'const groupFits = box.right - box.left <= stage.width && box.bottom - box.top <= stage.height;' 'const groupFits = false;' "$PLAYER"
 run_mutation "A: group shift ignores the bottom edge" src/player/webampLayout.ts \
@@ -28,13 +24,11 @@ run_mutation "A: clamp lets a window fall off the bottom edge" src/player/webamp
 run_mutation "A: a window larger than the stage gets a negative position" src/player/webampLayout.ts \
   'return Math.min(Math.max(value, min), Math.max(min, max));' 'return Math.min(Math.max(value, min), max);' "$PLAYER"
 run_mutation "A: moved windows are not brought back" src/player/webampLayout.ts \
-  'windows[id] = { ...w, ...clampInto(w, windowPixelSize(id, w, layout.scale), stage) };' 'windows[id] = { ...w };' "$PLAYER"
-run_mutation "A: rescale does not push what is below" src/player/webampLayout.ts \
-  'y: windows[id].y + (w.y >= g.y + before.height ? dy : 0),' 'y: windows[id].y,' "$PLAYER"
-run_mutation "A: rescale pushes windows that are not beside" src/player/webampLayout.ts \
-  'x: windows[id].x + (w.x >= g.x + before.width && beside ? dx : 0),' 'x: windows[id].x + dx,' "$PLAYER"
+  'windows[id] = { ...w, ...clampInto(w, windowSize(w), stage) };' 'windows[id] = { ...w };' "$PLAYER"
+run_mutation "scale: changing it does nothing" src/player/webampLayout.ts \
+  'return { ...layout, scale };' 'return layout;' "$PLAYER"
 run_mutation "A: layout accepts any scale" src/player/webampLayout.ts \
-  'if (r.scale !== 1 && r.scale !== 2) return null;' '' "$PLAYER"
+  'if (!isScale(r.scale)) return null;' '' "$PLAYER"
 run_mutation "A: layout accepts missing windows" src/player/webampLayout.ts \
   'if (!w || !isCoordinate(w.x) || !isCoordinate(w.y)) return null;' 'if (!w) continue;' "$PLAYER"
 run_mutation "A: layout accepts absurd coordinates" src/player/webampLayout.ts \
@@ -160,10 +154,10 @@ run_mutation "milk: the DC bin counts as sound" $R \
   'for (let i = 1; i < db.length; i++) {' 'for (let i = 0; i < db.length; i++) {' "$PLAYER"
 run_mutation "milk: a preset can repeat" $R \
   'if (current !== null) recent.add(current);' '' "$PLAYER"
-run_mutation "milk: recent presets are not avoided" $R \
-  'const recent = new Set(history.slice(-RECENT));' 'const recent = new Set<number>();' "$PLAYER"
-run_mutation "milk: the whole history counts as recent" $R \
-  'history.slice(-RECENT)' 'history' "$PLAYER"
+run_mutation "milk: recent presets are not avoided" src/player/milkdropRhythm.ts \
+  'const recent = new Set(history.slice(-Math.min(RECENT, Math.floor(count / 2))));' 'const recent = new Set<number>();' "$PLAYER"
+run_mutation "milk: the whole history counts as recent" src/player/milkdropRhythm.ts \
+  'history.slice(-Math.min(RECENT, Math.floor(count / 2)))' 'history' "$PLAYER"
 run_mutation "milk: order does not wrap" $R \
   ': (current + 1) % count' ': current + 1' "$PLAYER"
 D=src/player/milkdropDirector.ts
@@ -202,7 +196,7 @@ run_mutation "milk: a lazy preset is not resolved" $D \
 run_mutation "milk: Webamp's timer stays on" src/player/webampHost.ts \
   '__initialState: { milkdrop: { cycling: false } },' '' "$E2E"
 run_mutation "milk: the director is not wired into Webamp" src/player/webampHost.ts \
-  '__customMiddlewares: [this.director.middleware],' '' "$E2E"
+  '__customMiddlewares: [this.director.middleware, this.scaleButton],' '__customMiddlewares: [this.scaleButton],' "$E2E"
 run_mutation "scale: a size is not applied" src/player/webampHost.ts \
   'this.host.style.zoom = String(this.desired.scale);' '' "$E2E"
 run_mutation "scale: the window outruns the pointer" src/player/webampHost.ts \

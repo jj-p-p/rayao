@@ -295,9 +295,9 @@ run_mutation "player settings accept a default skin with a path separator" src/s
   'defaultSkin: (v) => v === null || (typeof v === "string" && v.trim() !== ""),' "$PLAYER"
 
 run_mutation "defaultLayout ignores the scale" src/player/webampLayout.ts \
-  'const column = WINDOW_WIDTH * scale;' 'const column = WINDOW_WIDTH;' "$PLAYER"
+  'const pad = STAGE_PAD / scale;' 'const pad = STAGE_PAD;' "$PLAYER"
 run_mutation "defaultLayout places Milkdrop over the main window" src/player/webampLayout.ts \
-  'milkdrop: { x: STAGE_PAD + column, y: STAGE_PAD,' 'milkdrop: { x: STAGE_PAD, y: STAGE_PAD,' "$PLAYER"
+  'milkdrop: { x: pad + WINDOW_WIDTH, y: pad,' 'milkdrop: { x: pad, y: pad,' "$PLAYER"
 run_mutation "clampVolume does not clamp the top" src/player/webampHost.ts \
   'return Math.min(100, Math.max(0, Math.round(n)));' 'return Math.max(0, Math.round(n));' "$PLAYER"
 run_mutation "clampVolume passes NaN through" src/player/webampHost.ts \
