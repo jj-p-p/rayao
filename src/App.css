@@ -1271,54 +1271,6 @@ details.adv summary {
   color: var(--ink-3);
 }
 
-.album-tracks {
-  border-top: 1px solid var(--line);
-  padding-top: 0.5rem;
-  max-height: 40%;
-  overflow: auto;
-}
-
-.album-tracks h4 {
-  margin: 0 0 0.35rem;
-  font-size: 0.85rem;
-}
-
-.album-tracks ol {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-
-.album-tracks li button {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  border: 0;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  padding: 0.3rem 0.4rem;
-  border-radius: var(--radius-s);
-  cursor: pointer;
-  text-align: left;
-}
-
-.album-tracks li button:hover {
-  background: var(--card-2);
-}
-
-.album-tracks li.playing button {
-  color: var(--accent);
-  font-weight: 600;
-}
-
-.album-tracks .num {
-  width: 1.6rem;
-  color: var(--ink-3);
-  text-align: right;
-}
-
 .stage-wrap {
   display: flex;
   flex-direction: column;

@@ -13,6 +13,8 @@ import { browserHttp, LyricsResolver, realClock } from "./lyrics.ts";
 import { clampVolume, webampHost } from "./webampHost.ts";
 import { defaultLayout, rescaleLayout } from "./webampLayout.ts";
 import { flushLayout, loadLayout, saveLayout } from "./layoutStore.ts";
+import { flushSession, loadSession, saveSession, SESSION_SAVE_MS } from "./sessionStore.ts";
+import { captureSession, restorable } from "./session.ts";
 import { reconcileVolume, scaleFromDoubled, type VolumeState } from "./webampSync.ts";
 import { Menu } from "../components/Menu.tsx";
 import { Transport } from "./Transport.tsx";
@@ -46,6 +48,7 @@ export function PlayerView({ visible, settings, pendingFolder, onPendingHandled,
   // The backend owns the library roots (library.json); this is only a mirror for the pane.
   const [roots, setRoots] = useState<string[]>([]);
   const [selectedAlbumId, setSelectedAlbumId] = useState<string | null>(null);
+  const [sessionReady, setSessionReady] = useState(false);
   const [current, setCurrent] = useState<Track | null>(null);
   const [mounted, setMounted] = useState(webampHost.ready);
   const [milkdrop, setMilkdrop] = useState(webampHost.isMilkdropOpen());
@@ -347,11 +350,8 @@ export function PlayerView({ visible, settings, pendingFolder, onPendingHandled,
   );
   useShortcuts(visible && mounted, onShortcut);
 
-  const playAlbum = useCallback((album: Album, from?: Track) => {
-    const tracks = sortTracks(album.tracks);
-    const start = from ? Math.max(0, tracks.findIndex((t) => t.path === from.path)) : 0;
-    const ordered = [...tracks.slice(start), ...tracks.slice(0, start)];
-    webampHost.setTracksToPlay(toWebampTracks(ordered, convertFileSrc, album.coverPath, album.coverVersion));
+  const playAlbum = useCallback((album: Album) => {
+    webampHost.setTracksToPlay(toWebampTracks(sortTracks(album.tracks), convertFileSrc, album.coverPath, album.coverVersion));
     setSelectedAlbumId(album.id);
   }, []);
 
@@ -393,7 +393,70 @@ export function PlayerView({ visible, settings, pendingFolder, onPendingHandled,
     setSkinLabel(null);
   }, []);
 
-  // The default skin chosen in the gallery is applied once, when Webamp is ready.
+  // What was playing comes back once, paused, as soon as the library can name its files.
+  const sessionRestored = useRef(false);
+  useEffect(() => {
+    if (!mounted || !index || sessionRestored.current) return;
+    sessionRestored.current = true;
+    (async () => {
+      const saved = await loadSession();
+      // "Escuchar ahora" from a rip, or a click while this was loading, goes first.
+      if (saved && !pendingFolder && webampHost.playlist().length === 0) {
+        const albumOf = new Map<string, Album>();
+        const byPath = new Map<string, Track>();
+        for (const a of index.albums) for (const t of a.tracks) {
+          byPath.set(t.path, t);
+          albumOf.set(t.path, a);
+        }
+        const back = restorable(saved, (path) => byPath.get(path));
+        if (back) {
+          const tracks = back.tracks.flatMap((t) => {
+            const album = albumOf.get(t.path);
+            return toWebampTracks([t], convertFileSrc, album?.coverPath ?? null, album?.coverVersion);
+          });
+          webampHost.restoreQueue(tracks, back.current, back.seconds);
+          setCurrent(back.tracks[back.current]);
+          const album = albumOf.get(back.tracks[back.current].path);
+          if (album) setSelectedAlbumId(album.id);
+        }
+      }
+      // Only now: saving earlier would overwrite what was just about to come back.
+      setSessionReady(true);
+    })();
+    // Una sola vez por montaje.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mounted, index]);
+
+  useEffect(() => {
+    if (!mounted || !sessionReady) return;
+    const pathOf = (url: string) => trackForUrl(indexRef.current, url, convertFileSrc)?.path ?? null;
+    const capture = () => captureSession(webampHost.playlist(), webampHost.currentTrackId(), webampHost.timeElapsed(), pathOf);
+    let lastShape = "";
+    const onChange = () => {
+      const ids = webampHost.playlist().map((t) => t.id);
+      const shape = ids.join(",") + "|" + webampHost.currentTrackId();
+      if (shape === lastShape) return;
+      lastShape = shape;
+      saveSession(capture());
+    };
+    onChange();
+    const off = webampHost.subscribe(onChange);
+    const timer = window.setInterval(() => {
+      if (webampHost.status() === "PLAYING") saveSession(capture());
+    }, SESSION_SAVE_MS);
+    const flush = () => {
+      saveSession(capture());
+      flushSession();
+    };
+    window.addEventListener("beforeunload", flush);
+    return () => {
+      off();
+      window.clearInterval(timer);
+      window.removeEventListener("beforeunload", flush);
+    };
+  }, [mounted, sessionReady]);
+
+  // The skin in use comes back once, when Webamp is ready.
   const defaultApplied = useRef(false);
   useEffect(() => {
     if (!mounted || defaultApplied.current) return;
@@ -405,7 +468,7 @@ export function PlayerView({ visible, settings, pendingFolder, onPendingHandled,
         const bytes = await skinsApi.read(file);
         await applySkinBytes(bytes, file.replace(/\.wsz$/i, ""));
       } catch (err) {
-        setError("No se pudo aplicar la skin por defecto: " + (err instanceof Error ? err.message : String(err)));
+        setError("No se pudo volver a aplicar la skin: " + (err instanceof Error ? err.message : String(err)));
       }
     })();
   }, [mounted, settings.defaultSkin, applySkinBytes]);
@@ -423,13 +486,10 @@ export function PlayerView({ visible, settings, pendingFolder, onPendingHandled,
         progress={progress}
         roots={roots}
         selectedAlbumId={selectedAlbumId}
-        currentTrackPath={current?.path ?? null}
         onScan={() => scan()}
         onRootsChange={changeRoots}
         onPlayAlbum={(a) => playAlbum(a)}
         onQueueAlbum={queueAlbum}
-        onPlayTrack={(a, t) => playAlbum(a, t)}
-        onSelectAlbum={(a) => setSelectedAlbumId(a?.id ?? null)}
         onAlbumContextMenu={(album, at) => albumManager.current?.openMenu(album, at)}
       />
       <AlbumManager

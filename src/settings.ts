@@ -32,7 +32,7 @@ export interface Settings {
   milkdropOnStart: boolean;
   useLrclib: boolean;
   webampScale: 1 | 2;
-  /** Installed skin file applied when the player mounts; null = Webamp's classic skin. */
+  /** The installed skin in use, applied again when the player mounts; null = Webamp's classic skin. */
   defaultSkin: string | null;
   /** Playback volume, 0..100. */
   volume: number;

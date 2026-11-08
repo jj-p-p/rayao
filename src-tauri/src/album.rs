@@ -19,6 +19,8 @@ use std::sync::{Arc, Mutex};
 
 /// Largest window layout accepted from the UI.
 pub const MAX_LAYOUT_BYTES: usize = 64 * 1024;
+/// Largest saved session: tens of thousands of paths.
+pub const MAX_SESSION_BYTES: usize = 4 * 1024 * 1024;
 /// A cue sheet is a few kilobytes; anything past this is not one.
 const MAX_CUE_BYTES: u64 = 1024 * 1024;
 /// The latest image received from the UI, waiting for `album_apply_edit`.
@@ -788,7 +790,7 @@ pub fn split_paths(ctx: &AlbumCtx, cue_path: &str) -> Result<(PathBuf, PathBuf),
 // ------------------------------------------------------------ window layout
 
 /// Temporary file plus rename: a crash leaves the old file or the new one.
-fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
+pub(crate) fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let dir = path.parent().unwrap_or(Path::new("."));
     std::fs::create_dir_all(dir)?;
     let (temp, mut file) = TempFile::create_in(dir)?;
@@ -804,6 +806,15 @@ fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
 pub fn layout_load(path: &Path) -> Option<serde_json::Value> {
     let text = std::fs::read_to_string(path).ok()?;
     serde_json::from_str(&text).ok()
+}
+
+/// `player_session_set`: the same safety as the layout, with room for a long queue.
+pub fn session_save(path: &Path, session: &serde_json::Value) -> Result<(), String> {
+    let text = serde_json::to_vec(session).map_err(|e| e.to_string())?;
+    if text.len() > MAX_SESSION_BYTES {
+        return Err("La sesión del reproductor supera el máximo de 4 MiB.".to_string());
+    }
+    atomic_write(path, &text).map_err(|e| format!("No se pudo guardar la sesión: {e}"))
 }
 
 /// `player_layout_set`.
@@ -1917,6 +1928,18 @@ mod tests {
         assert_eq!(names_in(path.parent().unwrap()), vec!["player-layout.json"], "no temporary file remains");
         std::fs::write(&path, "{not json").unwrap();
         assert_eq!(layout_load(&path), None, "invalid JSON");
+    }
+
+    #[test]
+    fn a_session_round_trips_and_one_over_the_limit_leaves_the_old_one() {
+        let lib = Lib::new();
+        let path = lib.base.join("config").join("player-session.json");
+        let old = serde_json::json!({ "version": 1, "paths": ["C:\\a.flac"] });
+        session_save(&path, &old).unwrap();
+        assert_eq!(layout_load(&path), Some(old.clone()));
+        let huge = serde_json::Value::String("x".repeat(MAX_SESSION_BYTES));
+        assert!(session_save(&path, &huge).is_err());
+        assert_eq!(layout_load(&path), Some(old));
     }
 
     #[test]

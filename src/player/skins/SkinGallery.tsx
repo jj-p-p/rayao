@@ -120,7 +120,10 @@ export function SkinGallery({ open: isOpen, onClose, onApply, onApplyDefault, de
       const info = await skinsApi.save(skin.name, skin.md5, bytes);
       setCard(skin.md5, { status: "done", message: "Instalada" });
       await refreshInstalled();
-      if (apply) await onApply(bytes, info.name);
+      if (apply) {
+        await onApply(bytes, info.name);
+        onDefaultSkin(info.file);
+      }
     } catch (err) {
       setCard(skin.md5, { status: "error", message: errorText(err) });
     }
@@ -134,6 +137,7 @@ export function SkinGallery({ open: isOpen, onClose, onApply, onApplyDefault, de
     try {
       const bytes = await skinsApi.read(skin.file);
       await onApply(bytes, skin.name);
+      onDefaultSkin(skin.file);
     } catch (err) {
       setError("No se pudo aplicar la skin: " + errorText(err));
     } finally {
@@ -255,15 +259,12 @@ export function SkinGallery({ open: isOpen, onClose, onApply, onApplyDefault, de
                         </div>
                         <div className="small dim">
                           {s.source === "museum" ? "Museo" : "Importada"} · {formatSize(s.sizeBytes)}
-                          {defaultSkin === s.file ? " · por defecto" : ""}
+                          {defaultSkin === s.file ? " · en uso" : ""}
                         </div>
                       </div>
                       <div className="row">
                         <button className="btn primary small" onClick={() => apply(s)} disabled={busyFile === s.file}>
                           <Icon name={busyFile === s.file ? "spinner" : "check"} size={14} className={busyFile === s.file ? "spin" : undefined} /> Aplicar
-                        </button>
-                        <button className="btn small ghost" onClick={() => onDefaultSkin(defaultSkin === s.file ? null : s.file)} aria-pressed={defaultSkin === s.file} title="Usar al abrir el reproductor">
-                          <Icon name="headphones" size={14} /> {defaultSkin === s.file ? "Predeterminada" : "Por defecto"}
                         </button>
                         <button className={"btn small " + (confirmTrash === s.file ? "danger" : "ghost")} onClick={() => trashSkin(s)} onBlur={() => setConfirmTrash(null)}>
                           <Icon name="x" size={14} /> {confirmTrash === s.file ? "Confirmar" : "Quitar"}

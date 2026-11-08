@@ -105,3 +105,31 @@ run_mutation "A: the visualizer still draws the song title" src/player/webampSyn
   'visualizer.launchSongTitleAnim = () => {};' '' "$PLAYER"
 run_mutation "A: Webamp is created without the title filter" src/player/webampHost.ts \
   '__customMiddlewares: [() => withoutSongTitle()],' '' "$E2E"
+run_mutation "session: the current track is not kept" src/player/session.ts \
+  'if (t.id === currentId) current = paths.length;' '' "$PLAYER"
+run_mutation "session: a track without a name shifts the current one" src/player/session.ts \
+  'if (path === null) continue;' '' "$PLAYER"
+run_mutation "session: a bad file is taken for a session" src/player/session.ts \
+  'if (r.version !== 1 || !Array.isArray(r.paths) || !r.paths.every((p) => typeof p === "string")) return null;' '' "$PLAYER"
+run_mutation "session: a current index out of range is kept" src/player/session.ts \
+  'current >= 0 && current < r.paths.length ? current : -1' 'current' "$PLAYER"
+run_mutation "session: a track that almost ended resumes at the end" src/player/session.ts \
+  'session.seconds < track.durationSeconds - END_MARGIN_SECONDS ? session.seconds : 0' 'session.seconds' "$PLAYER"
+run_mutation "session: a missing current track keeps the position" src/player/session.ts \
+  'if (i === session.current) seconds =' 'seconds =' "$PLAYER"
+run_mutation "session: it does not come back" src/player/PlayerView.tsx \
+  'webampHost.restoreQueue(tracks, back.current, back.seconds);' '' "$E2E"
+run_mutation "session: it starts playing by itself" src/player/webampHost.ts \
+  'this.dispatch({ type: "BUFFER_TRACK", id });' 'this.dispatch({ type: "PLAY_TRACK", id });' "$E2E"
+run_mutation "library: a click does not play the disc" src/player/LibraryPane.tsx \
+  'onClick={() => props.onPlayAlbum(a)} aria-label={"Reproducir " + a.title}' 'aria-label={"Reproducir " + a.title}' "$E2E"
+run_mutation "wheel: the direction is inverted" src/player/webampSync.ts \
+  'value + (deltaY < 0 ? step : -step)' 'value + (deltaY < 0 ? -step : step)' "$PLAYER"
+run_mutation "wheel: a horizontal gesture moves the value" src/player/webampSync.ts \
+  'if (deltaY === 0) return value;' '' "$PLAYER"
+run_mutation "wheel: the value can leave its range" src/player/webampSync.ts \
+  'Math.min(max, Math.max(0, value + (deltaY < 0 ? step : -step)))' 'value + (deltaY < 0 ? step : -step)' "$PLAYER"
+run_mutation "wheel: the volume slider ignores it" src/player/Transport.tsx \
+  'volumeEl?.addEventListener("wheel", onVolumeWheel, { passive: false });' '' "$E2E"
+run_mutation "wheel: the progress bar ignores it" src/player/Transport.tsx \
+  'seekEl?.addEventListener("wheel", onSeekWheel, { passive: false });' '' "$E2E"

@@ -82,6 +82,8 @@ const MOCK = `(() => {
     library_get: () => index,
     library_roots_get: () => ["C:\\\\M"],
     eq_profiles_get: () => ({ byAlbum: {}, presets: {}, global: null }),
+    player_session_get: () => read("session", null),
+    player_session_set: (a) => { localStorage.setItem("session", JSON.stringify(a.session)); return null; },
     player_layout_get: () => read("layout", null),
     player_layout_set: (a) => { localStorage.setItem("layout", JSON.stringify(a.layout)); window.__layoutWrites = (window.__layoutWrites || 0) + 1; return null; },
     frontend_log: (a) => { (window.__log = window.__log || []).push(a.entry); return null; },
@@ -551,6 +553,44 @@ async function main() {
     await cdp.ev(`window.__calls = []; window.__emit("rayao://taskbar", { action: "toggle" })`);
     await sleep(100);
     check("detenido, el botón central reproduce", same(await cdp.ev(`window.__calls`), ["play"]), JSON.stringify(await cdp.ev(`window.__calls`)));
+
+    // ---------------------------------------------------------- the wheel on the sliders
+    const wheelAt = async (selector, deltaY) => {
+      const c = await center(selector);
+      await cdp.send("Input.dispatchMouseEvent", { type: "mouseWheel", x: c.x, y: c.y, deltaX: 0, deltaY });
+      await sleep(150);
+    };
+    const shownVolume = () => cdp.ev(`Number(document.querySelector(".volume-range").value)`);
+    const volumeBefore = await shownVolume();
+    await wheelAt(".volume-range", -100);
+    check("la rueda hacia arriba sube el volumen", (await shownVolume()) === Math.min(100, volumeBefore + 5), String(await shownVolume()));
+    await wheelAt(".volume-range", 100);
+    await wheelAt(".volume-range", 100);
+    check("la rueda hacia abajo lo baja", (await shownVolume()) === Math.min(100, volumeBefore + 5) - 10, String(await shownVolume()));
+    check("y Winamp lo sigue", (await cdp.ev(`(async () => (${HOST}).getStore().getState().media.volume)()`)) === (await shownVolume()));
+    await cdp.ev(`(async () => { const h = ${HOST}; window.__seeks = []; window.__seekTo = h.seekTo; h.seekTo = (s) => window.__seeks.push(s); return true; })()`);
+
+    // ---------------------------------------------------------- a click plays the disc
+    const firstRow = await center(".album-row .album-main");
+    await clickAt(firstRow.x, firstRow.y);
+    await sleep(400);
+    await wheelAt(".transport .seek", -100);
+    const seeks = await cdp.ev(`(async () => { const h = ${HOST}; delete h.seekTo; return window.__seeks; })()`);
+    check("la rueda sobre la barra adelanta 5 segundos", seeks.length === 1 && Math.abs(seeks[0] - 5) < 2, JSON.stringify(seeks));
+    check("un clic en un disco lo reproduce", (await cdp.ev(`(async () => (${HOST}).playlist().length)()`)) > 0);
+    check("y no abre ninguna lista de pistas", await cdp.ev(`document.querySelector(".album-tracks") === null`));
+    check("el disco que suena queda marcado", await cdp.ev(`document.querySelector(".album-row.selected") !== null`));
+
+    // ---------------------------------------------------------- what was playing comes back
+    const before = await cdp.ev(`(async () => { const h = ${HOST}; h.setTrackOrder; const p = h.playlist(); const id = p[2].id; h.getStore().dispatch({ type: "BUFFER_TRACK", id }); return { urls: p.map((t) => t.url), url: p[2].url }; })()`);
+    await sleep(800);
+    await load();
+    await until("la cola de la sesión", () => cdp.ev(`(async () => (${HOST}).playlist().length > 0)()`), 8000);
+    const after = await cdp.ev(`(async () => { const h = ${HOST}; const s = h.getStore().getState(); return { urls: h.playlist().map((t) => t.url), status: s.media.status }; })()`);
+    check("al reiniciar vuelve la misma cola", same(after.urls, before.urls), JSON.stringify([after.urls.length, before.urls.length]));
+    check("y no empieza a sonar sola", after.status !== "PLAYING", after.status);
+    await cdp.ev(`(async () => { const h = ${HOST}; h.clearPlaylist(); h.stop(); return true; })()`);
+    await sleep(500);
 
     // ---------------------------------------------------------- right click on an album
     await cdp.ev(`document.querySelector(".library-list").scrollTop = 0`);

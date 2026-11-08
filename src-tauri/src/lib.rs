@@ -14,6 +14,7 @@ pub mod lyrics_cache;
 pub mod playlists;
 pub mod skins;
 pub mod taskbar;
+pub mod window_state;
 
 use library::{EmbeddedLyrics, LibraryIndex, ScanProgress};
 use lyrics_cache::LyricsCache;
@@ -82,6 +83,8 @@ pub struct LibraryPaths {
     staged_dir: PathBuf,
     /// `<app config>/player-layout.json`: the Winamp windows.
     layout_file: PathBuf,
+    /// `<app config>/player-session.json`: what was playing.
+    session_file: PathBuf,
 }
 
 pub const LIBRARY_PROGRESS_EVENT: &str = "rayao://library-progress";
@@ -802,6 +805,17 @@ async fn player_layout_set(state: State<'_, AppState>, layout: serde_json::Value
     album_blocking(move || album::layout_save(&path, &layout)).await
 }
 
+#[tauri::command]
+fn player_session_get(state: State<AppState>) -> Option<serde_json::Value> {
+    album::layout_load(&state.library.session_file)
+}
+
+#[tauri::command]
+async fn player_session_set(state: State<'_, AppState>, session: serde_json::Value) -> Result<()> {
+    let path = state.library.session_file.clone();
+    album_blocking(move || album::session_save(&path, &session)).await
+}
+
 fn album_ctx(state: &AppState) -> album::AlbumCtx {
     album::AlbumCtx {
         roots: current_roots(state),
@@ -1028,6 +1042,37 @@ fn rip_control(state: State<AppState>, command: String) -> Result<()> {
 
 // ------------------------------------------------------------ app
 
+/// The last size and place of the main window, kept up to date by its events.
+struct WindowMemory {
+    file: PathBuf,
+    last: Mutex<Option<window_state::SavedWindow>>,
+}
+
+/// Puts the window where it was and only then shows it, so it does not jump on screen.
+fn restore_main_window(app: &tauri::App, file: PathBuf) {
+    let saved = window_state::load(&file);
+    app.manage(WindowMemory { file, last: Mutex::new(saved) });
+    let Some(window) = app.get_webview_window("main") else { return };
+    if let Some(saved) = saved {
+        let monitors: Vec<window_state::Area> = window
+            .available_monitors()
+            .unwrap_or_default()
+            .iter()
+            .map(|m| window_state::Area { x: m.position().x, y: m.position().y, width: m.size().width, height: m.size().height })
+            .collect();
+        if let Some(place) = window_state::placement(&saved, &monitors, (960, 640)) {
+            let _ = window.set_size(tauri::PhysicalSize::new(place.width, place.height));
+            if let Some((x, y)) = place.position {
+                let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
+            }
+            if place.maximized {
+                let _ = window.maximize();
+            }
+        }
+    }
+    let _ = window.show();
+}
+
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
@@ -1037,6 +1082,31 @@ pub fn run() {
                 let _ = w.set_focus();
             }
         }))
+        .on_window_event(|window, event| {
+            use tauri::WindowEvent::{CloseRequested, Moved, Resized};
+            if window.label() != "main" || !matches!(event, CloseRequested { .. } | Moved(_) | Resized(_)) {
+                return;
+            }
+            let (Ok(position), Ok(size)) = (window.outer_position(), window.inner_size()) else { return };
+            let now = window_state::SavedWindow {
+                x: position.x,
+                y: position.y,
+                width: size.width,
+                height: size.height,
+                maximized: window.is_maximized().unwrap_or(false),
+            };
+            let minimized = window.is_minimized().unwrap_or(false);
+            let state = window.state::<WindowMemory>();
+            let mut last = state.last.lock().unwrap_or_else(|e| e.into_inner());
+            *last = window_state::remember(*last, now, minimized);
+            if matches!(event, CloseRequested { .. }) {
+                if let Some(saved) = *last {
+                    if let Err(e) = window_state::save(&state.file, &saved) {
+                        eprintln!("No se pudo guardar el tamaño de la ventana: {e}");
+                    }
+                }
+            }
+        })
         .setup(|app| {
             let handle = app.handle().clone();
             let engine_dir = resolve_engine_dir(&handle);
@@ -1060,6 +1130,7 @@ pub fn run() {
                 lyrics_file: data_dir.join("lyrics-cache.json"),
                 staged_dir: data_dir.join("covers-staged"),
                 layout_file: config_dir.join("player-layout.json"),
+                session_file: config_dir.join("player-session.json"),
             };
             let lyrics = Mutex::new(LyricsCache::load(&library.lyrics_file));
             app.manage(AppState {
@@ -1081,6 +1152,7 @@ pub fn run() {
             let roots = current_roots(&state);
             sync_asset_roots(&handle, &state, &roots);
             taskbar::install(&handle);
+            restore_main_window(app, config_dir.join("window-state.json"));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -1120,6 +1192,8 @@ pub fn run() {
             taskbar::taskbar_set_playing,
             player_layout_get,
             player_layout_set,
+            player_session_get,
+            player_session_set,
             album_inspect,
             album_cover_stage,
             album_apply_edit,

@@ -68,3 +68,12 @@ export function withoutSongTitle() {
     return next({ ...a, butterchurn });
   };
 }
+
+export const WHEEL_VOLUME_STEP = 5;
+export const WHEEL_SEEK_SECONDS = 5;
+
+/** The value after one notch of the wheel: up raises it, and it stays within 0..max. */
+export function wheelStep(value: number, deltaY: number, step: number, max: number): number {
+  if (deltaY === 0) return value;
+  return Math.min(max, Math.max(0, value + (deltaY < 0 ? step : -step)));
+}

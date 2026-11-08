@@ -338,6 +338,31 @@ export class WebampHost {
     this.webamp?.appendTracks(tracks);
   }
 
+  /** The queue of the last session, on `current` and paused at `seconds`. */
+  restoreQueue(tracks: WebampTrack[], current: number, seconds: number) {
+    this.appendTracks(tracks);
+    const id = this.playlist()[current]?.id;
+    if (id === undefined) return;
+    this.dispatch({ type: "BUFFER_TRACK", id });
+    if (seconds <= 0) return;
+    // The position only means something once the file is loaded and its length known.
+    const off = this.subscribe(() => {
+      if (this.currentTrackId() !== id) {
+        off();
+        return;
+      }
+      if (this.loadedLength() > 0) {
+        off();
+        this.seekTo(seconds);
+      }
+    });
+  }
+
+  private loadedLength(): number {
+    const state = this.state() as { media?: { length?: number | null } } | null;
+    return state?.media?.length ?? 0;
+  }
+
   play() {
     this.webamp?.play();
   }

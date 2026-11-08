@@ -9,7 +9,8 @@ import { activeLineIndex, formatLrc, parseLrc, centeredScrollTop } from "./lrc.t
 import { cacheKey, LyricsResolver, nextDelayMs, parseCacheEntry, pickSearchHit, CACHE_TTL_MS, ERROR_TTL_MS, type Backend, type Http, type Clock, type LrclibHit } from "./lyrics.ts";
 import { clampVolume, skinBlob } from "./webampHost.ts";
 import { captureLayout, clampMoved, defaultLayout, fitToStage, parseLayout, positionsOf, rescaleLayout, sameLayout, toWebampWindowLayout, windowPixelSize, type PlayerLayout, type WebampWindowsState } from "./webampLayout.ts";
-import { latestOnly, reconcileVolume, scaleFromDoubled, withoutSongTitle } from "./webampSync.ts";
+import { captureSession, parseSession, restorable } from "./session.ts";
+import { latestOnly, reconcileVolume, scaleFromDoubled, wheelStep, withoutSongTitle } from "./webampSync.ts";
 import { clampMenuPosition, nextEnabledIndex } from "../components/menuLogic.ts";
 import { fileNameFromUrl, fromPlaylist, moveId, pathFromAssetUrl, removeIds, totalDuration } from "./queue/queue.ts";
 import { dirOf, isAbsolutePath, parseM3u, resolveEntryPath, serializeM3u } from "./queue/m3u.ts";
@@ -951,6 +952,54 @@ it("withoutSongTitle deja el visualizador sin el título de la canción", () => 
   const other = { type: "PLAY" };
   dispatch(other);
   eq(seen[1], other, "las demás acciones pasan intactas");
+});
+
+it("captureSession guarda la cola y la pista actual; lo que no se puede nombrar no cuenta", () => {
+  const list = [{ id: 7, url: "u1" }, { id: 8, url: "x" }, { id: 9, url: "u3" }];
+  const pathOf = (u: string) => (u === "x" ? null : "C:\\" + u);
+  eq(captureSession(list, 9, 42.5, pathOf), { version: 1, paths: ["C:\\u1", "C:\\u3"], current: 1, seconds: 42.5 });
+  eq(captureSession(list, null, 42.5, pathOf).current, -1);
+  eq(captureSession(list, null, 42.5, pathOf).seconds, 0, "sin pista actual no hay posición");
+  eq(captureSession(list, 8, 42.5, pathOf).current, -1, "la actual es la que no se puede nombrar");
+  eq(captureSession(list, 7, Number.NaN, pathOf).seconds, 0);
+  eq(captureSession([], null, 0, pathOf).paths, []);
+});
+
+it("parseSession rechaza lo que no es una sesión y corrige lo dudoso", () => {
+  const good = { version: 1, paths: ["a", "b"], current: 1, seconds: 3 };
+  eq(parseSession(good), good);
+  for (const bad of [null, 1, {}, { version: 2, paths: [] }, { version: 1 }, { version: 1, paths: [1] }]) eq(parseSession(bad), null);
+  eq(parseSession({ ...good, current: 9 })!.current, -1, "fuera de rango");
+  eq(parseSession({ ...good, current: 0.5 })!.current, -1);
+  eq(parseSession({ ...good, seconds: -1 })!.seconds, 0);
+  eq(parseSession({ ...good, seconds: "x" })!.seconds, 0);
+});
+
+it("restorable vuelve a la misma pista y posición, y salta lo que ya no está", () => {
+  const known = new Map([["a", { n: "a", durationSeconds: 100 }], ["b", { n: "b", durationSeconds: 100 }], ["c", { n: "c", durationSeconds: 100 }]]);
+  const find = (p: string) => known.get(p);
+  const r = restorable({ version: 1, paths: ["a", "b", "c"], current: 1, seconds: 40 }, find)!;
+  eq(r.tracks.map((t) => t.n), ["a", "b", "c"]);
+  eq([r.current, r.seconds], [1, 40]);
+  const gone = restorable({ version: 1, paths: ["zz", "b"], current: 1, seconds: 40 }, find)!;
+  eq([gone.tracks.length, gone.current, gone.seconds], [1, 0, 40], "la anterior ya no está");
+  const lost = restorable({ version: 1, paths: ["a", "zz", "c"], current: 1, seconds: 40 }, find)!;
+  eq([lost.current, lost.seconds], [1, 0], "la actual ya no está: sigue la que venía, desde el inicio");
+  const ended = restorable({ version: 1, paths: ["a", "zz"], current: 1, seconds: 40 }, find)!;
+  eq([ended.current, ended.seconds], [0, 0], "y si no venía ninguna, la primera");
+  eq(restorable({ version: 1, paths: ["zz"], current: 0, seconds: 1 }, find), null);
+  eq(restorable({ version: 1, paths: ["a", "b"], current: -1, seconds: 0 }, find)!.current, 0);
+  eq(restorable({ version: 1, paths: ["a"], current: 0, seconds: 96.9 }, find)!.seconds, 96.9);
+  eq(restorable({ version: 1, paths: ["a"], current: 0, seconds: 97 }, find)!.seconds, 0, "ya casi terminaba");
+});
+
+it("wheelStep sube con la rueda hacia arriba, baja hacia abajo y no se sale", () => {
+  eq(wheelStep(50, -100, 5, 100), 55);
+  eq(wheelStep(50, 100, 5, 100), 45);
+  eq(wheelStep(98, -100, 5, 100), 100);
+  eq(wheelStep(2, 100, 5, 100), 0);
+  eq(wheelStep(50, 0, 5, 100), 50, "un gesto horizontal no cambia nada");
+  eq(wheelStep(50, -3, 5, 100), 55, "un paso igual en mouse y en panel táctil");
 });
 
 it("latestOnly escribe de a una y solo la última de las que se juntaron", async () => {

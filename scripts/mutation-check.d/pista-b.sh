@@ -382,3 +382,22 @@ run_mutation "B: atomic write leaves its temporary file" $ALBUM \
   '    std::fs::copy(temp.path(), path)?;
     temp.keep();
     Ok(())' "$RUST"
+WIN=src-tauri/src/window_state.rs
+run_mutation "window: a spot on no screen is kept" $WIN \
+  'position: reachable.then_some((saved.x, saved.y)),' 'position: Some((saved.x, saved.y)),' "$RUST"
+run_mutation "window: reachable ignores the title bar height" $WIN \
+  'right - left >= GRAB_WIDTH && bottom - top >= GRAB_HEIGHT' 'right - left >= GRAB_WIDTH' "$RUST"
+run_mutation "window: reachable ignores the title bar width" $WIN \
+  'right - left >= GRAB_WIDTH && bottom - top >= GRAB_HEIGHT' 'bottom - top >= GRAB_HEIGHT' "$RUST"
+run_mutation "window: the minimum size is not enforced" $WIN \
+  'width: saved.width.min(max_width).max(min.0),' 'width: saved.width.min(max_width),' "$RUST"
+run_mutation "window: the size can exceed every screen" $WIN \
+  'height: saved.height.min(max_height).max(min.1),' 'height: saved.height.max(min.1),' "$RUST"
+run_mutation "window: a minimized window overwrites the normal one" $WIN \
+  'if minimized {
+        return previous;
+    }' '' "$RUST"
+run_mutation "window: maximizing loses the normal size" $WIN \
+  'Some(normal) => SavedWindow { maximized: true, ..normal },' 'Some(_) => now,' "$RUST"
+run_mutation "session: its size is not limited" $ALBUM \
+  'if text.len() > MAX_SESSION_BYTES {' 'if false {' "$RUST"

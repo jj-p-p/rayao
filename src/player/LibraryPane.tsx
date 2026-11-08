@@ -1,9 +1,10 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import { Icon } from "../components/Icon.tsx";
-import { albumDuration, contextMenuPoint, coverSrc, filterAlbums, formatTime, groupByArtist, sortTracks } from "./library.ts";
-import type { Album, LibraryIndex, LibraryProgress, Track } from "./types.ts";
+import { albumDuration, contextMenuPoint, coverSrc, filterAlbums, formatTime, groupByArtist } from "./library.ts";
+import { centeredScrollTop } from "./lrc.ts";
+import type { Album, LibraryIndex, LibraryProgress } from "./types.ts";
 
 interface Props {
   index: LibraryIndex | null;
@@ -11,25 +12,31 @@ interface Props {
   progress: LibraryProgress | null;
   roots: string[];
   selectedAlbumId: string | null;
-  currentTrackPath: string | null;
   onScan: () => void;
   onRootsChange: (roots: string[]) => void;
   onPlayAlbum: (album: Album) => void;
   onQueueAlbum: (album: Album) => void;
-  onPlayTrack: (album: Album, track: Track) => void;
-  onSelectAlbum: (album: Album | null) => void;
   /** Right click, menu key or Shift+F10 on an album row. */
   onAlbumContextMenu?: (album: Album, at: { x: number; y: number }) => void;
 }
 
 export function LibraryPane(props: Props) {
-  const { index, scanning, progress, roots, selectedAlbumId, currentTrackPath } = props;
+  const { index, scanning, progress, roots, selectedAlbumId } = props;
   const [query, setQuery] = useState("");
   const [showRoots, setShowRoots] = useState(false);
 
   const albums = useMemo(() => filterAlbums(index?.albums ?? [], query), [index, query]);
   const groups = useMemo(() => groupByArtist(albums), [albums]);
-  const selected = index?.albums.find((a) => a.id === selectedAlbumId) ?? null;
+  const listRef = useRef<HTMLDivElement>(null);
+
+  // "Ir al álbum" and playing from elsewhere bring the album into view, inside this list only.
+  useEffect(() => {
+    const list = listRef.current;
+    const row = list?.querySelector<HTMLElement>(".album-row.selected");
+    if (!list || !row) return;
+    const top = row.getBoundingClientRect().top - list.getBoundingClientRect().top + list.scrollTop;
+    if (top < list.scrollTop || top + row.offsetHeight > list.scrollTop + list.clientHeight) list.scrollTop = centeredScrollTop(top, row.offsetHeight, list.clientHeight, list.scrollHeight);
+  }, [selectedAlbumId]);
 
   async function addRoot() {
     try {
@@ -84,7 +91,7 @@ export function LibraryPane(props: Props) {
       {!index && !scanning ? <p className="small dim">Pulsa escanear para leer tus carpetas.</p> : null}
       {index && albums.length === 0 && !scanning ? <p className="small dim">Nada coincide.</p> : null}
 
-      <div className="library-list">
+      <div className="library-list" ref={listRef}>
         {groups.map((g) => (
           <section key={g.artist}>
             <h4>{g.artist}</h4>
@@ -98,7 +105,7 @@ export function LibraryPane(props: Props) {
                   props.onAlbumContextMenu(a, contextMenuPoint(e.clientX, e.clientY, e.currentTarget.getBoundingClientRect()));
                 }}
               >
-                <button className="album-main" onClick={() => props.onSelectAlbum(a.id === selectedAlbumId ? null : a)} aria-expanded={a.id === selectedAlbumId}>
+                <button className="album-main" onClick={() => props.onPlayAlbum(a)} aria-label={"Reproducir " + a.title} title="Reproducir el disco">
                   {a.coverPath ? <img className="thumb" src={coverSrc(a, convertFileSrc) ?? undefined} alt="" /> : <span className="thumb placeholder"><Icon name="disc" size={16} /></span>}
                   <span className="grow">
                     <span className="title">{a.title}</span>
@@ -110,9 +117,6 @@ export function LibraryPane(props: Props) {
                     </span>
                   </span>
                 </button>
-                <button className="btn icon ghost" onClick={() => props.onPlayAlbum(a)} aria-label={"Reproducir " + a.title} title="Reproducir">
-                  <Icon name="play" size={16} />
-                </button>
                 <button className="btn icon ghost" onClick={() => props.onQueueAlbum(a)} aria-label={"Agregar a la cola " + a.title} title="Agregar a la cola">
                   <Icon name="plus" size={16} />
                 </button>
@@ -122,25 +126,6 @@ export function LibraryPane(props: Props) {
         ))}
       </div>
 
-      {selected ? (
-        <div className="album-tracks">
-          <h4>
-            {selected.artist} · {selected.title}
-          </h4>
-          <ol>
-            {sortTracks(selected.tracks).map((t) => (
-              <li key={t.path} className={t.path === currentTrackPath ? "playing" : ""}>
-                <button onClick={() => props.onPlayTrack(selected, t)}>
-                  <span className="num mono">{t.trackNumber ?? "-"}</span>
-                  <span className="grow">{t.title}</span>
-                  {t.hasLyrics ? <Icon name="log" size={12} title="Con letra incrustada" /> : null}
-                  <span className="mono small dim">{formatTime(t.durationSeconds)}</span>
-                </button>
-              </li>
-            ))}
-          </ol>
-        </div>
-      ) : null}
     </aside>
   );
 }
