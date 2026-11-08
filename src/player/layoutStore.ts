@@ -4,18 +4,19 @@
 import { invoke } from "@tauri-apps/api/core";
 import { reportFrontendError } from "../diagnostics.ts";
 import { parseLayout, type PlayerLayout } from "./webampLayout.ts";
+import { latestOnly } from "./webampSync.ts";
 
 const SAVE_DELAY_MS = 250;
 
 let timer: number | null = null;
 let pending: PlayerLayout | null = null;
 
-function write(layout: PlayerLayout) {
+const write = latestOnly<PlayerLayout>((layout) =>
   invoke<void>("player_layout_set", { layout }).catch((err) => {
     // Rayao keeps working with the layout in memory; the failure must stay readable.
     void reportFrontendError("player:layout", err);
-  });
-}
+  }),
+);
 
 /** The saved arrangement, or null on a first run or when the file is not usable. */
 export async function loadLayout(): Promise<PlayerLayout | null> {

@@ -186,9 +186,17 @@ pub fn refresh_folder(ctx: &AlbumCtx, folder: &Path) -> Result<LibraryIndex, Str
     if let Some(album) = album {
         library::insert_album_sorted(&mut index.albums, album);
     }
-    // The UI versions the cached covers with this value: their file keeps its name
-    // when the image changes, so without a new value it would keep showing the old one.
-    index.scanned_at = library::iso_timestamp_now();
+    library::save_index(&ctx.index_file, &index).map_err(|e| format!("No se pudo guardar el índice: {e}"))?;
+    Ok(index)
+}
+
+/// A scan of the whole library. It holds the index from the first read to the save:
+/// otherwise an edit saved meanwhile would be overwritten by what the scan had read
+/// before it. An edit that arrives during the scan waits and then rereads its folder.
+pub fn scan_all(ctx: &AlbumCtx, on_progress: impl FnMut(library::ScanProgress)) -> Result<LibraryIndex, String> {
+    let _guard = ctx.index_lock.lock().unwrap_or_else(|e| e.into_inner());
+    let files = library::collect_flac_files(&ctx.roots);
+    let index = library::build_index(&ctx.roots, &files, &ctx.covers_dir, |p| flac::read_file(p).ok(), on_progress);
     library::save_index(&ctx.index_file, &index).map_err(|e| format!("No se pudo guardar el índice: {e}"))?;
     Ok(index)
 }
@@ -392,6 +400,9 @@ pub struct AlbumEdit {
     pub folder: String,
     pub tracks: Vec<TrackEdit>,
     pub cover: Option<CoverSource>,
+    /// Files the editor shows as not modifiable: not even the cover reaches them.
+    #[serde(default)]
+    pub locked: Vec<String>,
     pub write_folder_image: bool,
 }
 
@@ -415,7 +426,8 @@ pub struct AlbumApplyResult {
 /// the album carries on.
 ///
 /// The cover belongs to the album, so it goes to every FLAC of the folder, listed
-/// in `tracks` or not. Files that end up with nothing to change are not rewritten.
+/// in `tracks` or not, except those in `locked`. Files that end up with nothing to
+/// change are not rewritten.
 pub fn apply_edit(ctx: &AlbumCtx, edit: &AlbumEdit) -> Result<AlbumApplyResult, String> {
     let folder = ensure_within_roots(&edit.folder, &ctx.roots)?;
     if !folder.is_dir() {
@@ -430,7 +442,7 @@ pub fn apply_edit(ctx: &AlbumCtx, edit: &AlbumEdit) -> Result<AlbumApplyResult, 
     let mut written = 0;
     let mut failed = Vec::new();
     let empty_set = BTreeMap::new();
-    let mut touched: Vec<Option<Vec<String>>> = Vec::with_capacity(edit.tracks.len());
+    let mut touched: Vec<Option<Vec<String>>> = edit.locked.iter().map(|p| comparable(Path::new(p))).collect();
     for track in &edit.tracks {
         match ensure_flac_in_folder(&folder, &track.path, &ctx.roots) {
             Ok(path) => {
@@ -899,7 +911,7 @@ mod tests {
     }
 
     fn edit_of(folder: &Path, tracks: Vec<TrackEdit>, cover: Option<CoverSource>, write_folder_image: bool) -> AlbumEdit {
-        AlbumEdit { folder: text(folder), tracks, cover, write_folder_image }
+        AlbumEdit { folder: text(folder), tracks, cover, locked: Vec::new(), write_folder_image }
     }
 
     fn set_track(path: &Path, pairs: &[(&str, &str)]) -> TrackEdit {
@@ -959,7 +971,7 @@ mod tests {
                 rescan(&lib.ctx, &folder).unwrap_err(),
                 set_aside(&lib.ctx, &folder, &text(&file)).unwrap_err(),
                 add_track(&lib.ctx, &folder, &text(&file), &set_of(&[("TITLE", "x"), ("TRACKNUMBER", "1")])).unwrap_err(),
-                apply_edit(&lib.ctx, &AlbumEdit { folder: folder.clone(), tracks: vec![], cover: None, write_folder_image: false }).unwrap_err(),
+                apply_edit(&lib.ctx, &AlbumEdit { folder: folder.clone(), tracks: vec![], cover: None, locked: vec![], write_folder_image: false }).unwrap_err(),
             ] {
                 assert!(err.contains("fuera de la biblioteca"), "{err}");
             }
@@ -1053,19 +1065,82 @@ mod tests {
     // ------------------------------------------------------------ refresh
 
     #[test]
-    fn refreshing_a_folder_changes_the_version_of_the_cached_covers() {
-        const OLD: &str = "2000-01-01T00:00:00Z";
+    fn a_new_cover_changes_the_version_of_that_album_only() {
+        let lib = Lib::new();
+        let tags = [("TITLE", "x"), ("ALBUM", "V"), ("TRACKNUMBER", "1")];
+        let (a, b) = (lib.folder("A"), lib.folder("B"));
+        let file = a.join("01. x.flac");
+        std::fs::write(&file, flac_with(&tags, Some((3, "image/jpeg", JPEG)))).unwrap();
+        std::fs::write(b.join("01. y.flac"), flac_with(&tags, Some((3, "image/png", PNG)))).unwrap();
+        lib.scan();
+        let version = |i: &LibraryIndex, folder: &Path| {
+            i.albums.iter().find(|x| Path::new(&x.folder) == folder).unwrap().cover_version.clone()
+        };
+        let index = lib.index();
+        let (a0, b0) = (version(&index, &a), version(&index, &b));
+        assert!(a0.is_some());
+
+        // Same format and same cached file name, so only the version can tell them apart.
+        std::fs::write(&file, flac_with(&tags, Some((3, "image/jpeg", &[0xff, 0xd8, 0xff, 0xe0, 9])))).unwrap();
+        let index = rescan(&lib.ctx, &text(&a)).unwrap();
+        let a1 = version(&index, &a);
+        assert!(a1.is_some());
+        assert_ne!(a1, a0, "the webview would keep showing the old image");
+        assert_eq!(version(&index, &b), b0, "other albums keep their cached thumbnail");
+
+        let again = rescan(&lib.ctx, &text(&a)).unwrap();
+        assert_eq!(version(&again, &a), a1, "the same image needs no reload");
+
+        std::fs::write(&file, flac_with(&tags, None)).unwrap();
+        let index = rescan(&lib.ctx, &text(&a)).unwrap();
+        assert_eq!(version(&index, &a), None);
+    }
+
+    #[test]
+    fn an_edit_saved_during_a_full_scan_is_not_lost() {
         let lib = Lib::new();
         let folder = lib.folder("Album");
-        track(&folder, "01. x.flac", "A", "V", "1");
+        let file = track(&folder, "01. x.flac", "Viejo", "V", "1");
         lib.scan();
-        let mut saved = lib.index();
-        saved.scanned_at = OLD.to_string();
-        library::save_index(&lib.ctx.index_file, &saved).unwrap();
+        let mut refresher = None;
+        scan_all(&lib.ctx, |p| {
+            // The last report: the scan has read everything and has yet to save it.
+            if p.scanned == p.total && refresher.is_none() {
+                let tags = [("TITLE", "x"), ("ARTIST", "Nuevo"), ("ALBUM", "V"), ("TRACKNUMBER", "1")];
+                std::fs::write(&file, flac_with(&tags, None)).unwrap();
+                let (ctx, folder) = (lib.ctx.clone(), text(&folder));
+                refresher = Some(std::thread::spawn(move || rescan(&ctx, &folder)));
+                // Without the lock, this is plenty for the refresh to end before the scan saves.
+                std::thread::sleep(std::time::Duration::from_millis(300));
+            }
+        })
+        .unwrap();
+        refresher.unwrap().join().unwrap().unwrap();
+        assert_eq!(lib.index().albums[0].artist, "Nuevo");
+    }
 
-        let index = rescan(&lib.ctx, &text(&folder)).unwrap();
-        assert_ne!(index.scanned_at, OLD, "the UI would keep showing the old image");
-        assert_eq!(index, lib.index(), "the new version is the one saved");
+    #[test]
+    fn a_cover_does_not_reach_a_file_the_editor_locked() {
+        let lib = Lib::new();
+        let folder = lib.folder("Album");
+        let loose = track(&folder, "01. x.flac", "A", "V", "1");
+        let image = track(&folder, "imagen.flac", "A", "V", "2");
+        lib.scan();
+        let before = std::fs::read(&image).unwrap();
+        std::fs::create_dir_all(&lib.ctx.staged_dir).unwrap();
+        std::fs::write(lib.ctx.staged_dir.join(STAGED_FILE), JPEG).unwrap();
+        let edit = AlbumEdit {
+            folder: text(&folder),
+            tracks: Vec::new(),
+            cover: Some(CoverSource::Staged),
+            locked: vec![text(&image)],
+            write_folder_image: false,
+        };
+        let result = apply_edit(&lib.ctx, &edit).unwrap();
+        assert_eq!(result.written, 1, "only the file that is not locked");
+        assert!(result.failed.is_empty());
+        assert_eq!(std::fs::read(&image).unwrap(), before, "byte for byte");
+        assert_eq!(flac::read_file(&loose).unwrap().pictures.len(), 1);
     }
 
     #[test]
@@ -1078,6 +1153,7 @@ mod tests {
         let p1 = track(&pixies, "01. y.flac", "Pixies", "D", "1");
         track(&zed, "01. z.flac", "Zed", "Z", "1");
         lib.scan();
+        let scanned_at = lib.index().scanned_at;
         let artists = |i: &LibraryIndex| i.albums.iter().map(|a| a.artist.clone()).collect::<Vec<_>>();
         assert_eq!(artists(&lib.index()), vec!["Abba", "Pixies", "Zed"]);
 
@@ -1089,6 +1165,7 @@ mod tests {
         assert_eq!(artists(&index), vec!["Abba", "Zed", "Zzz"]);
         assert_eq!(index.albums[0].tracks.len(), 1, "other folders are not reread");
         assert_eq!(index, lib.index(), "the result is what got saved");
+        assert_eq!(index.scanned_at, scanned_at, "the library was not scanned as a whole");
 
         // A track added to the folder shows up, sorted by its number.
         track(&pixies, "00. first.flac", "Zzz", "D", "0");

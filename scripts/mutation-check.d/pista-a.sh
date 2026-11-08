@@ -92,3 +92,10 @@ run_mutation "A e2e: taskbar buttons do nothing" src/player/PlayerView.tsx \
   'else if (action === "next") webampHost.next();' 'else if (action === "next") {}' "$E2E"
 run_mutation "A e2e: taskbar middle button does not follow playback" src/player/PlayerView.tsx \
   'const off = webampHost.subscribe(show);' 'const off = () => {};' "$E2E"
+run_mutation "A: layout writes overlap" src/player/webampSync.ts \
+  'if (writing) waiting = { value };
+    else run(value);' 'run(value);' "$PLAYER"
+run_mutation "A: a piled-up layout write is lost" src/player/webampSync.ts \
+  'if (waiting) {
+        const next' 'if (false) {
+        const next' "$PLAYER"

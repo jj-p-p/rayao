@@ -69,8 +69,8 @@ export interface WebampTrack {
 }
 
 /** Converts library tracks to Webamp tracks; `toUrl` is convertFileSrc in the app. */
-export function toWebampTracks(tracks: Track[], toUrl: (path: string) => string, coverPath: string | null = null, coverVersion?: string): WebampTrack[] {
-  const cover = coverSrc({ coverPath }, toUrl, coverVersion) ?? undefined;
+export function toWebampTracks(tracks: Track[], toUrl: (path: string) => string, coverPath: string | null = null, coverVersion?: string | null): WebampTrack[] {
+  const cover = coverSrc({ coverPath, coverVersion }, toUrl) ?? undefined;
   return tracks.map((t) => ({
     url: toUrl(t.path),
     duration: t.durationSeconds,
@@ -87,10 +87,10 @@ export function toWebampTracks(tracks: Track[], toUrl: (path: string) => string,
  * URL of an album cover. The path does not change when the cover is replaced and
  * the webview caches by URL, so the index timestamp goes in as a version.
  */
-export function coverSrc(album: Pick<Album, "coverPath">, toUrl: (path: string) => string, version?: string | null): string | null {
+export function coverSrc(album: Pick<Album, "coverPath" | "coverVersion">, toUrl: (path: string) => string): string | null {
   if (!album.coverPath) return null;
   const url = toUrl(album.coverPath);
-  return version ? `${url}?v=${encodeURIComponent(version)}` : url;
+  return album.coverVersion ? `${url}?v=${encodeURIComponent(album.coverVersion)}` : url;
 }
 
 /**

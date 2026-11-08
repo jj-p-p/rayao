@@ -24,6 +24,8 @@ export interface Album {
   year: string;
   folder: string;
   coverPath: string | null;
+  /** Changes with the image: its cached file keeps its name. Absent in an older index. */
+  coverVersion?: string | null;
   tracks: Track[];
 }
 

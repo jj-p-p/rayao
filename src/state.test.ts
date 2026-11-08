@@ -19,7 +19,7 @@ import {
 } from "./state.ts";
 import { renderTemplate, cleanseFileName } from "./template.ts";
 import { mergeSettings, DEFAULT_SETTINGS } from "./settings.ts";
-import type { LookupResult, RipDone } from "./engine.ts";
+import type { LookupResult, ReleaseDto, RipDone } from "./engine.ts";
 
 // Sin @types/node: solo necesitamos exit() para el código de salida.
 declare const process: { exit(code: number): never };
@@ -194,8 +194,19 @@ function blankState(): State {
   return s;
 }
 
+function addReleases(s: State, releases: ReleaseDto[]): State {
+  return reducer(s, { type: "add-releases", releases, tocId: s.lookup?.drive.toc?.tocId });
+}
+
+test("add-releases descarta lo que se pidió para otro disco", () => {
+  const before = blankState();
+  const s = reducer(before, { type: "add-releases", releases: [mbRelease], tocId: "otro-disco" });
+  eq(s.lookup!.releases.length, 1);
+  eq(s.meta!.source, "blank");
+});
+
 test("add-releases agrega y selecciona si la edición actual es la en blanco", () => {
-  const s = reducer(blankState(), { type: "add-releases", releases: [mbRelease] });
+  const s = addReleases(blankState(), [mbRelease]);
   eq(s.lookup!.releases.length, 2);
   eq(s.releaseIndex, 1);
   eq(s.meta!.album, "Everything Is Possible!");
@@ -208,7 +219,7 @@ test("add-releases agrega y selecciona si la edición actual es la en blanco", (
 
 test("add-releases no reemplaza una edición real: solo la suma a la lista", () => {
   const before = readyState();
-  const s = reducer(before, { type: "add-releases", releases: [mbRelease] });
+  const s = addReleases(before, [mbRelease]);
   eq(s.lookup!.releases.length, 3);
   eq(s.releaseIndex, 0);
   eq(s.meta!.album, "First Impressions of Earth");
@@ -218,35 +229,35 @@ test("add-releases no reemplaza una edición real: solo la suma a la lista", () 
 
 test("add-releases respeta títulos escritos a mano en la edición en blanco", () => {
   let s = reducer(blankState(), { type: "edit-track", index: 0, patch: { title: "Mi título" } });
-  s = reducer(s, { type: "add-releases", releases: [mbRelease] });
+  s = addReleases(s, [mbRelease]);
   eq(s.lookup!.releases.length, 2);
   eq(s.releaseIndex, 0);
   eq(s.meta!.tracks[0].title, "Mi título");
   // Escribir solo artista o álbum no bloquea: es lo que se busca.
   let t = reducer(blankState(), { type: "edit-meta", patch: { artist: "Os Mutantes" } });
-  t = reducer(t, { type: "add-releases", releases: [mbRelease] });
+  t = addReleases(t, [mbRelease]);
   eq(t.releaseIndex, 1);
 });
 
 test("add-releases no duplica: mismo identificador, misma edición", () => {
-  let s = reducer(blankState(), { type: "add-releases", releases: [mbRelease, mbRelease] });
+  let s = addReleases(blankState(), [mbRelease, mbRelease]);
   eq(s.lookup!.releases.length, 2);
-  const again = reducer(s, { type: "add-releases", releases: [mbRelease] });
+  const again = addReleases(s, [mbRelease]);
   assert(again === s, "sin novedades no cambia nada");
-  s = reducer(s, { type: "add-releases", releases: [{ ...mbRelease, id: "otro" }] });
+  s = addReleases(s, [{ ...mbRelease, id: "otro" }]);
   eq(s.lookup!.releases.length, 3);
   eq(s.releaseIndex, 1, "ya no está en la en blanco: no salta");
   // Sin id se distinguen por artista y álbum.
   const noId = { ...mbRelease, id: undefined };
-  const u = reducer(blankState(), { type: "add-releases", releases: [noId, noId, { ...noId, album: "Otro" }] });
+  const u = addReleases(blankState(), [noId, noId, { ...noId, album: "Otro" }]);
   eq(u.lookup!.releases.length, 3);
   eq(reducer(u, { type: "select-release", index: 0 }).meta!.source, "blank");
 });
 
 test("add-releases no hace nada sin disco ni durante un ripeo", () => {
-  eq(reducer(initialState, { type: "add-releases", releases: [mbRelease] }).lookup, null);
+  eq(addReleases(initialState, [mbRelease]).lookup, null);
   const ripping = reducer(blankState(), { type: "rip-start", at: 0, testAndCopy: false });
-  const s = reducer(ripping, { type: "add-releases", releases: [mbRelease] });
+  const s = addReleases(ripping, [mbRelease]);
   assert(s === ripping);
   eq(s.meta!.source, "blank");
 });

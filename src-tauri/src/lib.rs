@@ -530,24 +530,13 @@ async fn library_scan(app: AppHandle, state: State<'_, AppState>) -> Result<Libr
         return Ok(index);
     }
     let emitter = app.clone();
-    let index_lock = state.index_lock.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        let files = library::collect_flac_files(&roots);
-        let index = library::build_index(
-            &roots,
-            &files,
-            &paths.covers_dir,
-            |p| flac::read_file(p).ok(),
-            |progress: ScanProgress| {
-                let _ = emitter.emit(LIBRARY_PROGRESS_EVENT, progress);
-            },
-        );
-        let _guard = index_lock.lock().unwrap_or_else(|e| e.into_inner());
-        library::save_index(&paths.index_file, &index)?;
-        Ok(index)
+    let ctx = album_ctx(&state);
+    album_blocking(move || {
+        album::scan_all(&ctx, |progress: ScanProgress| {
+            let _ = emitter.emit(LIBRARY_PROGRESS_EVENT, progress);
+        })
     })
     .await
-    .map_err(|e| AppError::Msg(format!("El escaneo se interrumpió: {e}")))?
 }
 
 #[tauri::command]
@@ -805,9 +794,12 @@ fn player_layout_get(state: State<AppState>) -> Option<serde_json::Value> {
     album::layout_load(&state.library.layout_file)
 }
 
+/// On a blocking thread: it syncs the file and may wait out an antivirus, and a sync
+/// command would do that on the main thread, freezing the window.
 #[tauri::command]
-fn player_layout_set(state: State<AppState>, layout: serde_json::Value) -> Result<()> {
-    album::layout_save(&state.library.layout_file, &layout).map_err(AppError::Msg)
+async fn player_layout_set(state: State<'_, AppState>, layout: serde_json::Value) -> Result<()> {
+    let path = state.library.layout_file.clone();
+    album_blocking(move || album::layout_save(&path, &layout)).await
 }
 
 fn album_ctx(state: &AppState) -> album::AlbumCtx {
@@ -840,12 +832,13 @@ async fn album_inspect(state: State<'_, AppState>, folder: String) -> Result<alb
 
 /// The image arrives as the raw request body, like a skin from the museum.
 #[tauri::command]
-fn album_cover_stage(state: State<AppState>, request: tauri::ipc::Request<'_>) -> Result<album::StagedCover> {
+async fn album_cover_stage(state: State<'_, AppState>, request: tauri::ipc::Request<'_>) -> Result<album::StagedCover> {
     let bytes = match request.body() {
-        tauri::ipc::InvokeBody::Raw(b) => b.as_slice(),
+        tauri::ipc::InvokeBody::Raw(b) => b.clone(),
         _ => return Err(AppError::Msg("La imagen debe enviarse como cuerpo binario.".into())),
     };
-    album::stage_cover(&state.library.staged_dir, bytes).map_err(AppError::Msg)
+    let dir = state.library.staged_dir.clone();
+    album_blocking(move || album::stage_cover(&dir, &bytes)).await
 }
 
 #[tauri::command]

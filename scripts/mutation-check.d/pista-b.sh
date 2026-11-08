@@ -347,7 +347,19 @@ run_mutation "B: stop is not a full line" $ALBUM \
 run_mutation "B: stderr is not drained" $ALBUM   'let _ = (&mut stderr).take(MAX_STDERR_BYTES).read_to_end(&mut text);
                 let _ = io::copy(&mut stderr, &mut io::sink());'   'std::thread::sleep(std::time::Duration::from_secs(90)); let _ = (&mut stderr).take(MAX_STDERR_BYTES).read_to_end(&mut text);' "$RUST"
 run_mutation "B: stderr past the cap blocks the engine" $ALBUM   'let _ = io::copy(&mut stderr, &mut io::sink());'   'std::thread::sleep(std::time::Duration::from_secs(90));' "$RUST"
-run_mutation "B: refreshing a folder keeps the cover version" $ALBUM   'index.scanned_at = library::iso_timestamp_now();' 'let _ = library::iso_timestamp_now();' "$RUST"
+run_mutation "B: refreshing a folder changes the scan time" $ALBUM \
+  'library::purge_stale_covers(&ctx.covers_dir, &id, album.as_ref().and_then(|a| a.cover_path.as_deref()));' 'library::purge_stale_covers(&ctx.covers_dir, &id, album.as_ref().and_then(|a| a.cover_path.as_deref())); index.scanned_at = "cambiado".to_string();' "$RUST"
+run_mutation "B: cover version ignores the image" $LIB \
+  'map(|_| content_version(&p.data))' 'map(|_| content_version(b""))' "$RUST"
+run_mutation "B: album keeps no cover version" $LIB \
+  'entry.cover_version = entry.cover_path.as_ref().map(|_| content_version(&p.data));' '' "$RUST"
+run_mutation "B: a cover reaches a locked file" $ALBUM \
+  'edit.locked.iter().map(|p| comparable(Path::new(p))).collect();' 'Vec::new();' "$RUST"
+run_mutation "B: a scan does not hold the index" $ALBUM \
+  'Result<LibraryIndex, String> {
+    let _guard = ctx.index_lock.lock().unwrap_or_else(|e| e.into_inner());
+    let files = library::collect_flac_files(&ctx.roots);' 'Result<LibraryIndex, String> {
+    let files = library::collect_flac_files(&ctx.roots);' "$RUST"
 run_mutation "B: cue of a split is not checked" $ALBUM \
   'if !has_extension(&cue, "cue") || !cue.is_file() {' 'if false {' "$RUST"
 run_mutation "B: layout size is not checked" $ALBUM \

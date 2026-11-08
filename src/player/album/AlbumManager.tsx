@@ -83,7 +83,6 @@ export function AlbumManager({ ref, index, onIndex, currentPath, onBeforeSave, o
           key={editor.album.folder}
           album={editor.album}
           start={editor.start}
-          coverVersion={index?.scannedAt}
           currentPath={currentPath}
           onBeforeSave={onBeforeSave}
           onIndex={onIndex}

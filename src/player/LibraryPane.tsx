@@ -99,7 +99,7 @@ export function LibraryPane(props: Props) {
                 }}
               >
                 <button className="album-main" onClick={() => props.onSelectAlbum(a.id === selectedAlbumId ? null : a)} aria-expanded={a.id === selectedAlbumId}>
-                  {a.coverPath ? <img className="thumb" src={coverSrc(a, convertFileSrc, index?.scannedAt) ?? undefined} alt="" /> : <span className="thumb placeholder"><Icon name="disc" size={16} /></span>}
+                  {a.coverPath ? <img className="thumb" src={coverSrc(a, convertFileSrc) ?? undefined} alt="" /> : <span className="thumb placeholder"><Icon name="disc" size={16} /></span>}
                   <span className="grow">
                     <span className="title">{a.title}</span>
                     <span className="small dim">

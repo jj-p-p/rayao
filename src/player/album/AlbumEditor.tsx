@@ -17,8 +17,6 @@ export type EditorStart = "edit" | "cover" | "search";
 interface Props {
   album: Album;
   start: EditorStart;
-  /** Index timestamp, so the preview does not show a cover the webview cached. */
-  coverVersion?: string;
   /** Path of the track that is sounding, if any. */
   currentPath: string | null;
   /** Stops playback (ADR-0012): the range reads would drift from the rewritten file. */
@@ -50,11 +48,10 @@ function samePath(a: string, b: string): boolean {
 
 const FOCUSABLE = 'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])';
 
-export function AlbumEditor({ album: initialAlbum, start, coverVersion, currentPath, onBeforeSave, onIndex, onClose, trackTemplate, embedCover, saveCoverFile, client }: Props) {
+export function AlbumEditor({ album: initialAlbum, start, currentPath, onBeforeSave, onIndex, onClose, trackTemplate, embedCover, saveCoverFile, client }: Props) {
   const mb = useMemo(() => client ?? sharedMusicBrainzClient(), [client]);
   const folder = initialAlbum.folder;
   const [album, setAlbum] = useState(initialAlbum);
-  const [version, setVersion] = useState(coverVersion);
   const [draft, setDraft] = useState<AlbumDraft>(() => draftFromAlbum(initialAlbum));
   const [inspection, setInspection] = useState<AlbumInspection | null>(null);
   const [inspectError, setInspectError] = useState<string | null>(null);
@@ -201,7 +198,6 @@ export function AlbumEditor({ album: initialAlbum, start, coverVersion, currentP
   /** Files changed on disk: adopt the fresh index and look at the folder again. */
   async function adoptIndex(index: LibraryIndex) {
     onIndex(index);
-    setVersion(index.scannedAt);
     const fresh = findAlbumByFolder(index, folder);
     if (!fresh) {
       onClose();
@@ -456,10 +452,13 @@ export function AlbumEditor({ album: initialAlbum, start, coverVersion, currentP
   // ------------------------------------------------------------ vista
 
   const image = assessment?.image ?? null;
-  const shownCover = cover ? cover.preview : coverSrc(album, convertFileSrc, version);
+  const shownCover = cover ? cover.preview : coverSrc(album, convertFileSrc);
   const field = (name: AlbumField, value: string) => setDraft((d) => setAlbumField(d, name, value));
   const trackField = (path: string, name: TrackField, value: string) => setDraft((d) => setTrackField(d, path, name, value));
   const disabled = busy !== null;
+  // Until the diagnosis arrives it is not known which files are locked, and a cover
+  // being downloaded would be lost: the editor closes on success and the image comes later.
+  const notReady = using !== null || (inspection === null && inspectError === null);
 
   return createPortal(
     <>
@@ -549,7 +548,7 @@ export function AlbumEditor({ album: initialAlbum, start, coverVersion, currentP
             <div className="notice warn">
               <Icon name="alert" />
               <div>
-                No se pudo comprobar la imagen <span className="mono small">{image.fileName}</span>: no se midió su audio y no tiene suma MD5. No se ofrece separarla.
+                No se pudo comprobar que la imagen <span className="mono small">{image.fileName}</span> esté completa: su largo no está declarado o medido, y no tiene suma MD5. No se ofrece separarla.
               </div>
             </div>
           ) : null}
@@ -771,7 +770,7 @@ export function AlbumEditor({ album: initialAlbum, start, coverVersion, currentP
             <button className="btn ghost" onClick={requestClose} disabled={disabled}>
               Cerrar
             </button>
-            <button className="btn primary" onClick={requestSave} disabled={!changed || problems.length > 0 || disabled}>
+            <button className="btn primary" onClick={requestSave} disabled={!changed || problems.length > 0 || disabled || notReady}>
               <Icon name={busy === "save" ? "spinner" : "save"} className={busy === "save" ? "spin" : undefined} /> Guardar
             </button>
           </div>

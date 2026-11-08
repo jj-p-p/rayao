@@ -35,7 +35,7 @@ export type ImageDiagnosis =
     }
   /** Whole image next to loose tracks: splitting it would collide with them. */
   | { kind: "redundant"; path: string; fileName: string; trackCount: number; seconds: number }
-  /** Not measured and without an MD5: nothing can be promised about it. */
+  /** No length to compare against and no MD5: nothing can be promised about it. */
   | { kind: "unverified"; path: string; fileName: string; trackCount: number };
 
 export interface MissingTrack {
@@ -113,6 +113,8 @@ function diagnoseImage(flac: InspectedFlac, tracks: CueTrack[], looseCount: numb
     });
     return { kind: "truncated", path, fileName, declaredSeconds: declared, audioEndSeconds: end, md5Unset: flac.md5Unset, completeTracks, partial };
   }
+  // STREAMINFO never finalized: audio past the last index says nothing of where that track ended.
+  if (declared <= 0 && flac.md5Unset) return { kind: "unverified", path, fileName, trackCount: tracks.length };
   const seconds = end;
   if (looseCount > 0) return { kind: "redundant", path, fileName, trackCount: tracks.length, seconds };
   return { kind: "separable", path, fileName, trackCount: tracks.length, seconds };

@@ -20,3 +20,28 @@ export function reconcileVolume(storeVolume: number, state: VolumeState): Volume
 export function scaleFromDoubled(doubled: boolean): 1 | 2 {
   return doubled ? 2 : 1;
 }
+
+/**
+ * One write at a time, and only the newest of those that piled up meanwhile: the
+ * shell runs each on its own thread, so two at once could finish in either order
+ * and leave the older value on disk. `write` must not reject.
+ */
+export function latestOnly<T>(write: (value: T) => Promise<unknown>): (value: T) => void {
+  let writing = false;
+  let waiting: { value: T } | null = null;
+  const run = (value: T) => {
+    writing = true;
+    void write(value).then(() => {
+      writing = false;
+      if (waiting) {
+        const next = waiting.value;
+        waiting = null;
+        run(next);
+      }
+    });
+  };
+  return (value) => {
+    if (writing) waiting = { value };
+    else run(value);
+  };
+}

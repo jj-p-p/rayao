@@ -351,12 +351,12 @@ export function PlayerView({ visible, settings, pendingFolder, onPendingHandled,
     const tracks = sortTracks(album.tracks);
     const start = from ? Math.max(0, tracks.findIndex((t) => t.path === from.path)) : 0;
     const ordered = [...tracks.slice(start), ...tracks.slice(0, start)];
-    webampHost.setTracksToPlay(toWebampTracks(ordered, convertFileSrc, album.coverPath, indexRef.current?.scannedAt));
+    webampHost.setTracksToPlay(toWebampTracks(ordered, convertFileSrc, album.coverPath, album.coverVersion));
     setSelectedAlbumId(album.id);
   }, []);
 
   const queueAlbum = useCallback((album: Album) => {
-    webampHost.appendTracks(toWebampTracks(sortTracks(album.tracks), convertFileSrc, album.coverPath, indexRef.current?.scannedAt));
+    webampHost.appendTracks(toWebampTracks(sortTracks(album.tracks), convertFileSrc, album.coverPath, album.coverVersion));
   }, []);
 
   // "Escuchar ahora" desde el resultado del ripeo.
@@ -413,6 +413,7 @@ export function PlayerView({ visible, settings, pendingFolder, onPendingHandled,
   const albumManager = useRef<AlbumManagerHandle>(null);
   const [toolsAt, setToolsAt] = useState<{ x: number; y: number } | null>(null);
   const closeTools = useCallback(() => setToolsAt(null), []);
+  const toolsButton = useRef<HTMLButtonElement>(null);
 
   return (
     <div className="player-layout" hidden={!visible}>
@@ -447,6 +448,7 @@ export function PlayerView({ visible, settings, pendingFolder, onPendingHandled,
       <section className="stage-wrap">
         <div className="stage-bar">
           <button
+            ref={toolsButton}
             className="btn icon"
             disabled={!mounted}
             aria-haspopup="menu"
@@ -463,6 +465,7 @@ export function PlayerView({ visible, settings, pendingFolder, onPendingHandled,
           {toolsAt ? (
             <Menu
               at={toolsAt}
+              anchor={toolsButton}
               label="Herramientas del reproductor"
               onClose={closeTools}
               items={[
@@ -525,7 +528,7 @@ export function PlayerView({ visible, settings, pendingFolder, onPendingHandled,
       />
 
       <div className="side">
-        {settings.showNowPlaying ? <NowPlaying track={current} album={currentAlbum} coverVersion={index?.scannedAt} onGoToAlbum={(a) => setSelectedAlbumId(a.id)} /> : null}
+        {settings.showNowPlaying ? <NowPlaying track={current} album={currentAlbum} onGoToAlbum={(a) => setSelectedAlbumId(a.id)} /> : null}
         {settings.showLyrics ? (
       <LyricsPane
         track={current}

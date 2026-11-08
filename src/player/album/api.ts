@@ -34,6 +34,8 @@ export interface AlbumEdit {
   folder: string;
   tracks: TrackEdit[];
   cover: CoverEdit;
+  /** Files shown as not modifiable: the cover, which goes to the whole folder, skips them. */
+  locked: string[];
   /** Creates folder.jpg/png only when none exists. */
   writeFolderImage: boolean;
 }

@@ -8,11 +8,9 @@ interface Props {
   track: Track | null;
   album: Album | null;
   onGoToAlbum: (album: Album) => void;
-  /** Index timestamp: lets a replaced cover show up despite the webview's cache. */
-  coverVersion?: string;
 }
 
-export function NowPlaying({ track, album, onGoToAlbum, coverVersion }: Props) {
+export function NowPlaying({ track, album, onGoToAlbum }: Props) {
   if (!track) {
     return (
       <div className="now-playing card empty">
@@ -21,7 +19,7 @@ export function NowPlaying({ track, album, onGoToAlbum, coverVersion }: Props) {
       </div>
     );
   }
-  const cover = album ? coverSrc(album, convertFileSrc, coverVersion) : null;
+  const cover = album ? coverSrc(album, convertFileSrc) : null;
   return (
     <div className="now-playing card">
       {cover ? <img className="cover" src={cover} alt="" /> : <div className="cover placeholder"><Icon name="disc" size={36} /></div>}

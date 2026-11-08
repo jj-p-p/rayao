@@ -9,7 +9,7 @@ import { activeLineIndex, formatLrc, parseLrc } from "./lrc.ts";
 import { cacheKey, LyricsResolver, nextDelayMs, parseCacheEntry, pickSearchHit, CACHE_TTL_MS, ERROR_TTL_MS, type Backend, type Http, type Clock, type LrclibHit } from "./lyrics.ts";
 import { clampVolume, skinBlob } from "./webampHost.ts";
 import { captureLayout, clampMoved, defaultLayout, fitToStage, parseLayout, positionsOf, rescaleLayout, sameLayout, toWebampWindowLayout, windowPixelSize, type PlayerLayout, type WebampWindowsState } from "./webampLayout.ts";
-import { reconcileVolume, scaleFromDoubled } from "./webampSync.ts";
+import { latestOnly, reconcileVolume, scaleFromDoubled } from "./webampSync.ts";
 import { clampMenuPosition, nextEnabledIndex } from "../components/menuLogic.ts";
 import { fileNameFromUrl, fromPlaylist, moveId, pathFromAssetUrl, removeIds, totalDuration } from "./queue/queue.ts";
 import { dirOf, isAbsolutePath, parseM3u, resolveEntryPath, serializeM3u } from "./queue/m3u.ts";
@@ -918,4 +918,25 @@ it("el cliente del museo rechaza descargas grandes y errores HTTP", async () => 
     msg2 = err instanceof Error ? err.message : "";
   }
   assert(msg2.includes("503"), "estado HTTP en el error: " + msg2);
+});
+
+it("latestOnly escribe de a una y solo la última de las que se juntaron", async () => {
+  const seen: number[] = [];
+  const finish: Array<() => void> = [];
+  const push = latestOnly<number>((v) => {
+    seen.push(v);
+    return new Promise<void>((r) => finish.push(r));
+  });
+  const settle = () => new Promise((r) => setTimeout(r, 0));
+  push(1);
+  push(2);
+  push(3);
+  eq(seen, [1], "no empieza otra mientras una sigue en curso");
+  finish[0]();
+  await settle();
+  eq(seen, [1, 3], "salta a la más nueva");
+  finish[1]();
+  await settle();
+  push(4);
+  eq(seen, [1, 3, 4], "libre, escribe de inmediato");
 });

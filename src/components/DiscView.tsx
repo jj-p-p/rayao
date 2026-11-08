@@ -15,7 +15,7 @@ interface Props {
   onEditTrack: (index: number, patch: { title?: string; artist?: string }) => void;
   onVariousArtists: (value: boolean) => void;
   /** Sums MusicBrainz results to the disc's editions; without it the search is not offered. */
-  onAddReleases?: (releases: ReleaseDto[]) => void;
+  onAddReleases?: (releases: ReleaseDto[], tocId: string | undefined) => void;
 }
 
 function releaseLabel(r: ReleaseDto, i: number): string {

@@ -306,13 +306,13 @@ run_mutation "album: real cover size not checked" $MB \
 echo "== TypeScript: src/player/library.ts (portadas y menú)"
 LIB=src/player/library.ts
 run_mutation "album: coverSrc without the version" $LIB \
-  'return version ? `${url}?v=${encodeURIComponent(version)}` : url;' 'return url;' "$ALBUM"
+  'return album.coverVersion ? `${url}?v=${encodeURIComponent(album.coverVersion)}` : url;' 'return url;' "$ALBUM"
 run_mutation "album: coverSrc does not encode the version" $LIB \
-  '?v=${encodeURIComponent(version)}' '?v=${version}' "$ALBUM"
+  '?v=${encodeURIComponent(album.coverVersion)}' '?v=${album.coverVersion}' "$ALBUM"
 run_mutation "album: coverSrc invents a URL without a cover" $LIB \
   'if (!album.coverPath) return null;' '' "$ALBUM"
 run_mutation "album: Webamp tracks ignore the cover version" $LIB \
-  'coverSrc({ coverPath }, toUrl, coverVersion)' 'coverSrc({ coverPath }, toUrl)' "$ALBUM"
+  'coverSrc({ coverPath, coverVersion }, toUrl)' 'coverSrc({ coverPath }, toUrl)' "$ALBUM"
 run_mutation "album: keyboard menu opens at the corner" $LIB \
   'if (clientX !== 0) return { x: clientX, y: clientY };' 'return { x: clientX, y: clientY };' "$ALBUM"
 run_mutation "album: pointer menu opens at the row center" $LIB \
@@ -329,6 +329,8 @@ run_mutation "album: dev CSP forbids the cover download" $CONF \
 
 echo "== TypeScript: src/state.ts (add-releases)"
 ST=src/state.ts
+run_mutation "album: add-releases takes the results of another disc" $ST \
+  'if (action.tocId !== state.lookup.drive.toc?.tocId) return state;' '' "$STATE"
 run_mutation "album: add-releases acts during a rip" $ST \
   'if (!state.lookup || state.phase !== "ready") return state;' 'if (!state.lookup) return state;' "$STATE"
 run_mutation "album: add-releases duplicates editions" $ST \
@@ -353,3 +355,16 @@ run_mutation "album: add-releases shares the release object" $ST \
   'const meta = cloneRelease(fresh[0]);' 'const meta = fresh[0];' "$STATE"
 run_mutation "album: editions without id collapse into one" $ST \
   '(r.id ?? `${r.artist}|${r.album}`)' '(r.id ?? "")' "$STATE"
+
+echo "== Revisión de la Fase 7"
+run_mutation "review: the edit does not list the locked files" $EDIT \
+  'const locked = draft.tracks.filter((t) => t.locked).map((t) => t.path);' 'const locked: string[] = [];' "$ALBUM"
+run_mutation "review: an unfinished image is offered to split" $AS \
+  'if (declared <= 0 && flac.md5Unset) return { kind: "unverified", path, fileName, trackCount: tracks.length };' '' "$ALBUM"
+E2E_D="node scripts/e2e/player-e2e.mjs >/dev/null 2>&1"
+run_mutation "review: save allowed while a cover downloads" src/player/album/AlbumEditor.tsx \
+  'const notReady = using !== null || (inspection === null && inspectError === null);' 'const notReady = inspection === null && inspectError === null;' "$E2E_D"
+run_mutation "review: the gear cannot close its menu" src/components/Menu.tsx \
+  ' && !anchor?.current?.contains(target)' '' "$E2E_D"
+run_mutation "review: lookup results are not tied to their disc" src/player/album/DiscLookup.tsx \
+  'onAddReleases(releases, toc?.tocId)' 'onAddReleases(releases, "otro")' "$E2E_D"

@@ -21,6 +21,8 @@ interface Props {
   label: string;
   items: MenuEntry[];
   onClose: () => void;
+  /** The button that opens the menu: it toggles it, so pressing it is not a click outside. */
+  anchor?: { current: HTMLElement | null };
 }
 
 /**
@@ -28,7 +30,7 @@ interface Props {
  * Rendered on document.body so no panel can clip it, above Webamp's windows.
  * Keyboard: arrows, Home, End, Enter, Space and Escape; Tab closes it.
  */
-export function Menu({ at, label, items, onClose }: Props) {
+export function Menu({ at, label, items, onClose, anchor }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<Point | null>(null);
   const disabled = items.map((i) => Boolean(i.disabled));
@@ -50,7 +52,8 @@ export function Menu({ at, label, items, onClose }: Props) {
 
   useEffect(() => {
     const onPointerDown = (e: PointerEvent) => {
-      if (!ref.current?.contains(e.target as Node)) onClose();
+      const target = e.target as Node;
+      if (!ref.current?.contains(target) && !anchor?.current?.contains(target)) onClose();
     };
     const dismiss = () => onClose();
     // On the document too: Escape must work even if the focus never reached the menu.
@@ -67,7 +70,7 @@ export function Menu({ at, label, items, onClose }: Props) {
       window.removeEventListener("resize", dismiss);
       window.removeEventListener("blur", dismiss);
     };
-  }, [onClose]);
+  }, [onClose, anchor]);
 
   function onKeyDown(e: ReactKeyboardEvent<HTMLDivElement>) {
     const nodes = Array.from(ref.current?.querySelectorAll<HTMLElement>("[role^=menuitem]") ?? []);

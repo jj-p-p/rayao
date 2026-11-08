@@ -67,6 +67,10 @@ const MOCK = `(() => {
       (window.__mbUrls = window.__mbUrls || []).push(String(url));
       return Promise.resolve(new Response(JSON.stringify({ "release-count": 1, releases: [mutantes] }), { status: 200, headers: { "Content-Type": "application/json" } }));
     }
+    if (String(url).startsWith("https://musicbrainz.org/ws/2/release?")) return Promise.resolve(new Response(JSON.stringify({ releases: [mutantes] }), { status: 200, headers: { "Content-Type": "application/json" } }));
+    if (String(url).startsWith("https://musicbrainz.org/ws/2/release/")) return Promise.resolve(new Response(JSON.stringify(mutantes), { status: 200, headers: { "Content-Type": "application/json" } }));
+    // The download of a cover stays pending until the test lets it go.
+    if (String(url).startsWith("https://coverartarchive.org/release/")) return new Promise((resolve) => { window.__releaseCover = () => resolve(new Response(new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]), { status: 200, headers: { "Content-Type": "image/jpeg" } })); });
     return realFetch(url, init);
   };
   const defaults = { uiMode: "listen", milkdropOnStart: true, webampScale: 2, volume: 60, showQueue: true, showNowPlaying: true, showLyrics: true, outDir: "C:\\\\M" };
@@ -85,6 +89,7 @@ const MOCK = `(() => {
     engine_drives: () => ({ drives: [unknownDisc.drive] }),
     engine_lookup: () => unknownDisc,
     album_inspect: (a) => inspections[a.folder],
+    album_cover_stage: () => ({ mime: "image/jpeg", bytes: 7 }),
     album_apply_edit: (a) => { window.__lastEdit = a.edit; return { index, written: a.edit.tracks.length, failed: [] }; },
     album_split: (a) => { window.__lastSplit = a; return index; },
     album_set_aside: (a) => { window.__lastAside = a; return index; },
@@ -405,6 +410,13 @@ async function main() {
     await cdp.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
     await sleep(100);
     check("Escape cierra el menú", !(await cdp.ev(`document.querySelector(".menu") !== null`)));
+    const gear = await center(".stage-bar .btn");
+    await clickAt(gear.x, gear.y);
+    await sleep(100);
+    check("la tuerca abre el menú", await cdp.ev(`document.querySelector(".menu") !== null`));
+    await clickAt(gear.x, gear.y);
+    await sleep(100);
+    check("la tuerca también lo cierra", !(await cdp.ev(`document.querySelector(".menu") !== null`)));
 
     // Resizing past the edge of the stage must not leave the window clipped.
     await dispatch({ type: "WINDOW_SIZE_CHANGED", windowId: "milkdrop", size: [16, 9] });
@@ -521,6 +533,7 @@ async function main() {
     const edit = await cdp.ev(`window.__lastEdit`);
     const first = edit.tracks.find((x) => x.path.includes("01. You Only Live Once"));
     check("The Strokes: el .cue completa artista, álbum, año y título", first?.set?.ARTIST === "The Strokes" && first?.set?.ALBUM === "First Impressions of Earth" && first?.set?.DATE === "2005" && first?.set?.TITLE === "You Only Live Once" && first?.set?.TRACKNUMBER === "01", JSON.stringify(first));
+    check("The Strokes: la imagen truncada queda marcada para que tampoco reciba portada", edit.locked?.length === 1 && edit.locked[0].includes("The Strokes - First"), JSON.stringify(edit.locked));
     check("The Strokes: se escriben las 11 pistas y no la imagen truncada", edit.tracks.length === 11 && !edit.tracks.some((x) => x.path.includes("The Strokes - First")), JSON.stringify(edit.tracks.map((x) => x.path)));
     await sleep(200);
     if (await cdp.ev(`document.querySelector(".ae-dialog") !== null`)) {
@@ -540,6 +553,23 @@ async function main() {
     await cdp.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
     await sleep(200);
     await clickButton("Cerrar").catch(() => {});
+    await sleep(200);
+
+    // ---------------------------------------------------------- a cover on its way
+    const saveDisabled = () => cdp.ev(`[...document.querySelectorAll(".ae-dialog button")].find((x) => x.textContent.trim().startsWith("Guardar")).disabled`);
+    await rightClick(await rowOf("Part Lies"));
+    await pickMenu("Buscar en internet");
+    await until("los candidatos", () => cdp.ev(`document.querySelector(".ae-candidates button") !== null`), 10000);
+    await clickButton("Usar");
+    await until("la descarga de la portada", () => cdp.ev(`typeof window.__releaseCover === "function"`), 10000);
+    check("mientras baja la portada hay cambios que guardar", (await dialogText()).includes("Resumen") || (await cdp.ev(`document.querySelector(".ae-summary") !== null`)));
+    check("mientras baja la portada no se puede guardar", await saveDisabled());
+    await cdp.ev(`window.__releaseCover()`);
+    await until("la portada lista", async () => !(await saveDisabled()), 10000);
+    check("con la portada lista, va en lo que se guarda", (await dialogText()).includes("Portada nueva"), (await dialogText()).slice(-400));
+    await clickButton("Cerrar");
+    await sleep(200);
+    await clickButton("Descartar");
     await sleep(200);
 
     // ---------------------------------------------------------- MusicBrainz on the rip screen

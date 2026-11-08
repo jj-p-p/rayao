@@ -254,6 +254,7 @@ test("sin ediciones el diff está vacío y Guardar queda deshabilitado", () => {
   eq(edit.tracks, []);
   eq(editHasChanges(edit), false);
   eq(edit.writeFolderImage, false, "sin portada nueva no se crea imagen de carpeta");
+  eq(edit.locked, [], "nada bloqueado");
   eq(summarizeEdit(edit), []);
 });
 
@@ -1097,12 +1098,28 @@ test("cover rechaza lo que supera el máximo, anunciado o real", async () => {
 
 // ---------------------------------------------------------------- portadas y menú
 
+test("buildEdit avisa qué archivos no debe tocar la portada", () => {
+  const base = draftFromAlbum(twoTracks());
+  const path = base.tracks[1].path;
+  const edit = buildEdit(setLockedPaths(base, [path]), { kind: "staged" }, false);
+  eq(edit.locked, [path]);
+  eq(edit.tracks.some((t) => t.path === path), false, "tampoco va en la lista de pistas");
+});
+
+test("assess no promete nada de una imagen con STREAMINFO sin terminar", () => {
+  const r = assess(remAlbum(), remInspection({ declaredSeconds: 0, md5Unset: true }));
+  eq(r.image?.kind, "unverified");
+  eq(r.lockedPaths.length, 1);
+  // Sin largo declarado pero con MD5, el motor puede comprobarla.
+  eq(assess(remAlbum(), remInspection({ declaredSeconds: 0, md5Unset: false })).image?.kind, "separable");
+});
+
 test("coverSrc versiona la URL para que el webview no muestre la portada anterior", () => {
   const toUrl = (p: string) => "http://asset.localhost/" + p;
-  eq(coverSrc({ coverPath: "c.jpg" }, toUrl, "2026-11-08T10:00:00Z"), "http://asset.localhost/c.jpg?v=2026-11-08T10%3A00%3A00Z");
+  eq(coverSrc({ coverPath: "c.jpg", coverVersion: "a/b" }, toUrl), "http://asset.localhost/c.jpg?v=a%2Fb");
   eq(coverSrc({ coverPath: "c.jpg" }, toUrl), "http://asset.localhost/c.jpg");
-  eq(coverSrc({ coverPath: "c.jpg" }, toUrl, ""), "http://asset.localhost/c.jpg");
-  eq(coverSrc({ coverPath: null }, toUrl, "v"), null);
+  eq(coverSrc({ coverPath: "c.jpg", coverVersion: null }, toUrl), "http://asset.localhost/c.jpg");
+  eq(coverSrc({ coverPath: null, coverVersion: "v" }, toUrl), null);
 });
 
 test("toWebampTracks acepta la versión de portada sin cambiar las URL de audio", () => {

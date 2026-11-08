@@ -254,7 +254,8 @@ export function buildEdit(draft: AlbumDraft, cover: CoverEdit, writeFolderImage:
     // A new cover reaches every file of the album even when its tags stay the same.
     if (cover || Object.keys(edit.set).length > 0 || edit.remove.length > 0) tracks.push(edit);
   }
-  return { folder: draft.folder, tracks, cover, writeFolderImage: cover !== null && writeFolderImage };
+  const locked = draft.tracks.filter((t) => t.locked).map((t) => t.path);
+  return { folder: draft.folder, tracks, cover, locked, writeFolderImage: cover !== null && writeFolderImage };
 }
 
 export function editHasChanges(edit: AlbumEdit): boolean {

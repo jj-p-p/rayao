@@ -49,6 +49,10 @@ pub struct Album {
     pub year: String,
     pub folder: String,
     pub cover_path: Option<String>,
+    /// Changes when the image does: the cached file keeps its name, so the UI needs
+    /// this to tell the webview that it holds a different picture.
+    #[serde(default)]
+    pub cover_version: Option<String>,
     pub tracks: Vec<Track>,
 }
 
@@ -191,8 +195,17 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>, depth: usize) {
 
 /// FNV-1a 64-bit, hex encoded: a stable id for a folder path across scans.
 pub fn stable_id(text: &str) -> String {
+    fnv1a(text.to_lowercase().as_bytes())
+}
+
+/// Identifies the bytes of a cover.
+fn content_version(data: &[u8]) -> String {
+    fnv1a(data)
+}
+
+fn fnv1a(bytes: &[u8]) -> String {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for b in text.to_lowercase().as_bytes() {
+    for b in bytes {
         hash ^= u64::from(*b);
         hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
     }
@@ -274,6 +287,7 @@ pub fn cover_extension(mime: &str) -> Option<&'static str> {
 struct FolderEntry {
     tracks: Vec<Track>,
     cover_path: Option<String>,
+    cover_version: Option<String>,
 }
 
 /// Builds the index from the files, grouping tracks by folder into albums.
@@ -314,6 +328,7 @@ where
             if let Some(p) = meta.cover() {
                 if let Some(ext) = cover_extension(&p.mime) {
                     entry.cover_path = write_cover(covers_dir, &stable_id(&folder), ext, &p.data);
+                    entry.cover_version = entry.cover_path.as_ref().map(|_| content_version(&p.data));
                 }
             }
         }
@@ -328,7 +343,7 @@ where
 
     let mut albums = Vec::new();
     for (folder, entry) in by_folder {
-        let FolderEntry { mut tracks, cover_path } = entry;
+        let FolderEntry { mut tracks, cover_path, cover_version } = entry;
         tracks.sort_by(|a, b| {
             (a.disc_number.unwrap_or(1), a.track_number.unwrap_or(u32::MAX), &a.path)
                 .cmp(&(b.disc_number.unwrap_or(1), b.track_number.unwrap_or(u32::MAX), &b.path))
@@ -345,6 +360,7 @@ where
             year,
             folder,
             cover_path,
+            cover_version,
             tracks,
         });
     }
@@ -690,6 +706,7 @@ mod tests {
             year: year.into(),
             folder: format!(r"C:\M\{title}"),
             cover_path: None,
+            cover_version: None,
             tracks: Vec::new(),
         }
     }

@@ -12,7 +12,8 @@ interface Props {
   toc: TocDto | undefined;
   artist: string;
   album: string;
-  onAddReleases: (releases: ReleaseDto[]) => void;
+  /** `tocId` is the disc the search was asked about, which may no longer be in the drive. */
+  onAddReleases: (releases: ReleaseDto[], tocId: string | undefined) => void;
   client?: MusicBrainzClient;
 }
 
@@ -38,7 +39,7 @@ export function DiscLookup({ toc, artist, album, onAddReleases, client }: Props)
     const releases = rankCandidates(candidates, count, durations)
       .map((c) => toReleaseDto(c, count, durations))
       .filter((r): r is ReleaseDto => r !== null);
-    if (releases.length > 0) onAddReleases(releases);
+    if (releases.length > 0) onAddReleases(releases, toc?.tocId);
     return releases.length;
   }
 

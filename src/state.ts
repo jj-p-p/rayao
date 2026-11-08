@@ -101,7 +101,7 @@ export type Action =
   | { type: "lookup"; lookup: LookupResult }
   | { type: "no-disc" }
   | { type: "select-release"; index: number }
-  | { type: "add-releases"; releases: ReleaseDto[] }
+  | { type: "add-releases"; releases: ReleaseDto[]; tocId: string | undefined }
   | { type: "edit-meta"; patch: Partial<ReleaseDto> }
   | { type: "edit-track"; index: number; patch: Partial<MetaTrackDto> }
   | { type: "various-artists"; value: boolean }
@@ -251,6 +251,8 @@ export function reducer(state: State, action: Action): State {
     case "add-releases": {
       // Durante el ripeo la edición ya se envió al motor: no se cambia nada.
       if (!state.lookup || state.phase !== "ready") return state;
+      // A search outlives a change of disc: its results belong to the disc it asked about.
+      if (action.tocId !== state.lookup.drive.toc?.tocId) return state;
       const seen = new Set(state.lookup.releases.map(releaseKey));
       const fresh = action.releases.filter((r) => {
         const k = releaseKey(r);
