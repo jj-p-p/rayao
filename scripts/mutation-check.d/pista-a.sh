@@ -88,3 +88,7 @@ run_mutation "A e2e: a resize past the edge stays clipped" src/player/webampHost
   };' '  };' "$E2E"
 run_mutation "A e2e: EQ on button is not mirrored" src/player/eq/EqPanel.tsx \
   'setOn(isEqOn(store));' '' "$E2E"
+run_mutation "A e2e: taskbar buttons do nothing" src/player/PlayerView.tsx \
+  'else if (action === "next") webampHost.next();' 'else if (action === "next") {}' "$E2E"
+run_mutation "A e2e: taskbar middle button does not follow playback" src/player/PlayerView.tsx \
+  'const off = webampHost.subscribe(show);' 'const off = () => {};' "$E2E"

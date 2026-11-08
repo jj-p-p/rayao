@@ -3,7 +3,7 @@ import { convertFileSrc } from "@tauri-apps/api/core";
 import { Icon } from "../components/Icon.tsx";
 import { reportFrontendError } from "../diagnostics.ts";
 import type { Settings } from "../settings.ts";
-import { onLibraryProgress, playerApi } from "./api.ts";
+import { onLibraryProgress, onTaskbarAction, playerApi, setTaskbarPlaying } from "./api.ts";
 import { findAlbumByFolder, sortTracks, toWebampTracks, trackForUrl } from "./library.ts";
 import { LibraryPane } from "./LibraryPane.tsx";
 import { AlbumManager, type AlbumManagerHandle } from "./album/AlbumManager.tsx";
@@ -282,12 +282,45 @@ export function PlayerView({ visible, settings, pendingFolder, onPendingHandled,
     webampHost.setTracksToPlay(tracks);
   }, []);
 
+  const playPause = useCallback(() => {
+    if (webampHost.status() === "PLAYING") webampHost.pause();
+    else webampHost.play();
+  }, []);
+
+  // The buttons on the taskbar thumbnail: they act on Webamp and show its state.
+  useEffect(() => {
+    if (!mounted) return;
+    let cancelled = false;
+    let unlisten: (() => void) | null = null;
+    onTaskbarAction((action) => {
+      if (action === "previous") webampHost.previous();
+      else if (action === "next") webampHost.next();
+      else playPause();
+    }).then((u) => {
+      if (cancelled) u();
+      else unlisten = u;
+    });
+    let shown: boolean | null = null;
+    const show = () => {
+      const playing = webampHost.status() === "PLAYING";
+      if (playing === shown) return;
+      shown = playing;
+      setTaskbarPlaying(playing).catch((err) => void reportFrontendError("player:taskbar", err));
+    };
+    show();
+    const off = webampHost.subscribe(show);
+    return () => {
+      cancelled = true;
+      unlisten?.();
+      off();
+    };
+  }, [mounted, playPause]);
+
   const onShortcut = useCallback(
     (a: ShortcutAction) => {
       switch (a.type) {
         case "play-pause":
-          if (webampHost.status() === "PLAYING") webampHost.pause();
-          else webampHost.play();
+          playPause();
           break;
         case "seek":
           webampHost.seekBy(a.seconds);
@@ -310,7 +343,7 @@ export function PlayerView({ visible, settings, pendingFolder, onPendingHandled,
           break;
       }
     },
-    [onSettings, changeVolume, toggleMute, settings.showLyrics, settings.showQueue],
+    [onSettings, playPause, changeVolume, toggleMute, settings.showLyrics, settings.showQueue],
   );
   useShortcuts(visible && mounted, onShortcut);
 

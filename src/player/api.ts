@@ -26,6 +26,18 @@ export const playerApi = {
   playlistRead: (path: string) => invoke<string>("playlist_read", { path }),
 };
 
+export type TaskbarAction = "previous" | "toggle" | "next";
+
+/** Clicks on the buttons of the taskbar thumbnail (ADR-0015). */
+export function onTaskbarAction(handler: (action: TaskbarAction) => void): Promise<UnlistenFn> {
+  return listen<{ action: TaskbarAction }>("rayao://taskbar", (evt) => handler(evt.payload.action));
+}
+
+/** The middle button shows pause while music plays and play otherwise. */
+export function setTaskbarPlaying(playing: boolean): Promise<void> {
+  return invoke<void>("taskbar_set_playing", { playing });
+}
+
 export function onLibraryProgress(handler: (p: LibraryProgress) => void): Promise<UnlistenFn> {
   return listen<LibraryProgress>("rayao://library-progress", (evt) => handler(evt.payload));
 }

@@ -90,10 +90,16 @@ const MOCK = `(() => {
     album_set_aside: (a) => { window.__lastAside = a; return index; },
   };
   let nextId = 1;
+  const callbacks = new Map();
+  const listeners = [];
+  handlers["plugin:event|listen"] = (a) => { listeners.push({ event: a.event, handler: a.handler }); return listeners.length; };
+  handlers.taskbar_set_playing = (a) => { (window.__taskbarPlaying = window.__taskbarPlaying || []).push(a.playing); return null; };
+  // Delivers an event the way the shell would.
+  window.__emit = (event, payload) => { for (const l of listeners) if (l.event === event && callbacks.has(l.handler)) callbacks.get(l.handler)({ event, id: 0, payload }); };
   window.__TAURI_INTERNALS__ = {
     invoke: async (cmd, args) => (handlers[cmd] ? handlers[cmd](args || {}) : null),
-    transformCallback: () => nextId++,
-    unregisterCallback: () => {},
+    transformCallback: (cb) => { const id = nextId++; callbacks.set(id, cb); return id; },
+    unregisterCallback: (id) => callbacks.delete(id),
     convertFileSrc: (p) => "data:," + encodeURIComponent(p),
     metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main", windowLabel: "main" } },
   };
@@ -450,6 +456,28 @@ async function main() {
     const thumb = await cdp.ev(`(() => { const s = getComputedStyle(document.querySelector(".library-list"), "::-webkit-scrollbar-track"); const t = getComputedStyle(document.querySelector(".library-list"), "::-webkit-scrollbar-thumb"); const b = getComputedStyle(document.querySelector(".library-list"), "::-webkit-scrollbar-button"); return { track: s.backgroundColor, thumb: t.backgroundColor, button: b.display }; })()`);
     check("scrollbar sin riel ni flechas, solo el detalle", thumb.track === "rgba(0, 0, 0, 0)" && thumb.button === "none" && thumb.thumb !== "rgba(0, 0, 0, 0)", JSON.stringify(thumb));
     await shot("08-scrollbars");
+
+    // ---------------------------------------------------------- taskbar thumbnail buttons
+    const spied = await cdp.ev(`(async () => { const h = ${HOST}; window.__calls = []; for (const m of ["previous", "next", "play", "pause"]) { h[m] = () => window.__calls.push(m); } return true; })()`);
+    check("se pudo observar el transporte", spied === true);
+    const taskbar = () => cdp.ev(`window.__taskbarPlaying ?? []`);
+    check("al montar, el botón central parte en reproducir", (await taskbar()).at(-1) === false, JSON.stringify(await taskbar()));
+    await dispatch({ type: "IS_PLAYING" });
+    await sleep(100);
+    check("al sonar, el botón central pasa a pausar", (await taskbar()).at(-1) === true, JSON.stringify(await taskbar()));
+    const writesBefore = (await taskbar()).length;
+    await dispatch({ type: "SET_VOLUME", volume: 41 });
+    await sleep(100);
+    check("otros cambios del reproductor no molestan a la barra", (await taskbar()).length === writesBefore, JSON.stringify(await taskbar()));
+    await cdp.ev(`["previous", "toggle", "next"].forEach((action) => window.__emit("rayao://taskbar", { action }))`);
+    await sleep(100);
+    check("los botones controlan la reproducción: sonando, el central pausa", same(await cdp.ev(`window.__calls`), ["previous", "pause", "next"]), JSON.stringify(await cdp.ev(`window.__calls`)));
+    await dispatch({ type: "STOP" });
+    await sleep(100);
+    check("al detenerse, el botón central vuelve a reproducir", (await taskbar()).at(-1) === false, JSON.stringify(await taskbar()));
+    await cdp.ev(`window.__calls = []; window.__emit("rayao://taskbar", { action: "toggle" })`);
+    await sleep(100);
+    check("detenido, el botón central reproduce", same(await cdp.ev(`window.__calls`), ["play"]), JSON.stringify(await cdp.ev(`window.__calls`)));
 
     // ---------------------------------------------------------- right click on an album
     await cdp.ev(`document.querySelector(".library-list").scrollTop = 0`);
