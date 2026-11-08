@@ -33,6 +33,13 @@ export type IconName =
   | "save"
   | "mute"
   | "volume"
+  | "equalizer"
+  | "visualizer"
+  | "skins"
+  | "edit"
+  | "image"
+  | "search"
+  | "split"
   | "spinner";
 
 interface Props {
@@ -216,6 +223,62 @@ const paths: Record<IconName, React.ReactNode> = {
       <path d="M4 14v-3a8 8 0 0 1 16 0v3" />
       <rect x="4" y="14" width="4" height="6" rx="1.5" />
       <rect x="16" y="14" width="4" height="6" rx="1.5" />
+    </>
+  ),
+  // Vertical faders, each with its knob at a different height.
+  equalizer: (
+    <>
+      <path d="M5 3v6" />
+      <path d="M5 13v8" />
+      <circle cx="5" cy="11" r="2" />
+      <path d="M12 3v11" />
+      <path d="M12 18v3" />
+      <circle cx="12" cy="16" r="2" />
+      <path d="M19 3v2" />
+      <path d="M19 9v12" />
+      <circle cx="19" cy="7" r="2" />
+    </>
+  ),
+  // A waveform: what a visualizer draws.
+  visualizer: <path d="M2 12h3l2.5-7 4 15 4-11 2 3h4.5" />,
+  // A paint roller, for the look of the player.
+  skins: (
+    <>
+      <rect x="3" y="4" width="15" height="6" rx="1.5" />
+      <path d="M18 7h3v5l-9 2v3" />
+      <rect x="10.5" y="17" width="3" height="4.5" rx="1" />
+    </>
+  ),
+  edit: (
+    <>
+      <path d="M4 20h4L19 9l-4-4L4 16z" />
+      <path d="M13.5 6.5l4 4" />
+    </>
+  ),
+  image: (
+    <>
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <circle cx="9" cy="10" r="1.75" />
+      <path d="M21 16l-5-5-9 9" />
+    </>
+  ),
+  search: (
+    <>
+      <circle cx="11" cy="11" r="7" />
+      <path d="M20.5 20.5L16 16" />
+    </>
+  ),
+  // One bar cut into pieces: a disc image split into tracks.
+  split: (
+    <>
+      <path d="M3 6h18" />
+      <path d="M12 6v4" />
+      <path d="M3 18h4" />
+      <path d="M10 18h4" />
+      <path d="M17 18h4" />
+      <path d="M12 10l-7 5" />
+      <path d="M12 10v5" />
+      <path d="M12 10l7 5" />
     </>
   ),
   spinner: <path d="M12 3a9 9 0 0 1 9 9" />,

@@ -196,6 +196,21 @@ red hasta que el usuario abra la galería.
 | Checklist manual del modo Escuchar (ventana, scroll, volumen, letra, galería, EQ por álbum, cola) | principal con el usuario | A a D | `docs/03-verificacion-manual.md` sección 9 aprobada por el usuario. |
 | Code review de la fase | principal | A a D | Hallazgos resueltos y mutaciones en verde. |
 
+## Fase 7: ventanas, controles y edición de discos (2026-11-08)
+
+Contrato entre pistas en `docs/05-edicion-y-ventanas.md`; decisiones en ADR-0011 a ADR-0014.
+Las pistas B, C y D corren en worktrees. **El motor no se compila en el árbol principal
+mientras la app instalada esté abierta**: esa app usa `engine/bin/Release` de este repo.
+
+| Pista | Alcance | Responsable | Listo cuando |
+|---|---|---|---|
+| Base | `Menu`, iconos nuevos, docs y ADR | principal | Commit en `main` del que salen las pistas. |
+| A: ventanas y controles | Disposición persistente, volumen y EQ sincronizados, tuerca, scrollbars, retiro de la imagen única en la UI | principal | Prueba de integración en Edge sin interfaz: mover, redimensionar y reiniciar conservan la disposición. |
+| B: backend de edición | Escritor FLAC, `album.rs`, comandos del contrato, disposición en disco | subagente B | Audio byte a byte idéntico; `cargo test` y mutaciones en rojo. |
+| C: separación en el motor | `RayaoEngine split` con prueba de PCM | subagente C | Imagen sintética y copia del R.E.M. separadas con MD5 igual; selftest en verde. |
+| D: interfaz de edición | Menú contextual, diálogo, cue, MusicBrainz, búsqueda en el ripeo, CSP | subagente D | Lógica pura probada; compila contra el contrato. |
+| Integración | Fusión de pistas, conexión en `PlayerView`, code review, mutaciones | principal | Todo en verde y verificación manual documentada. |
+
 ## Riesgos
 
 | Riesgo | Impacto | Mitigación |
