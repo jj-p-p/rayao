@@ -367,14 +367,8 @@ run_mutation "B: layout size is not checked" $ALBUM \
 run_mutation "B: layout limit is off by one" $ALBUM \
   'if text.len() > MAX_LAYOUT_BYTES {' 'if text.len() >= MAX_LAYOUT_BYTES {' "$RUST"
 run_mutation "B: invalid layout is returned as text" $ALBUM \
-  '    serde_json::from_str(&text).ok()
-}
-
-/// `player_layout_set`.' \
-  '    Some(serde_json::from_str(&text).unwrap_or(serde_json::Value::String(text)))
-}
-
-/// `player_layout_set`.' "$RUST"
+  'serde_json::from_str(&text).ok()' \
+  'Some(serde_json::from_str(&text).unwrap_or(serde_json::Value::String(text)))' "$RUST"
 run_mutation "B: atomic write leaves its temporary file" $ALBUM \
   '    flac::rename_retrying(temp.path(), path)?;
     temp.keep();
