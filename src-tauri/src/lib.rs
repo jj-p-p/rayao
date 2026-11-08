@@ -6,6 +6,7 @@
 //! ones (rip, repair) as Tauri events, forwards stop/pause over stdin, and
 //! persists user settings.
 
+pub mod album;
 pub mod eq_profiles;
 pub mod flac;
 pub mod library;
@@ -21,11 +22,12 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 pub const ENGINE_EVENT: &str = "rayao://engine";
 pub const ENGINE_EXIT_EVENT: &str = "rayao://engine-exit";
+pub const SPLIT_EVENT: &str = "rayao://split";
 
 #[derive(Debug, thiserror::Error)]
 pub enum AppError {
@@ -59,6 +61,10 @@ pub struct AppState {
     allowed_roots: Mutex<BTreeSet<String>>,
     /// Installed Winamp skins (ADR-0008).
     skins: skins::SkinStore,
+    /// The one split that may run; independent of the rip's slot in `active`.
+    split: Arc<album::SplitRunner>,
+    /// Serializes the read-modify-write of the saved library index.
+    index_lock: Arc<Mutex<()>>,
 }
 
 #[derive(Debug, Clone)]
@@ -71,6 +77,10 @@ pub struct LibraryPaths {
     covers_dir: PathBuf,
     /// `<app local data>/lyrics-cache.json`.
     lyrics_file: PathBuf,
+    /// `<app local data>/covers-staged/`: the image waiting for an album edit.
+    staged_dir: PathBuf,
+    /// `<app config>/player-layout.json`: the Winamp windows.
+    layout_file: PathBuf,
 }
 
 pub const LIBRARY_PROGRESS_EVENT: &str = "rayao://library-progress";
@@ -519,6 +529,7 @@ async fn library_scan(app: AppHandle, state: State<'_, AppState>) -> Result<Libr
         return Ok(index);
     }
     let emitter = app.clone();
+    let index_lock = state.index_lock.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let files = library::collect_flac_files(&roots);
         let index = library::build_index(
@@ -530,6 +541,7 @@ async fn library_scan(app: AppHandle, state: State<'_, AppState>) -> Result<Libr
                 let _ = emitter.emit(LIBRARY_PROGRESS_EVENT, progress);
             },
         );
+        let _guard = index_lock.lock().unwrap_or_else(|e| e.into_inner());
         library::save_index(&paths.index_file, &index)?;
         Ok(index)
     })
@@ -785,6 +797,116 @@ mod library_command_tests {
     }
 }
 
+// ------------------------------------------------------------ album editing (docs/05)
+
+#[tauri::command]
+fn player_layout_get(state: State<AppState>) -> Option<serde_json::Value> {
+    album::layout_load(&state.library.layout_file)
+}
+
+#[tauri::command]
+fn player_layout_set(state: State<AppState>, layout: serde_json::Value) -> Result<()> {
+    album::layout_save(&state.library.layout_file, &layout).map_err(AppError::Msg)
+}
+
+fn album_ctx(state: &AppState) -> album::AlbumCtx {
+    album::AlbumCtx {
+        roots: current_roots(state),
+        index_file: state.library.index_file.clone(),
+        covers_dir: state.library.covers_dir.clone(),
+        staged_dir: state.library.staged_dir.clone(),
+        index_lock: state.index_lock.clone(),
+    }
+}
+
+/// Album work reads and rewrites whole files: it never runs on the command thread.
+async fn album_blocking<T, F>(work: F) -> Result<T>
+where
+    T: Send + 'static,
+    F: FnOnce() -> std::result::Result<T, String> + Send + 'static,
+{
+    tauri::async_runtime::spawn_blocking(work)
+        .await
+        .map_err(|e| AppError::Msg(format!("La operación se interrumpió: {e}")))?
+        .map_err(AppError::Msg)
+}
+
+#[tauri::command]
+async fn album_inspect(state: State<'_, AppState>, folder: String) -> Result<album::AlbumInspection> {
+    let ctx = album_ctx(&state);
+    album_blocking(move || album::inspect(&ctx, &folder)).await
+}
+
+/// The image arrives as the raw request body, like a skin from the museum.
+#[tauri::command]
+fn album_cover_stage(state: State<AppState>, request: tauri::ipc::Request<'_>) -> Result<album::StagedCover> {
+    let bytes = match request.body() {
+        tauri::ipc::InvokeBody::Raw(b) => b.as_slice(),
+        _ => return Err(AppError::Msg("La imagen debe enviarse como cuerpo binario.".into())),
+    };
+    album::stage_cover(&state.library.staged_dir, bytes).map_err(AppError::Msg)
+}
+
+#[tauri::command]
+async fn album_apply_edit(state: State<'_, AppState>, edit: album::AlbumEdit) -> Result<album::AlbumApplyResult> {
+    let ctx = album_ctx(&state);
+    album_blocking(move || album::apply_edit(&ctx, &edit)).await
+}
+
+#[tauri::command]
+async fn album_rescan(state: State<'_, AppState>, folder: String) -> Result<LibraryIndex> {
+    let ctx = album_ctx(&state);
+    album_blocking(move || album::rescan(&ctx, &folder)).await
+}
+
+#[tauri::command]
+async fn album_set_aside(state: State<'_, AppState>, folder: String, path: String) -> Result<LibraryIndex> {
+    let ctx = album_ctx(&state);
+    album_blocking(move || album::set_aside(&ctx, &folder, &path)).await
+}
+
+#[tauri::command]
+async fn album_add_track(
+    state: State<'_, AppState>,
+    folder: String,
+    source: String,
+    set: std::collections::BTreeMap<String, String>,
+) -> Result<LibraryIndex> {
+    let ctx = album_ctx(&state);
+    album_blocking(move || album::add_track(&ctx, &folder, &source, &set)).await
+}
+
+/// Runs `RayaoEngine split` to the end. It does not use the rip's job slot: it
+/// never touches the drive and may run during a rip, but only one at a time.
+#[tauri::command]
+async fn album_split(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    cue_path: String,
+    track_template: Option<String>,
+    embed_cover: bool,
+) -> Result<LibraryIndex> {
+    let ctx = album_ctx(&state);
+    let engine_dir = state.engine_dir.clone();
+    let runner = state.split.clone();
+    album_blocking(move || {
+        let (cue, folder) = album::split_paths(&ctx, &cue_path)?;
+        let exe = engine_exe(&engine_dir).map_err(|e| e.to_string())?;
+        let mut command = base_command(&exe);
+        command.args(album::split_args(&cue, track_template.as_deref(), embed_cover));
+        runner.run(command, |progress| {
+            let _ = app.emit(SPLIT_EVENT, progress);
+        })?;
+        album::refresh_folder(&ctx, &folder)
+    })
+    .await
+}
+
+#[tauri::command]
+fn album_split_cancel(state: State<AppState>) {
+    state.split.cancel();
+}
+
 // ------------------------------------------------------------ one-shots
 
 #[tauri::command]
@@ -942,6 +1064,8 @@ pub fn run() {
                 index_file: data_dir.join("library-index.json"),
                 covers_dir: data_dir.join("covers"),
                 lyrics_file: data_dir.join("lyrics-cache.json"),
+                staged_dir: data_dir.join("covers-staged"),
+                layout_file: config_dir.join("player-layout.json"),
             };
             let lyrics = Mutex::new(LyricsCache::load(&library.lyrics_file));
             app.manage(AppState {
@@ -953,6 +1077,8 @@ pub fn run() {
                 lyrics_save_pending: AtomicBool::new(false),
                 allowed_roots: Mutex::new(BTreeSet::new()),
                 skins: skins::SkinStore::new(data_dir.join("skins")),
+                split: Arc::new(album::SplitRunner::default()),
+                index_lock: Arc::new(Mutex::new(())),
             });
             // The library folders and the cover cache must be reachable through
             // asset:// from the first frame.
@@ -996,6 +1122,16 @@ pub fn run() {
             eq_import_file,
             playlist_write,
             playlist_read,
+            player_layout_get,
+            player_layout_set,
+            album_inspect,
+            album_cover_stage,
+            album_apply_edit,
+            album_rescan,
+            album_set_aside,
+            album_add_track,
+            album_split,
+            album_split_cancel,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Rayao")
