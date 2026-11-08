@@ -1,4 +1,6 @@
+import { useState } from "react";
 import type { LookupResult, ReleaseDto } from "../engine.ts";
+import { DiscLookup } from "../player/album/DiscLookup.tsx";
 import { formatDuration } from "../state.ts";
 import { Icon } from "./Icon.tsx";
 
@@ -12,6 +14,8 @@ interface Props {
   onEditMeta: (patch: Partial<ReleaseDto>) => void;
   onEditTrack: (index: number, patch: { title?: string; artist?: string }) => void;
   onVariousArtists: (value: boolean) => void;
+  /** Sums MusicBrainz results to the disc's editions; without it the search is not offered. */
+  onAddReleases?: (releases: ReleaseDto[]) => void;
 }
 
 function releaseLabel(r: ReleaseDto, i: number): string {
@@ -33,7 +37,11 @@ export function DiscView({
   onEditMeta,
   onEditTrack,
   onVariousArtists,
+  onAddReleases,
 }: Props) {
+  // A cover that fails to load falls back to the placeholder; a new URL gets a new try.
+  const [failedCover, setFailedCover] = useState<string | null>(null);
+  const coverPreview = meta.coverThumb || meta.coverThumbUrl || null;
   const toc = lookup.drive.toc;
   const audioTracks = toc ? toc.tracks.filter((t) => t.isAudio) : [];
   const ar = lookup.accurateRip;
@@ -43,8 +51,8 @@ export function DiscView({
     <div className="card">
       <div className="disc-head">
         <div className="cover">
-          {meta.coverThumb ? (
-            <img src={meta.coverThumb} alt={`Carátula de ${meta.album}`} />
+          {coverPreview && coverPreview !== failedCover ? (
+            <img src={coverPreview} alt={`Carátula de ${meta.album}`} onError={() => setFailedCover(coverPreview)} />
           ) : (
             <Icon name="music" size={44} title="Sin carátula" />
           )}
@@ -116,6 +124,8 @@ export function DiscView({
           ) : null}
         </div>
       </div>
+
+      {onAddReleases ? <DiscLookup toc={toc} artist={meta.artist} album={meta.album} onAddReleases={onAddReleases} /> : null}
 
       <div className="row between" style={{ marginTop: "0.9rem" }}>
         <h3 style={{ margin: 0 }}>Pistas</h3>
