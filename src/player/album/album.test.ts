@@ -758,6 +758,9 @@ test("buildSearchUrl arma frases por campo y codifica la consulta", () => {
   eq(new URL(buildSearchUrl("A", "  ")!).searchParams.get("query"), 'artist:"A"');
   eq(new URL(buildSearchUrl("A", "B", true)!).searchParams.get("query"), "release:(B) AND artist:(A)");
   eq(buildSearchUrl(" ", ""), null);
+  const raw = buildSearchUrl("Simon & Garfunkel", "Bridge")!;
+  ok(!/[ "]/.test(raw), "ni espacios ni comillas en la URL: " + raw);
+  eq(new URL(raw).searchParams.get("fmt"), "json", "un & del usuario no parte la consulta");
 });
 
 test("una comilla del usuario no rompe la frase ni inyecta campos", () => {
@@ -870,6 +873,7 @@ test("scoreMedium premia el conteo y las duraciones por posición", () => {
   eq(scoreMedium(m, 3, [100, 200, 300]), 1);
   near(scoreMedium(m, 3, [100, 200, 301.9]), 1, 1e-9, "hasta 2 s de diferencia es coincidencia plena");
   eq(scoreMedium(m, 3, [400, 500, 600]), 0.5, "duraciones lejanas solo conservan el conteo");
+  eq(scoreMedium(m, 3, [150, 250, 350]), 0.5, "desde 30 s la pista no suma nada ni resta");
   near(scoreMedium(m, 6, [100, 200, 300]), 0.75, 1e-9, "la mitad de las pistas puntúa la mitad en conteo");
   near(scoreMedium(m, 3, [116]) , 0.5 + 0.5 * (1 - 14 / 28), 1e-9, "disminuye de forma lineal entre 2 y 30 s");
   eq(scoreMedium(medium(1, []), 3, [100]), 0, "sin pistas ni conteo");
@@ -951,6 +955,7 @@ test("sniffImage reconoce JPEG y PNG por su firma, no por la extensión", () => 
   eq(sniffImage(buf(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0b)), null);
   eq(sniffImage(buf(0x3c, 0x68, 0x74, 0x6d)), null, "una página de error HTML");
   eq(sniffImage(buf(0xff, 0xd8)), null);
+  eq(sniffImage(buf(0xff, 0xd8, 0x00, 0xe0)), null, "los tres bytes cuentan");
   eq(sniffImage(buf()), null);
 });
 
