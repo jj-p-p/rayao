@@ -117,7 +117,7 @@ export function stepRhythm(state: RhythmState, dt: number, bands: Bands, random:
   return { state: next, change: null };
 }
 
-/** How many of the last visuals are not repeated. */
+/** How many of the last visuals are not repeated: up to half of them, or none could come back. */
 const RECENT = 24;
 
 /**
@@ -127,7 +127,7 @@ const RECENT = 24;
 export function pickPreset(count: number, current: number | null, history: readonly number[], shuffle: boolean, random: () => number): number | null {
   if (count <= 0) return null;
   if (!shuffle) return current === null ? 0 : (current + 1) % count;
-  const recent = new Set(history.slice(-RECENT));
+  const recent = new Set(history.slice(-Math.min(RECENT, Math.floor(count / 2))));
   if (current !== null) recent.add(current);
   let open: number[] = [];
   for (let i = 0; i < count; i++) if (!recent.has(i)) open.push(i);

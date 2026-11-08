@@ -10,7 +10,7 @@ import { cacheKey, LyricsResolver, nextDelayMs, parseCacheEntry, pickSearchHit, 
 import { clampVolume, skinBlob } from "./webampHost.ts";
 import { captureLayout, clampMoved, defaultLayout, fitToStage, parseLayout, positionsOf, rescaleLayout, sameLayout, toWebampWindowLayout, windowPixelSize, type PlayerLayout, type WebampWindowsState } from "./webampLayout.ts";
 import { captureSession, parseSession, restorable } from "./session.ts";
-import { latestOnly, reconcileVolume, scaleFromDoubled, wheelStep } from "./webampSync.ts";
+import { latestOnly, nextScale, reconcileVolume, wheelStep } from "./webampSync.ts";
 import { bandEnergies, createRhythm, forgetAverage, noteChange, pickPreset, relativeLoudness, RHYTHM, stepRhythm, type RhythmState } from "./milkdropRhythm.ts";
 import { MilkdropDirector } from "./milkdropDirector.ts";
 import { clampMenuPosition, nextEnabledIndex } from "../components/menuLogic.ts";
@@ -411,6 +411,7 @@ it("trackForUrl encuentra la pista de la biblioteca a partir de la url de Webamp
 // ---------------------------------------------------------------- ajustes
 
 it("mergeSettings valida los ajustes del reproductor", () => {
+  eq(mergeSettings({ webampScale: 1.5 }, "M").webampScale, 1.5);
   const good = mergeSettings({ uiMode: "listen", webampScale: 2, useLrclib: false, defaultSkin: "s.wsz" }, "M");
   eq(good.uiMode, "listen");
   eq(good.webampScale, 2);
@@ -432,16 +433,17 @@ it("mergeSettings valida los ajustes del reproductor", () => {
 
 // ---------------------------------------------------------------- ventana de Webamp
 
-// The arrangement from the user's report: 2x, shaded equalizer, tall playlist, large Milkdrop.
+// The arrangement from the user's report: 2x, shaded equalizer, large Milkdrop. In Webamp's
+// units; on screen the group measures 1150 x 492 and starts at (20, 34).
 function reportedLayout(): PlayerLayout {
   return {
-    version: 1,
+    version: 2,
     scale: 2,
     windows: {
-      main: { x: 20, y: 34, open: true, shade: false, size: [0, 0] },
-      equalizer: { x: 20, y: 266, open: true, shade: true, size: [0, 0] },
-      playlist: { x: 20, y: 294, open: true, shade: false, size: [11, 4] },
-      milkdrop: { x: 570, y: 34, open: true, shade: false, size: [12, 12] },
+      main: { x: 10, y: 17, open: true, shade: false, size: [0, 0] },
+      equalizer: { x: 10, y: 133, open: true, shade: true, size: [0, 0] },
+      playlist: { x: 10, y: 147, open: true, shade: false, size: [0, 0] },
+      milkdrop: { x: 285, y: 17, open: true, shade: false, size: [1, 4] },
     },
   };
 }
@@ -453,30 +455,42 @@ function inside(layout: PlayerLayout, stage: { width: number; height: number }) 
     if (!w.open) continue;
     const s = windowPixelSize(id, w, layout.scale);
     if (s.width > stage.width || s.height > stage.height) continue;
-    ok(p[id].x >= 0 && p[id].x + s.width <= stage.width, id + " en X: " + JSON.stringify(p[id]));
-    ok(p[id].y >= 0 && p[id].y + s.height <= stage.height, id + " en Y: " + JSON.stringify(p[id]));
+    ok(p[id].x >= 0 && p[id].x * layout.scale + s.width <= stage.width, id + " en X: " + JSON.stringify(p[id]));
+    ok(p[id].y >= 0 && p[id].y * layout.scale + s.height <= stage.height, id + " en Y: " + JSON.stringify(p[id]));
   }
 }
 
-it("windowPixelSize dobla solo Winamp y el ecualizador, y respeta el modo enrollado", () => {
+it("windowPixelSize agranda todas las ventanas por igual y respeta el modo enrollado", () => {
   const w = { shade: false, size: [0, 0] as [number, number] };
   eq(windowPixelSize("main", w, 2), { width: 550, height: 232 });
   eq(windowPixelSize("equalizer", { shade: true, size: [0, 0] }, 2), { width: 550, height: 28 });
-  eq(windowPixelSize("playlist", { shade: false, size: [11, 4] }, 2), { width: 550, height: 232 });
-  eq(windowPixelSize("milkdrop", { shade: false, size: [12, 12] }, 2), { width: 575, height: 464 });
+  eq(windowPixelSize("playlist", w, 2), { width: 550, height: 232 }, "la lista crece con el resto");
+  eq(windowPixelSize("milkdrop", { shade: false, size: [1, 4] }, 2), { width: 600, height: 464 });
+  eq(windowPixelSize("main", w, 1.5), { width: 412.5, height: 174 });
+  eq(windowPixelSize("playlist", w, 1.5), { width: 412.5, height: 174 });
+  eq(windowPixelSize("milkdrop", { shade: false, size: [1, 4] }, 1), { width: 300, height: 232 });
 });
 
-it("defaultLayout ajusta la columna a la escala: Milkdrop al lado y el playlist del mismo ancho", () => {
-  const one = defaultLayout(1, true).windows;
-  eq(one.milkdrop.x - one.main.x, 275);
-  eq(one.playlist.size[0], 0);
-  const two = defaultLayout(2, true).windows;
-  eq(two.milkdrop.x - two.main.x, 550);
-  eq(two.playlist.size[0], 11, "275 px más en segmentos de 25");
+it("defaultLayout pone Milkdrop al lado y la lista del ancho de Winamp en cualquier escala", () => {
+  for (const scale of [1, 1.5, 2] as const) {
+    const w = defaultLayout(scale, true).windows;
+    eq(w.milkdrop.x - w.main.x, 275);
+    eq(w.playlist.size[0], 0);
+    eq(w.equalizer.y - w.main.y, 116);
+  }
+  eq(defaultLayout(2, true).windows.equalizer.shade, true, "a 2x no cabe desplegado");
+  eq(defaultLayout(1.5, true).windows.equalizer.shade, false);
+  eq(defaultLayout(1, true).windows.equalizer.shade, false);
+  eq(defaultLayout(1, true).windows.main.x, 12);
+  eq(defaultLayout(2, true).windows.main.x, 6, "el margen se ve igual en pantalla");
+  const milk = (scale: 1 | 1.5 | 2) => windowPixelSize("milkdrop", defaultLayout(scale, true).windows.milkdrop, scale);
+  eq(milk(1), { width: 550, height: 290 });
+  eq(milk(2), { width: 550, height: 290 });
+  eq(milk(1.5), { width: 562.5, height: 304.5 }, "en pasos de Webamp, lo más cerca posible");
 });
 
-it("defaultLayout cabe en el escenario más bajo a 1x y a 2x, con Milkdrop a la vista", () => {
-  for (const scale of [1, 2] as const) {
+it("defaultLayout cabe en el escenario más bajo a cualquier escala, con Milkdrop a la vista", () => {
+  for (const scale of [1, 1.5, 2] as const) {
     const l = defaultLayout(scale, true);
     eq(l.scale, scale);
     eq(l.windows.milkdrop.open, true);
@@ -494,20 +508,20 @@ it("fitToStage deja intacta una disposición que cabe, sin importar el tamaño d
 
 it("fitToStage mueve el grupo completo si cabe, conservando las distancias", () => {
   const l = reportedLayout();
-  // The group is 1125 x 492: it fits, but its right and bottom edges stick out.
-  const p = fitToStage(l, { width: 1130, height: 500 });
-  eq(p.main, { x: 5, y: 8 });
-  eq(p.milkdrop.x - p.main.x, 550);
-  eq(p.playlist.y - p.main.y, 260);
-  inside(l, { width: 1130, height: 500 });
+  // The group is 1150 x 492 on screen: it fits, but its right and bottom edges stick out.
+  const p = fitToStage(l, { width: 1160, height: 500 });
+  eq(p.main, { x: 5, y: 4 });
+  eq(p.milkdrop.x - p.main.x, 275);
+  eq(p.playlist.y - p.main.y, 130);
+  inside(l, { width: 1160, height: 500 });
 });
 
 it("fitToStage corrige coordenadas negativas: nada queda arriba o a la izquierda del escenario", () => {
   const l = reportedLayout();
-  l.windows.main = { ...l.windows.main, x: -30, y: -40 };
+  l.windows.main = { ...l.windows.main, x: -15, y: -20 };
   const p = fitToStage(l, { width: 1400, height: 800 });
   eq(p.main, { x: 0, y: 0 });
-  eq(p.milkdrop.x, 600);
+  eq(p.milkdrop.x, 300);
   inside(l, { width: 1400, height: 800 });
 });
 
@@ -516,8 +530,8 @@ it("fitToStage nunca pierde Milkdrop: si el grupo no cabe, ajusta cada ventana",
   const stage = { width: 700, height: 500 };
   const p = fitToStage(l, stage);
   inside(l, stage);
-  eq(p.main, { x: 20, y: 34 }, "lo que ya estaba dentro no se mueve");
-  eq(p.milkdrop, { x: 125, y: 34 });
+  eq(p.main, { x: 10, y: 17 }, "lo que ya estaba dentro no se mueve");
+  eq(p.milkdrop, { x: 50, y: 17 });
 });
 
 it("fitToStage no toca los tamaños ni la disposición deseada", () => {
@@ -536,35 +550,33 @@ it("fitToStage pone en 0 una ventana más grande que el escenario", () => {
 it("fitToStage ignora las ventanas cerradas al calcular el grupo", () => {
   const l = reportedLayout();
   l.windows.milkdrop = { ...l.windows.milkdrop, open: false, x: 5000, y: 5000 };
-  // The open windows span 1230 px and stick out by 10: they fit as a group, so the
+  // The open windows span 615 units and stick out by 5: they fit as a group, so the
   // whole group shifts. Counting the closed window would make it "not fit" instead.
-  l.windows.playlist = { ...l.windows.playlist, x: 700 };
+  l.windows.playlist = { ...l.windows.playlist, x: 350 };
   const p = fitToStage(l, { width: 1240, height: 560 });
-  eq(p.main, { x: 10, y: 34 }, "Milkdrop cerrado no cuenta para el grupo");
-  eq(p.playlist.x, 690);
+  eq(p.main, { x: 5, y: 17 }, "Milkdrop cerrado no cuenta para el grupo");
+  eq(p.playlist.x, 345);
 });
 
 it("clampMoved solo devuelve al escenario las ventanas que el usuario soltó", () => {
   const l = reportedLayout();
-  l.windows.playlist = { ...l.windows.playlist, x: 900, y: 900 };
-  l.windows.milkdrop = { ...l.windows.milkdrop, x: 4000, y: 4000 };
+  l.windows.playlist = { ...l.windows.playlist, x: 450, y: 450 };
+  l.windows.milkdrop = { ...l.windows.milkdrop, x: 2000, y: 2000 };
   const out = clampMoved(l, ["playlist"], { width: 1000, height: 600 });
-  eq({ x: out.windows.playlist.x, y: out.windows.playlist.y }, { x: 450, y: 368 });
-  eq(out.windows.milkdrop.x, 4000, "la otra no se toca");
+  eq({ x: out.windows.playlist.x, y: out.windows.playlist.y }, { x: 225, y: 184 }, "en pantalla, 500 + 550 y 368 + 232");
+  eq(out.windows.milkdrop.x, 2000, "la otra no se toca");
   eq(out.scale, 2);
 });
 
-it("rescaleLayout empuja lo que está debajo y a la derecha, sin solapar", () => {
-  const l = defaultLayout(1, true);
-  const big = rescaleLayout(l, 2);
-  eq(big.scale, 2);
-  eq(big.windows.main, l.windows.main, "el origen no cambia");
-  eq(big.windows.equalizer.y, l.windows.equalizer.y + 116);
-  eq(big.windows.playlist.y, l.windows.playlist.y + 232, "bajo Winamp y bajo el ecualizador");
-  eq(big.windows.milkdrop.x, l.windows.milkdrop.x + 275);
-  eq(big.windows.milkdrop.y, l.windows.milkdrop.y, "al lado no baja");
-  eq(rescaleLayout(big, 1).windows.playlist.y, l.windows.playlist.y, "ida y vuelta");
-  eq(rescaleLayout(l, 1), l, "misma escala, misma disposición");
+it("rescaleLayout cambia la escala sin mover nada: todo crece junto", () => {
+  const l = reportedLayout();
+  const small = rescaleLayout(l, 1.5);
+  eq(small.scale, 1.5);
+  eq(small.windows, l.windows);
+  eq(fitToStage(l, { width: 1188, height: 560 }), positionsOf(l), "a 2x cabe");
+  const tight = { width: 900, height: 400 };
+  inside(rescaleLayout(l, 1.5), tight);
+  eq(fitToStage(small, tight).main, { x: 10, y: 17 }, "la escala cuenta al ajustar");
 });
 
 it("parseLayout acepta lo que guarda y rechaza archivos dañados", () => {
@@ -572,9 +584,10 @@ it("parseLayout acepta lo que guarda y rechaza archivos dañados", () => {
   eq(parseLayout(JSON.parse(JSON.stringify(good))), good);
   eq(parseLayout(null), null);
   eq(parseLayout("x"), null);
-  eq(parseLayout({ ...good, version: 2 }), null);
+  eq(parseLayout({ ...good, version: 3 }), null);
   eq(parseLayout({ ...good, scale: 3 }), null);
-  eq(parseLayout({ version: 1, scale: 1 }), null);
+  eq(parseLayout({ ...good, scale: 1.5 })?.scale, 1.5);
+  eq(parseLayout({ version: 2, scale: 1 }), null);
   const missing = JSON.parse(JSON.stringify(good));
   delete missing.windows.milkdrop;
   eq(parseLayout(missing), null);
@@ -583,6 +596,34 @@ it("parseLayout acepta lo que guarda y rechaza archivos dañados", () => {
     copy.windows.playlist = { ...copy.windows.playlist, ...bad };
     eq(parseLayout(copy), null, JSON.stringify(bad));
   }
+});
+
+it("parseLayout convierte una disposición de la primera versión para que se vea igual", () => {
+  // Stored in screen pixels, with Webamp's double mode: only Winamp and the equalizer grew.
+  const old = {
+    version: 1,
+    scale: 2,
+    windows: {
+      main: { x: 20, y: 34, open: true, shade: false, size: [0, 0] },
+      equalizer: { x: 20, y: 266, open: true, shade: true, size: [0, 0] },
+      playlist: { x: 20, y: 294, open: true, shade: false, size: [11, 4] },
+      milkdrop: { x: 570, y: 34, open: true, shade: false, size: [12, 12] },
+    },
+  };
+  const now = parseLayout(old)!;
+  eq(now.version, 2);
+  eq(now.scale, 2);
+  eq(now.windows.main, { x: 10, y: 17, open: true, shade: false, size: [0, 0] });
+  eq(now.windows.equalizer, { x: 10, y: 133, open: true, shade: true, size: [0, 0] });
+  eq(now.windows.playlist.size, [0, 0], "ya medía 550 x 232 en pantalla");
+  eq(windowPixelSize("playlist", now.windows.playlist, 2), { width: 550, height: 232 });
+  eq(now.windows.milkdrop.size, [1, 4], "575 x 464: el paso más cercano");
+  eq(now.windows.milkdrop.x, 285);
+  // A 1x nada cambiaba de tamaño: queda tal cual.
+  const single = parseLayout({ ...old, scale: 1 })!;
+  eq(single.version, 2);
+  eq(single.windows.playlist, old.windows.playlist);
+  eq(single.windows.milkdrop.size, [12, 12]);
 });
 
 it("parseLayout nunca deja la ventana principal cerrada", () => {
@@ -606,7 +647,7 @@ it("captureLayout distingue el arrastre del usuario del ajuste que hizo Rayao", 
   const applied = { ...positionsOf(desired), milkdrop: { x: 125, y: 34 } };
   const fitted = captureLayout(stateFrom(desired, { milkdrop: { position: { x: 125, y: 34 } } }), desired, applied);
   eq(fitted.moved, []);
-  eq(fitted.layout.windows.milkdrop.x, 570, "lo deseado sobrevive al ajuste");
+  eq(fitted.layout.windows.milkdrop.x, 285, "lo deseado sobrevive al ajuste");
   ok(sameLayout(fitted.layout, desired));
   // Now the user drags it.
   const dragged = captureLayout(stateFrom(desired, { milkdrop: { position: { x: 200, y: 50 } } }), desired, applied);
@@ -647,12 +688,12 @@ it("toWebampWindowLayout traduce al formato del constructor y cierra lo cerrado"
   const l = reportedLayout();
   l.windows.milkdrop = { ...l.windows.milkdrop, open: false };
   const w = toWebampWindowLayout(l);
-  eq(w.playlist.position, { left: 20, top: 294 });
-  eq(w.playlist.size, { extraWidth: 11, extraHeight: 4 });
+  eq(w.playlist.position, { left: 10, top: 147 });
+  eq(w.playlist.size, { extraWidth: 0, extraHeight: 0 });
   eq(w.milkdrop.closed, true);
   eq(w.main.closed, false);
   eq(w.equalizer.shadeMode, true);
-  eq(w.milkdrop.size, { extraWidth: 12, extraHeight: 12 });
+  eq(w.milkdrop.size, { extraWidth: 1, extraHeight: 4 });
   eq("size" in w.main, false, "Webamp no redimensiona la ventana principal");
 });
 
@@ -664,9 +705,10 @@ it("reconcileVolume sigue el control de Winamp y respeta el silencio de Rayao", 
   eq(reconcileVolume(40, { volume: 50, muted: true }), { volume: 40, muted: false }, "mover Winamp quita el silencio");
 });
 
-it("scaleFromDoubled traduce el estado de Webamp", () => {
-  eq(scaleFromDoubled(true), 2);
-  eq(scaleFromDoubled(false), 1);
+it("nextScale recorre los tamaños y vuelve al inicio", () => {
+  eq(nextScale(1), 1.5);
+  eq(nextScale(1.5), 2);
+  eq(nextScale(2), 1);
 });
 
 it("clampMenuPosition abre junto al puntero y voltea en los bordes", () => {
@@ -1102,15 +1144,22 @@ it("pickPreset no repite lo reciente y respeta el orden si no es aleatorio", () 
   eq(pickPreset(5, 1, [], false, half), 2, "sigue");
   eq(pickPreset(5, 4, [], false, half), 0, "da la vuelta");
   eq(pickPreset(5, null, [], false, half), 0);
-  eq(pickPreset(3, 1, [0, 2], true, () => 0.99), 2, "con todo reciente, cualquiera menos la actual");
+  eq(pickPreset(3, 2, [0, 1], true, () => 0.99), 0, "se evita la mitad: con tres, solo la última");
+  eq(pickPreset(2, 1, [0, 1], true, () => 0.99), 0, "con todo reciente, cualquiera menos la actual");
   eq(pickPreset(1, 0, [0], true, half), 0, "con una sola no hay otra");
   const history = Array.from({ length: 24 }, (_, i) => i);
   const seen = new Set<number>();
-  for (let r = 0; r < 1; r += 0.01) seen.add(pickPreset(30, 24, history, true, () => r)!);
-  eq([...seen].sort((a, b) => a - b), [25, 26, 27, 28, 29], "solo las que no salieron hace poco");
+  for (let r = 0; r < 1; r += 0.01) seen.add(pickPreset(50, 24, history, true, () => r)!);
+  eq(Math.min(...seen), 25, "solo las que no salieron hace poco");
+  eq(Math.max(...seen), 49);
   // Lo reciente son los últimos 24; lo anterior vuelve a contar.
   const older = [0, ...history.map((i) => i + 1)];
-  eq(pickPreset(26, 25, older, true, () => 0), 0);
+  eq(pickPreset(50, 25, older, true, () => 0), 0);
+  // Con pocos presets se evita la mitad, y siempre queda alguno por salir.
+  const few = Array.from({ length: 22 }, (_, i) => i);
+  const open = new Set<number>();
+  for (let r = 0; r < 1; r += 0.01) open.add(pickPreset(22, 21, few, true, () => r)!);
+  eq([...open].sort((a, b) => a - b), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
 });
 
 // ---------------------------------------------------------------- director de Milkdrop

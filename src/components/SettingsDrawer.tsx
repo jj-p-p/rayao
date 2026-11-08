@@ -253,6 +253,9 @@ export function SettingsDrawer({ open: isOpen, settings, musicDir, meta, onClose
                 <button type="button" aria-pressed={draft.webampScale === 1} onClick={() => set({ webampScale: 1 })}>
                   1x
                 </button>
+                <button type="button" aria-pressed={draft.webampScale === 1.5} onClick={() => set({ webampScale: 1.5 })}>
+                  1.5x
+                </button>
                 <button type="button" aria-pressed={draft.webampScale === 2} onClick={() => set({ webampScale: 2 })}>
                   2x
                 </button>

@@ -203,4 +203,24 @@ run_mutation "milk: Webamp's timer stays on" src/player/webampHost.ts \
   '__initialState: { milkdrop: { cycling: false } },' '' "$E2E"
 run_mutation "milk: the director is not wired into Webamp" src/player/webampHost.ts \
   '__customMiddlewares: [this.director.middleware],' '' "$E2E"
+run_mutation "scale: a size is not applied" src/player/webampHost.ts \
+  'this.host.style.zoom = String(this.desired.scale);' '' "$E2E"
+run_mutation "scale: the window outruns the pointer" src/player/webampHost.ts \
+  'Object.defineProperty(e, "clientX", { value: e.clientX / scale });' '' "$E2E"
+run_mutation "scale: Webamp's double mode comes back" src/player/webampHost.ts \
+  'if ((action as { type?: string })?.type !== "TOGGLE_DOUBLESIZE_MODE") return next(action);' 'return next(action);' "$E2E"
+run_mutation "scale: fitting ignores the zoom" src/player/webampLayout.ts \
+  'return { width: stage.width / scale, height: stage.height / scale };' 'return stage;' "$PLAYER"
+run_mutation "scale: only two windows grow" src/player/webampLayout.ts \
+  'return { width: size.width * scale, height: size.height * scale };' 'return size;' "$PLAYER"
+run_mutation "scale: an old layout is not converted" src/player/webampLayout.ts \
+  'return r.version === 1 ? fromVersion1(layout) : layout;' 'return layout;' "$PLAYER"
+run_mutation "scale: conversion resizes Winamp" src/player/webampLayout.ts \
+  'const size: [number, number] = grew' 'const size: [number, number] = false' "$PLAYER"
+run_mutation "scale: the sizes do not cycle" src/player/webampSync.ts \
+  'return scale === 1 ? 1.5 : scale === 1.5 ? 2 : 1;' 'return scale === 1 ? 2 : 1;' "$PLAYER"
+run_mutation "scale: 1.5x is not accepted" src/player/webampLayout.ts \
+  'return v === 1 || v === 1.5 || v === 2;' 'return v === 1 || v === 2;' "$PLAYER"
+run_mutation "milk: every preset plays" src/player/webampHost.ts \
+  'new MilkdropDirector({ allowedPresets: MILKDROP_PRESETS })' 'new MilkdropDirector()' "$E2E"
 

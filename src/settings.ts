@@ -31,7 +31,7 @@ export interface Settings {
   /** Only decides a first run; afterwards the saved window layout says it (ADR-0011). */
   milkdropOnStart: boolean;
   useLrclib: boolean;
-  webampScale: 1 | 2;
+  webampScale: 1 | 1.5 | 2;
   /** The installed skin in use, applied again when the player mounts; null = Webamp's classic skin. */
   defaultSkin: string | null;
   /** Playback volume, 0..100. */
@@ -121,7 +121,7 @@ const VALIDATORS: Partial<Record<keyof Settings, (v: unknown) => boolean>> = {
   theme: (v) => v === "dark" || v === "light",
   style: (v) => v === "tracks",
   uiMode: (v) => v === "rip" || v === "listen",
-  webampScale: (v) => v === 1 || v === 2,
+  webampScale: (v) => v === 1 || v === 1.5 || v === 2,
   defaultSkin: (v) => v === null || (typeof v === "string" && v.trim() !== "" && !/[\\/]/.test(v)),
   volume: (v) => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 100,
   eqFallback: (v) => v === "global" || v === "leave",

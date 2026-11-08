@@ -16,9 +16,9 @@ export function reconcileVolume(storeVolume: number, state: VolumeState): Volume
   return storeVolume === state.volume ? null : { volume: storeVolume, muted: false };
 }
 
-/** Double size as a scale, from Webamp's `display.doubled`. */
-export function scaleFromDoubled(doubled: boolean): 1 | 2 {
-  return doubled ? 2 : 1;
+/** The size that follows, for the button that goes through them. */
+export function nextScale(scale: 1 | 1.5 | 2): 1 | 1.5 | 2 {
+  return scale === 1 ? 1.5 : scale === 1.5 ? 2 : 1;
 }
 
 /**

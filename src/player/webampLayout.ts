@@ -9,7 +9,12 @@
 export const WINDOW_IDS = ["main", "equalizer", "playlist", "milkdrop"] as const;
 export type WindowId = (typeof WINDOW_IDS)[number];
 
-export type Scale = 1 | 2;
+/** Everything Webamp draws grows together: a zoom on its host, not its double mode. */
+export type Scale = 1 | 1.5 | 2;
+
+export function isScale(v: unknown): v is Scale {
+  return v === 1 || v === 1.5 || v === 2;
+}
 
 export interface Position {
   x: number;
@@ -24,8 +29,8 @@ export interface SavedWindow extends Position {
 }
 
 export interface PlayerLayout {
-  version: 1;
-  /** Scale the positions were decided at: the main window and equalizer double with it. */
+  version: 2;
+  /** Positions and sizes are in Webamp's units; this says how large they show. */
   scale: Scale;
   windows: Record<WindowId, SavedWindow>;
 }
@@ -48,39 +53,48 @@ const STAGE_PAD = 12;
 const MAX_SEGMENTS = 400;
 const MAX_COORDINATE = 100_000;
 
-/** Webamp doubles only these two; the playlist and Milkdrop keep their size. */
-function canDouble(id: WindowId): boolean {
-  return id === "main" || id === "equalizer";
+/** A window's size in Webamp's own units, the ones positions are stored in. */
+function windowSize(w: Pick<SavedWindow, "shade" | "size">): StageSize {
+  return {
+    width: WINDOW_WIDTH + w.size[0] * SEGMENT_WIDTH,
+    height: w.shade ? SHADE_HEIGHT : WINDOW_HEIGHT + w.size[1] * SEGMENT_HEIGHT,
+  };
 }
 
-export function windowPixelSize(id: WindowId, w: Pick<SavedWindow, "shade" | "size">, scale: Scale): StageSize {
-  const factor = canDouble(id) ? scale : 1;
-  return {
-    width: (WINDOW_WIDTH + w.size[0] * SEGMENT_WIDTH) * factor,
-    height: (w.shade ? SHADE_HEIGHT : WINDOW_HEIGHT + w.size[1] * SEGMENT_HEIGHT) * factor,
-  };
+/** What a window measures on screen. */
+export function windowPixelSize(_id: WindowId, w: Pick<SavedWindow, "shade" | "size">, scale: Scale): StageSize {
+  const size = windowSize(w);
+  return { width: size.width * scale, height: size.height * scale };
+}
+
+/** The stage in Webamp's units: at 2x, 1000 px of screen hold 500. */
+function inUnits(stage: StageSize, scale: Scale): StageSize {
+  return { width: stage.width / scale, height: stage.height / scale };
+}
+
+/** Segments that give a window this many pixels on screen, in Webamp's steps. */
+function segmentsFor(pixels: number, scale: Scale, base: number, segment: number): number {
+  return Math.max(0, Math.round((pixels / scale - base) / segment));
 }
 
 /**
  * The arrangement of a first run: Winamp, equalizer and playlist in a column and
- * Milkdrop beside them. At 2x the equalizer starts shaded so the column fits the
- * shortest stage, which is 560 px tall.
+ * Milkdrop beside them. The shortest stage is 560 px tall, so at 2x the equalizer starts
+ * shaded and at 1.5x and 2x the playlist starts at its smallest.
  */
 export function defaultLayout(scale: Scale, milkdropOpen: boolean): PlayerLayout {
-  const column = WINDOW_WIDTH * scale;
   const eqShade = scale === 2;
-  const mainH = WINDOW_HEIGHT * scale;
-  const eqH = (eqShade ? SHADE_HEIGHT : WINDOW_HEIGHT) * scale;
-  // Segments that make the playlist as wide as the doubled column.
-  const playlistExtra = (column - WINDOW_WIDTH) / SEGMENT_WIDTH;
+  const eqH = eqShade ? SHADE_HEIGHT : WINDOW_HEIGHT;
+  const pad = STAGE_PAD / scale;
+  const playlistHeight = scale === 1 ? 4 : 0;
   return {
-    version: 1,
+    version: 2,
     scale,
     windows: {
-      main: { x: STAGE_PAD, y: STAGE_PAD, open: true, shade: false, size: [0, 0] },
-      equalizer: { x: STAGE_PAD, y: STAGE_PAD + mainH, open: true, shade: eqShade, size: [0, 0] },
-      playlist: { x: STAGE_PAD, y: STAGE_PAD + mainH + eqH, open: true, shade: false, size: [playlistExtra, 4] },
-      milkdrop: { x: STAGE_PAD + column, y: STAGE_PAD, open: milkdropOpen, shade: false, size: [11, 6] },
+      main: { x: pad, y: pad, open: true, shade: false, size: [0, 0] },
+      equalizer: { x: pad, y: pad + WINDOW_HEIGHT, open: true, shade: eqShade, size: [0, 0] },
+      playlist: { x: pad, y: pad + WINDOW_HEIGHT + eqH, open: true, shade: false, size: [0, playlistHeight] },
+      milkdrop: { x: pad + WINDOW_WIDTH, y: pad, open: milkdropOpen, shade: false, size: [segmentsFor(550, scale, WINDOW_WIDTH, SEGMENT_WIDTH), segmentsFor(290, scale, WINDOW_HEIGHT, SEGMENT_HEIGHT)] },
     },
   };
 }
@@ -101,8 +115,8 @@ function isSegments(v: unknown): v is number {
 export function parseLayout(raw: unknown): PlayerLayout | null {
   if (!raw || typeof raw !== "object") return null;
   const r = raw as { version?: unknown; scale?: unknown; windows?: unknown };
-  if (r.version !== 1 || !r.windows || typeof r.windows !== "object") return null;
-  if (r.scale !== 1 && r.scale !== 2) return null;
+  if ((r.version !== 1 && r.version !== 2) || !r.windows || typeof r.windows !== "object") return null;
+  if (!isScale(r.scale)) return null;
   const source = r.windows as Record<string, Partial<SavedWindow> | undefined>;
   const windows = {} as Record<WindowId, SavedWindow>;
   for (const id of WINDOW_IDS) {
@@ -114,7 +128,27 @@ export function parseLayout(raw: unknown): PlayerLayout | null {
   }
   // Without a main window there is nothing to bring the others back from.
   if (!windows.main.open) windows.main = { ...windows.main, open: true };
-  return { version: 1, scale: r.scale, windows };
+  const layout: PlayerLayout = { version: 2, scale: r.scale, windows };
+  return r.version === 1 ? fromVersion1(layout) : layout;
+}
+
+/**
+ * The first version stored screen pixels, with Webamp's double mode: at 2x only the main
+ * window and the equalizer grew. The same arrangement, as it looked, in Webamp's units.
+ */
+function fromVersion1(layout: PlayerLayout): PlayerLayout {
+  const { scale } = layout;
+  if (scale === 1) return layout;
+  const windows = {} as Record<WindowId, SavedWindow>;
+  for (const id of WINDOW_IDS) {
+    const w = layout.windows[id];
+    const grew = id === "main" || id === "equalizer";
+    const size: [number, number] = grew
+      ? w.size
+      : [segmentsFor(WINDOW_WIDTH + w.size[0] * SEGMENT_WIDTH, scale, WINDOW_WIDTH, SEGMENT_WIDTH), segmentsFor(WINDOW_HEIGHT + w.size[1] * SEGMENT_HEIGHT, scale, WINDOW_HEIGHT, SEGMENT_HEIGHT)];
+    windows[id] = { ...w, x: w.x / scale, y: w.y / scale, size };
+  }
+  return { ...layout, windows };
 }
 
 interface Box {
@@ -146,14 +180,14 @@ function positionsOf(layout: PlayerLayout): Positions {
  * arrangement intact; only when the group is larger than the stage does each
  * window get clamped on its own. Sizes never change here.
  */
-export function fitToStage(layout: PlayerLayout, stage: StageSize): Positions {
-  const { scale } = layout;
+export function fitToStage(layout: PlayerLayout, screen: StageSize): Positions {
+  const stage = inUnits(screen, layout.scale);
   const out = positionsOf(layout);
   let box: Box | null = null;
   for (const id of WINDOW_IDS) {
     const w = layout.windows[id];
     if (!w.open) continue;
-    const size = windowPixelSize(id, w, scale);
+    const size = windowSize(w);
     box = box
       ? {
           left: Math.min(box.left, w.x),
@@ -174,47 +208,25 @@ export function fitToStage(layout: PlayerLayout, stage: StageSize): Positions {
   }
   for (const id of WINDOW_IDS) {
     const w = layout.windows[id];
-    if (w.open) out[id] = clampInto(out[id], windowPixelSize(id, w, scale), stage);
+    if (w.open) out[id] = clampInto(out[id], windowSize(w), stage);
   }
   return out;
 }
 
 /** Brings the windows the user just dropped back inside the stage, one by one. */
-export function clampMoved(layout: PlayerLayout, moved: Iterable<WindowId>, stage: StageSize): PlayerLayout {
+export function clampMoved(layout: PlayerLayout, moved: Iterable<WindowId>, screen: StageSize): PlayerLayout {
+  const stage = inUnits(screen, layout.scale);
   const windows = { ...layout.windows };
   for (const id of moved) {
     const w = windows[id];
-    windows[id] = { ...w, ...clampInto(w, windowPixelSize(id, w, layout.scale), stage) };
+    windows[id] = { ...w, ...clampInto(w, windowSize(w), stage) };
   }
-  return { version: 1, scale: layout.scale, windows };
+  return { version: 2, scale: layout.scale, windows };
 }
 
-/**
- * The same arrangement at another scale. Only the main window and the equalizer
- * change size, so whatever sat to their right or below them moves by the
- * difference: windows that touched keep touching instead of overlapping.
- */
+/** The same arrangement at another scale: it all grows together, so nothing moves in its units. */
 export function rescaleLayout(layout: PlayerLayout, scale: Scale): PlayerLayout {
-  const windows = { ...layout.windows };
-  for (const growing of ["main", "equalizer"] as const) {
-    const g = layout.windows[growing];
-    if (!g.open) continue;
-    const before = windowPixelSize(growing, g, layout.scale);
-    const after = windowPixelSize(growing, g, scale);
-    const dx = after.width - before.width;
-    const dy = after.height - before.height;
-    for (const id of WINDOW_IDS) {
-      if (id === growing) continue;
-      const w = layout.windows[id];
-      const beside = w.y < g.y + before.height && w.y + 1 > g.y;
-      windows[id] = {
-        ...windows[id],
-        x: windows[id].x + (w.x >= g.x + before.width && beside ? dx : 0),
-        y: windows[id].y + (w.y >= g.y + before.height ? dy : 0),
-      };
-    }
-  }
-  return { version: 1, scale, windows };
+  return { ...layout, scale };
 }
 
 export function samePosition(a: Position, b: Position): boolean {
@@ -257,7 +269,7 @@ export function captureLayout(state: WebampWindowsState, desired: PlayerLayout, 
     const from = wasMoved ? g.position : desired.windows[id];
     windows[id] = { x: from.x, y: from.y, open: g.open, shade: Boolean(g.shade), size: [g.size[0], g.size[1]] };
   }
-  return { layout: { version: 1, scale: desired.scale, windows }, moved };
+  return { layout: { version: 2, scale: desired.scale, windows }, moved };
 }
 
 /** The constructor's `windowLayout` option for a layout. */

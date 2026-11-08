@@ -15,7 +15,7 @@ import { defaultLayout, rescaleLayout } from "./webampLayout.ts";
 import { flushLayout, loadLayout, saveLayout } from "./layoutStore.ts";
 import { flushSession, loadSession, saveSession, SESSION_SAVE_MS } from "./sessionStore.ts";
 import { captureSession, restorable } from "./session.ts";
-import { reconcileVolume, scaleFromDoubled, type VolumeState } from "./webampSync.ts";
+import { nextScale, reconcileVolume, type VolumeState } from "./webampSync.ts";
 import { Menu } from "../components/Menu.tsx";
 import { Transport } from "./Transport.tsx";
 import { NowPlaying } from "./NowPlaying.tsx";
@@ -155,7 +155,7 @@ export function PlayerView({ visible, settings, pendingFolder, onPendingHandled,
         const saved = await loadLayout();
         if (cancelled) return;
         const layout = saved ? rescaleLayout(saved, scale) : defaultLayout(scale, settings.milkdropOnStart);
-        await webampHost.mount(host, { layout, doubleSize: scale === 2 });
+        await webampHost.mount(host, { layout });
         if (cancelled) return;
         setMounted(true);
         setMilkdrop(webampHost.isMilkdropOpen());
@@ -253,13 +253,12 @@ export function PlayerView({ visible, settings, pendingFolder, onPendingHandled,
     if (!mounted) return;
     return webampHost.subscribe(() => {
       setMilkdrop(webampHost.isMilkdropOpen());
-      const scale = scaleFromDoubled(webampHost.isDoubled());
-      if (scale !== scaleRef.current) {
-        scaleRef.current = scale;
-        webampHost.syncScale(scale);
-        onSettings({ webampScale: scale });
-      }
     });
+  }, [mounted]);
+
+  useEffect(() => {
+    if (!mounted) return;
+    return webampHost.onScaleCycle(() => onSettings({ webampScale: nextScale(scaleRef.current) }));
   }, [mounted, onSettings]);
 
   useEffect(() => {
@@ -542,6 +541,7 @@ export function PlayerView({ visible, settings, pendingFolder, onPendingHandled,
                     { id: "visualizer", label: "Visualizer", icon: "visualizer", checked: milkdrop, onSelect: () => webampHost.toggleMilkdrop() },
                     { id: "equalizer", label: "Ecualizador", icon: "equalizer", checked: eqOpen, onSelect: () => setEqOpen((o) => !o) },
                     { id: "queue", label: "Cola", icon: "queue", checked: settings.showQueuePane, separated: true, onSelect: () => onSettings({ showQueuePane: !settings.showQueuePane }) },
+                { id: "size", label: `Tamaño: ${settings.webampScale}x`, icon: "skins", onSelect: () => onSettings({ webampScale: nextScale(settings.webampScale) }) },
                   ]}
                 />
               ) : null}

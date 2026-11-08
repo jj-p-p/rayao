@@ -10,6 +10,7 @@
 
 import type Webamp from "webamp/butterchurn";
 import { MilkdropDirector } from "./milkdropDirector.ts";
+import { MILKDROP_PRESETS } from "./milkdropPresets.ts";
 import type { WebampTrack } from "./library.ts";
 import type { PlaylistTrackLike } from "./queue/queue.ts";
 import {
@@ -35,7 +36,6 @@ export type MediaStatus = "PLAYING" | "STOPPED" | "PAUSED";
 export interface MountOptions {
   /** The arrangement to restore, already validated (see parseLayout). */
   layout: PlayerLayout;
-  doubleSize: boolean;
 }
 
 export interface TrackChange {
@@ -47,6 +47,9 @@ type WebampCtor = typeof Webamp;
 /** Webamp's windows sit below Rayao's sticky header (z-index 5) and drawer (20). */
 const WEBAMP_Z_INDEX = 3;
 
+/** What moves or resizes a window when dragged: title bars and the resize corners. */
+const DRAG_TARGETS = ".draggable, #playlist-resize-target, #gen-resize-target";
+
 /** Volume is a percentage; anything else (NaN, strings from settings) becomes a safe default. */
 export function clampVolume(value: unknown, fallback = 75): number {
   const n = typeof value === "number" ? value : Number(value);
@@ -56,7 +59,7 @@ export function clampVolume(value: unknown, fallback = 75): number {
 
 export class WebampHost {
   private webamp: Webamp | null = null;
-  readonly director = new MilkdropDirector();
+  readonly director = new MilkdropDirector({ allowedPresets: MILKDROP_PRESETS });
   private mounting: Promise<void> | null = null;
   private trackListeners = new Set<(t: TrackChange) => void>();
   private skinObjectUrl: string | null = null;
@@ -69,6 +72,16 @@ export class WebampHost {
   private movedSinceRelease = new Set<WindowId>();
   private changedSinceRelease = false;
   private layoutListeners = new Set<(layout: PlayerLayout) => void>();
+  private scaleCycleListeners = new Set<() => void>();
+  private host: HTMLElement | null = null;
+  private draggingWindow = false;
+
+  /** Webamp's double mode would grow two windows only: the button asks Rayao instead. */
+  private scaleButton = () => (next: (action: unknown) => unknown) => (action: unknown) => {
+    if ((action as { type?: string })?.type !== "TOGGLE_DOUBLESIZE_MODE") return next(action);
+    for (const cb of this.scaleCycleListeners) cb();
+    return undefined;
+  };
 
   get ready(): boolean {
     return this.webamp !== null;
@@ -84,9 +97,8 @@ export class WebampHost {
       const webamp = new Ctor({
         zIndex: WEBAMP_Z_INDEX,
         enableMediaSession: true,
-        enableDoubleSizeMode: opts.doubleSize,
         windowLayout: toWebampWindowLayout(opts.layout),
-        __customMiddlewares: [this.director.middleware],
+        __customMiddlewares: [this.director.middleware, this.scaleButton],
         // Webamp's 15-second timer stays off: the director decides (ADR-0016).
         __initialState: { milkdrop: { cycling: false } },
       });
@@ -100,8 +112,10 @@ export class WebampHost {
       // `position: absolute`, but a broken or late stylesheet must not take the player
       // down: enforce it on the node itself.
       if (getComputedStyle(container).position === "static") container.style.position = "relative";
+      this.host = container;
       this.desired = opts.layout;
       this.applied = positionsOf(opts.layout);
+      this.applyZoom();
       // Marks the positions as absolute before rendering: otherwise Webamp centers
       // them in the (very large) host and the saved arrangement is lost.
       storeOf(webamp).dispatch({ type: "UPDATE_WINDOW_POSITIONS", positions: this.applied, absolute: true });
@@ -109,6 +123,9 @@ export class WebampHost {
       this.webamp = webamp;
       this.director.start();
       storeOf(webamp).subscribe(() => this.onStoreChange());
+      window.addEventListener("mousedown", this.onDragPointer, true);
+      window.addEventListener("mousemove", this.onDragPointer, true);
+      window.addEventListener("mouseup", this.onDragPointer, true);
       window.addEventListener("mouseup", this.onPointerRelease);
       window.addEventListener("touchend", this.onPointerRelease);
     })();
@@ -206,35 +223,42 @@ export class WebampHost {
     return state?.media?.volume ?? 0;
   }
 
-  isDoubled(): boolean {
-    const state = this.state() as { display?: { doubled?: boolean } } | null;
-    return Boolean(state?.display?.doubled);
-  }
-
-  /**
-   * Applies a size chosen in Rayao's settings. The plain store action changes only
-   * the size, so the neighbours are moved here (Webamp's own button does the same).
-   */
+  /** Applies a size chosen in Rayao: the zoom on Webamp's host, then the fit to the stage. */
   setScale(scale: Scale) {
     if (!this.webamp || !this.desired) return;
     this.desired = rescaleLayout(this.desired, scale);
-    this.applying = true;
-    try {
-      if (this.isDoubled() !== (scale === 2)) this.dispatch({ type: "TOGGLE_DOUBLESIZE_MODE" });
-    } finally {
-      this.applying = false;
-    }
+    this.applyZoom();
     this.notifyLayout();
     this.refit();
   }
 
-  /** The skin's own "double size" button moves the neighbours itself; only record the scale. */
-  syncScale(scale: Scale) {
-    if (!this.desired || this.desired.scale === scale) return;
-    this.desired = { ...this.desired, scale };
-    this.notifyLayout();
-    this.refit();
+  /** Webamp's own double-size button and Ctrl+D ask for the next size through this. */
+  onScaleCycle(cb: () => void): () => void {
+    this.scaleCycleListeners.add(cb);
+    return () => this.scaleCycleListeners.delete(cb);
   }
+
+  private applyZoom() {
+    if (this.host && this.desired) this.host.style.zoom = String(this.desired.scale);
+  }
+
+  /**
+   * Webamp moves and resizes its windows by how far the mouse went, in screen pixels,
+   * and adds that to positions in its own units: under a zoom the window would outrun the
+   * pointer, and snapping would miss. So it gets to read that distance in its units.
+   * Sliders are left out: those compare the mouse with where they are on screen.
+   */
+  private onDragPointer = (e: MouseEvent) => {
+    if (e.type === "mousedown") {
+      const target = e.target instanceof Element ? e.target : null;
+      this.draggingWindow = Boolean(target?.closest(DRAG_TARGETS) && this.host?.contains(target));
+    }
+    if (!this.draggingWindow) return;
+    const scale = this.desired?.scale ?? 1;
+    Object.defineProperty(e, "clientX", { value: e.clientX / scale });
+    Object.defineProperty(e, "clientY", { value: e.clientY / scale });
+    if (e.type === "mouseup") this.draggingWindow = false;
+  };
 
   /** Webamp's desktop lives on document.body; hide it while Rayao shows the rip screens. */
   setDesktopVisible(visible: boolean) {

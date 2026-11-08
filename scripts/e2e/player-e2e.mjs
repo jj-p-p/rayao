@@ -279,13 +279,13 @@ async function main() {
     // ---------------------------------------------------------- the user's arrangement
     const milkdropTop = await cdp.ev(`(() => { const r = document.querySelector(".gen-window .gen-top").getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
     await drag(milkdropTop, { x: milkdropTop.x + 40, y: milkdropTop.y + 30 });
-    await dispatch({ type: "WINDOW_SIZE_CHANGED", windowId: "playlist", size: [11, 6] });
-    await dispatch({ type: "WINDOW_SIZE_CHANGED", windowId: "milkdrop", size: [12, 9] });
+    await dispatch({ type: "WINDOW_SIZE_CHANGED", windowId: "playlist", size: [0, 3] });
+    await dispatch({ type: "WINDOW_SIZE_CHANGED", windowId: "milkdrop", size: [0, 4] });
     await sleep(600);
     const arranged = await storeWindows();
     let disk = await saved();
     check("mover con el ratón cambia la posición de Milkdrop", disk?.windows?.milkdrop?.x === arranged.milkdrop.position.x && disk?.windows?.milkdrop?.y === arranged.milkdrop.position.y, JSON.stringify({ disk: disk?.windows?.milkdrop, store: arranged.milkdrop }));
-    check("el tamaño queda guardado en disco", same(disk?.windows?.playlist?.size, [11, 6]) && same(disk?.windows?.milkdrop?.size, [12, 9]), JSON.stringify(disk?.windows));
+    check("el tamaño queda guardado en disco", same(disk?.windows?.playlist?.size, [0, 3]) && same(disk?.windows?.milkdrop?.size, [0, 4]), JSON.stringify(disk?.windows));
     const movedPosition = arranged.milkdrop.position;
     check("Milkdrop se movió de verdad", movedPosition.x !== 562 || movedPosition.y !== 12, JSON.stringify(movedPosition));
     await shot("02-disposicion-del-usuario");
@@ -297,7 +297,7 @@ async function main() {
       await sleep(500);
       const now = await storeWindows();
       g = await geometry();
-      check(`pantalla ${label}: Webamp no resetea tamaños`, same(now.playlist.size, [11, 6]) && same(now.milkdrop.size, [12, 9]), JSON.stringify(now));
+      check(`pantalla ${label}: Webamp no resetea tamaños`, same(now.playlist.size, [0, 3]) && same(now.milkdrop.size, [0, 4]), JSON.stringify(now));
       check(`pantalla ${label}: Milkdrop sigue abierto`, now.milkdrop.open === true && Boolean(g.windows.milkdrop));
       const stageFits = g.windows.milkdrop.width <= g.stage.width && g.windows.milkdrop.height <= g.stage.height;
       const off = allInside(g).filter((id) => g.windows[id].width <= g.stage.width && g.windows[id].height <= g.stage.height);
@@ -318,7 +318,7 @@ async function main() {
     await load();
     const restarted = await storeWindows();
     check("reinicio: la posición de Milkdrop resiste", same(restarted.milkdrop.position, movedPosition), JSON.stringify(restarted.milkdrop));
-    check("reinicio: los tamaños resisten", same(restarted.playlist.size, [11, 6]) && same(restarted.milkdrop.size, [12, 9]), JSON.stringify(restarted));
+    check("reinicio: los tamaños resisten", same(restarted.playlist.size, [0, 3]) && same(restarted.milkdrop.size, [0, 4]), JSON.stringify(restarted));
     check("reinicio: Milkdrop sigue abierto", restarted.milkdrop.open === true);
     check("reinicio: Webamp no las centra", same(restarted.main.position, arranged.main.position), JSON.stringify(restarted.main));
     await shot("05-tras-reinicio");
@@ -405,7 +405,7 @@ async function main() {
     // ---------------------------------------------------------- gear menu
     await openTools();
     const items = await cdp.ev(`[...document.querySelectorAll(".menu-item")].map((b) => b.textContent.trim())`);
-    check("la tuerca tiene Skins, Visualizer, Ecualizador y Cola", same(items, ["Skins", "Visualizer", "Ecualizador", "Cola"]), JSON.stringify(items));
+    check("la tuerca tiene Skins, Visualizer, Ecualizador, Cola y Tamaño", same(items, ["Skins", "Visualizer", "Ecualizador", "Cola", "Tamaño: 2x"]), JSON.stringify(items));
     check("los botones sueltos ya no están", (await cdp.ev(`[...document.querySelectorAll(".transport-tools .btn")].length`)) === 1 && (await cdp.ev(`document.querySelector(".stage-bar") === null`)));
     check("la barra no dice Milkdrop en ninguna parte", !(await cdp.ev(`document.querySelector(".transport").textContent.includes("Milkdrop")`)));
     const menuEdge = await cdp.ev(`(() => { const m = document.querySelector(".menu").getBoundingClientRect(); const b = document.querySelector('button[aria-haspopup="menu"]').getBoundingClientRect(); return { menu: m.right, button: b.right }; })()`);
@@ -424,13 +424,13 @@ async function main() {
     check("la tuerca también lo cierra", !(await cdp.ev(`document.querySelector(".menu") !== null`)));
 
     // Resizing past the edge of the stage must not leave the window clipped.
-    await dispatch({ type: "WINDOW_SIZE_CHANGED", windowId: "milkdrop", size: [16, 9] });
+    await dispatch({ type: "WINDOW_SIZE_CHANGED", windowId: "milkdrop", size: [5, 4] });
     await sleep(50);
     await cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: 5, y: 5, button: "left", clickCount: 1 });
     await sleep(100);
     g = await geometry();
     check("redimensionar más allá del borde no deja Milkdrop recortado", allInside(g).length === 0, JSON.stringify(g));
-    await dispatch({ type: "WINDOW_SIZE_CHANGED", windowId: "milkdrop", size: [12, 9] });
+    await dispatch({ type: "WINDOW_SIZE_CHANGED", windowId: "milkdrop", size: [0, 4] });
     await cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: 5, y: 5, button: "left", clickCount: 1 });
     await sleep(100);
     check("al volver al tamaño anterior regresa a su posición", same((await storeWindows()).milkdrop.position, movedPosition), JSON.stringify((await storeWindows()).milkdrop));
@@ -449,7 +449,7 @@ async function main() {
     await sleep(500);
     const reopened = await storeWindows();
     g = await geometry();
-    check("Visualizer lo abre donde estaba y con su tamaño", reopened.milkdrop.open && same(reopened.milkdrop.position, movedPosition) && same(reopened.milkdrop.size, [12, 9]), JSON.stringify(reopened.milkdrop));
+    check("Visualizer lo abre donde estaba y con su tamaño", reopened.milkdrop.open && same(reopened.milkdrop.position, movedPosition) && same(reopened.milkdrop.size, [0, 4]), JSON.stringify(reopened.milkdrop));
     check("Milkdrop reabierto está a la vista", allInside(g).length === 0, JSON.stringify(g));
 
     // ---------------------------------------------------------- closing from the skin
@@ -466,13 +466,42 @@ async function main() {
     check("la X de Winamp no hace desaparecer la ventana", await cdp.ev(`document.querySelector("#main-window") !== null`));
 
     // ---------------------------------------------------------- double size from the skin
-    const scaleBefore = await cdp.ev(`(async () => (${HOST}).isDoubled())()`);
+    const settingScale = () => cdp.ev(`JSON.parse(localStorage.getItem("settings") || "{}").webampScale`);
+    const scaleBefore = (await settingScale()) ?? 2;
+    const scaleAfter = { 1: 1.5, 1.5: 2, 2: 1 };
     await dispatch({ type: "TOGGLE_DOUBLESIZE_MODE" });
     await sleep(600);
-    check("el tamaño cambiado en Winamp llega a los ajustes", (await cdp.ev(`JSON.parse(localStorage.getItem("settings") || "{}").webampScale`)) === (scaleBefore ? 1 : 2));
-    check("y a la disposición guardada", (await saved()).scale === (scaleBefore ? 1 : 2));
-    await dispatch({ type: "TOGGLE_DOUBLESIZE_MODE" });
+    check("el botón de tamaño de Winamp pasa al tamaño siguiente", (await settingScale()) === scaleAfter[scaleBefore], String(await settingScale()));
+    check("y llega a la disposición guardada", (await saved()).scale === scaleAfter[scaleBefore]);
+    while ((await settingScale()) !== 1.5) {
+      await dispatch({ type: "TOGGLE_DOUBLESIZE_MODE" });
+      await sleep(400);
+    }
+
+    // ---------------------------------------------------------- 1.5x: everything grows together
+    const milkdropWasOpen = await cdp.ev(`(async () => { const h = ${HOST}; const was = h.isMilkdropOpen(); if (!was) h.toggleMilkdrop(); return was; })()`);
     await sleep(400);
+    const rects = () => cdp.ev(`(() => { const r = (s) => { const e = document.querySelector(s); if (!e) return null; const b = e.getBoundingClientRect(); return { x: b.left, y: b.top, w: b.width, h: b.height }; }; return { main: r("#main-window"), playlist: r("#playlist-window"), milkdrop: r(".gen-window"), top: r(".gen-window .gen-top") }; })()`);
+    const at15 = await rects();
+    check("a 1.5x Winamp mide una vez y media", Math.abs(at15.main.w - 412.5) < 1, JSON.stringify(at15.main));
+    check("y la lista crece igual", Math.abs(at15.playlist.w - 412.5) < 1, JSON.stringify(at15.playlist));
+    check("y los títulos de Milkdrop también", Math.abs(at15.top.h - 30) < 1, JSON.stringify(at15.top));
+    await shot("07b-escala-15");
+    const grab = { x: at15.top.x + at15.top.w / 2, y: at15.top.y + at15.top.h / 2 };
+    await drag(grab, { x: grab.x + 60, y: grab.y + 45 });
+    await sleep(150);
+    const dragged15 = await rects();
+    check("al arrastrar, la ventana sigue al puntero también a 1.5x", Math.abs(dragged15.milkdrop.x - at15.milkdrop.x - 60) < 12 && Math.abs(dragged15.milkdrop.y - at15.milkdrop.y - 45) < 12, JSON.stringify([at15.milkdrop, dragged15.milkdrop]));
+    const inScreen = await cdp.ev(`(() => { const s = document.querySelector(".webamp-stage").getBoundingClientRect(); const m = document.querySelector(".gen-window").getBoundingClientRect(); return m.right <= s.right + 1 && m.bottom <= s.bottom + 1; })()`);
+    check("y sigue dentro del escenario", inScreen);
+    await drag({ x: grab.x + 60, y: grab.y + 45 }, grab);
+    await sleep(150);
+    if (!milkdropWasOpen) await cdp.ev(`(async () => { (${HOST}).toggleMilkdrop(); return true; })()`);
+    while ((await settingScale()) !== scaleBefore) {
+      await dispatch({ type: "TOGGLE_DOUBLESIZE_MODE" });
+      await sleep(400);
+    }
+    await sleep(300);
 
     // ---------------------------------------------------------- scrollbars
     const thumb = await cdp.ev(`(() => { const s = getComputedStyle(document.querySelector(".library-list"), "::-webkit-scrollbar-track"); const t = getComputedStyle(document.querySelector(".library-list"), "::-webkit-scrollbar-thumb"); const b = getComputedStyle(document.querySelector(".library-list"), "::-webkit-scrollbar-button"); return { track: s.backgroundColor, thumb: t.backgroundColor, button: b.display }; })()`);
@@ -510,6 +539,7 @@ async function main() {
     check("Rayao intercepta el visualizador que crea Webamp", titleOff === true);
     const milk = await cdp.ev(`(async () => { const h = ${HOST}; const s = () => h.getStore().getState(); const before = s().milkdrop.currentPresetIndex; const count = s().milkdrop.presets.length; const wasOpen = h.isMilkdropOpen(); if (!wasOpen) h.toggleMilkdrop(); h.getStore().dispatch({ type: "IS_PLAYING" }); for (let i = 0; i < 30; i++) h.director.tick(1); await new Promise((r) => setTimeout(r, 50)); const open = h.isMilkdropOpen(); if (!wasOpen) h.toggleMilkdrop(); return { cycling: s().milkdrop.cycling, before, after: s().milkdrop.currentPresetIndex, type: s().milkdrop.transitionType, count, open }; })()`);
     check("el temporizador de Webamp queda apagado", milk.cycling === false, JSON.stringify(milk));
+    check("Milkdrop usa solo la selección de presets, y todos existen", milk.count === 21, JSON.stringify(milk));
     check("el director cambia el visual de Milkdrop", milk.count > 0 && milk.after !== null && milk.after !== milk.before && milk.type === 0, JSON.stringify(milk));
 
     // ---------------------------------------------------------- the queue plays what it shows
