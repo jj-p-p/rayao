@@ -406,6 +406,13 @@ run_mutation "trash deletes instead of moving" src-tauri/src/skins.rs \
 run_mutation "percent_decode ignores escapes" src-tauri/src/skins.rs \
   'if let Ok(v) = u8::from_str_radix(hex, 16) {' 'if let Ok(v) = u8::from_str_radix("zz", 16) {' "$RUST"
 
+# Each feature track keeps its own mutations in a separate file.
+for extra in scripts/mutation-check.d/*.sh; do
+  [ -f "$extra" ] || continue
+  # shellcheck disable=SC1090
+  . "$extra"
+done
+
 echo
 echo "caught: $caught  survived: $survived"
 [ "$survived" -eq 0 ]
