@@ -445,12 +445,14 @@ test("mergeSettings rechaza valores fuera de dominio y acepta los válidos", () 
   const frac = mergeSettings({ flacLevel: 4.5, speed: 2.5 }, "C:\\Music");
   eq(frac.flacLevel, DEFAULT_SETTINGS.flacLevel, "solo enteros");
   eq(frac.speed, DEFAULT_SETTINGS.speed, "solo enteros");
-  const good = mergeSettings({ mode: 2, flacLevel: 0, speed: 0, theme: "light", style: "image" }, "C:\\Music");
+  const good = mergeSettings({ mode: 2, flacLevel: 0, speed: 0, theme: "light", style: "tracks" }, "C:\\Music");
   eq(good.mode, 2);
   eq(good.flacLevel, 0);
   eq(good.speed, 0, "0 = máxima es válido");
   eq(good.theme, "light");
-  eq(good.style, "image");
+  eq(good.style, "tracks");
+  // The single-file rip is gone: a value saved by an older version falls back.
+  eq(mergeSettings({ style: "image" }, "C:\\Music").style, "tracks");
 });
 
 test("la plantilla por defecto usa %unique% y la vista previa lo omite cuando está vacío", () => {

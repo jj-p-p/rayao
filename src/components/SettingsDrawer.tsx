@@ -181,17 +181,6 @@ export function SettingsDrawer({ open: isOpen, settings, musicDir, meta, onClose
           <section>
             <h3>Archivos</h3>
             <div className="field">
-              <span className="label">Estilo de salida</span>
-              <div className="segmented" role="group" aria-label="Estilo de salida">
-                <button type="button" aria-pressed={draft.style === "tracks"} onClick={() => set({ style: "tracks" })}>
-                  Una pista por archivo
-                </button>
-                <button type="button" aria-pressed={draft.style === "image"} onClick={() => set({ style: "image" })}>
-                  Imagen única + cue
-                </button>
-              </div>
-            </div>
-            <div className="field" style={{ marginTop: "0.75rem" }}>
               <label htmlFor="s-flac">Compresión FLAC: nivel {draft.flacLevel}</label>
               <input id="s-flac" type="range" min={0} max={8} step={1} value={draft.flacLevel} onChange={(e) => set({ flacLevel: Number(e.target.value) })} />
               <p className="help">{FLAC_HINT[draft.flacLevel]} Todos los niveles son sin pérdida: solo cambian tamaño y tiempo de codificación.</p>
@@ -268,10 +257,9 @@ export function SettingsDrawer({ open: isOpen, settings, musicDir, meta, onClose
                   2x
                 </button>
               </div>
-              <p className="help">Se aplica la próxima vez que se abra el reproductor.</p>
+              <p className="help">También se cambia con el botón D de la ventana de Winamp.</p>
             </div>
             <div style={{ marginTop: "0.5rem" }}>
-              <Toggle checked={draft.milkdropOnStart} onChange={(v) => set({ milkdropOnStart: v })} label="Abrir Milkdrop al iniciar" hint="El visualizador se puede abrir y cerrar en cualquier momento desde el reproductor." />
               <Toggle
                 checked={draft.useLrclib}
                 onChange={(v) => set({ useLrclib: v })}

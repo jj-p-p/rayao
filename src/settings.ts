@@ -7,7 +7,8 @@ export type ReadMode = 0 | 1 | 2;
 export interface Settings {
   version: 1;
   outDir: string;
-  style: "tracks" | "image";
+  /** One FLAC per track. Older files may say "image": see VALIDATORS (ADR-0014). */
+  style: "tracks";
   mode: ReadMode;
   speed: number; // 0 = max
   testAndCopy: boolean;
@@ -27,6 +28,7 @@ export interface Settings {
   showAdvancedStats: boolean;
   /** Reproductor (Fase 5). */
   uiMode: UiMode;
+  /** Only decides a first run; afterwards the saved window layout says it (ADR-0011). */
   milkdropOnStart: boolean;
   useLrclib: boolean;
   webampScale: 1 | 2;
@@ -116,7 +118,7 @@ const VALIDATORS: Partial<Record<keyof Settings, (v: unknown) => boolean>> = {
   flacLevel: (v) => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 8,
   speed: (v) => Number.isInteger(v) && (v as number) >= 0,
   theme: (v) => v === "dark" || v === "light",
-  style: (v) => v === "tracks" || v === "image",
+  style: (v) => v === "tracks",
   uiMode: (v) => v === "rip" || v === "listen",
   webampScale: (v) => v === 1 || v === 2,
   defaultSkin: (v) => v === null || (typeof v === "string" && v.trim() !== "" && !/[\\/]/.test(v)),

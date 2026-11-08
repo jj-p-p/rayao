@@ -56,19 +56,6 @@ export function OptionsPanel({ settings, lookup, canRip, onChange, onRip }: Prop
       </div>
 
       <div className="opt-block">
-        <span className="label">Salida</span>
-        <div className="segmented" role="group" aria-label="Formato de salida">
-          <button type="button" aria-pressed={settings.style === "tracks"} onClick={() => onChange({ style: "tracks" })}>
-            Una pista por archivo
-          </button>
-          <button type="button" aria-pressed={settings.style === "image"} onClick={() => onChange({ style: "image" })}>
-            Imagen única + cue
-          </button>
-        </div>
-        <div className="hint">FLAC sin pérdida en ambos casos, con cue, log y carátula.</div>
-      </div>
-
-      <div className="opt-block">
         <Toggle
           checked={settings.testAndCopy}
           onChange={(v) => onChange({ testAndCopy: v })}
