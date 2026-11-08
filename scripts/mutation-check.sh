@@ -6,6 +6,10 @@
 #
 # Usage (Git Bash, from the repo root):  bash scripts/mutation-check.sh
 # Exit code 0 = every mutation was caught; 1 = at least one survived.
+#
+# MUTATION_DRY=1 only checks that every mutation still finds its target, which
+# takes seconds and changes nothing: code that moved leaves a mutation pointing at
+# nothing, and that would otherwise show up only in a run of more than an hour.
 
 set -u
 cd "$(dirname "$0")/.."
@@ -25,6 +29,14 @@ run_mutation() {
   local label="$1" file="$2" src="$3" dst="$4" cmd="$5"
   # MUTATION_FILTER=<regex> runs only the mutations whose label matches (quick re-checks).
   if [ -n "${MUTATION_FILTER:-}" ] && ! [[ "$label" =~ $MUTATION_FILTER ]]; then return; fi
+  if [ -n "${MUTATION_DRY:-}" ]; then
+    if python -c 'import sys; sys.exit(sys.argv[2] not in open(sys.argv[1], encoding="utf-8").read())' "$file" "$src"; then
+      caught=$((caught + 1))
+    else
+      echo "[error ] $label (target missing in $file)"; survived=$((survived + 1))
+    fi
+    return
+  fi
   python - "$file" "$src" "$dst" <<'EOF'
 import sys
 path, src, dst = sys.argv[1:4]
@@ -120,9 +132,8 @@ run_mutation "CueAudioFiles ignores the audio files named by the cue" engine/Com
   'if (!audio.Contains(path)) audio.Add(path);' \
   'if (false) audio.Add(path);' "$CS"
 run_mutation "CueAudioFiles skips missing files silently" engine/Commands.cs \
-  '                    if (!File.Exists(path))
-                        throw new FileNotFoundException("El cue nombra un archivo que no existe: " + m.Groups[1].Value, path);' \
-  '                    if (!File.Exists(path)) continue;' "$CS"
+  'throw new FileNotFoundException("El cue nombra un archivo que no existe: " + name, path);' \
+  'return path;' "$CS"
 run_mutation "SwapInPlace never rolls back" engine/Commands.cs \
   'for (int i = moved.Count - 1; i >= 0; i--)' 'for (int i = -1; i >= 0; i--)' "$CS"
 run_mutation "SwapInPlace overwrites colliding files" engine/Commands.cs \
@@ -283,12 +294,10 @@ run_mutation "player settings accept a default skin with a path separator" src/s
   'defaultSkin: (v) => v === null || (typeof v === "string" && v.trim() !== "" && !/[\\/]/.test(v)),' \
   'defaultSkin: (v) => v === null || (typeof v === "string" && v.trim() !== ""),' "$PLAYER"
 
-run_mutation "layoutWindows forgets the stage offset" src/player/webampHost.ts \
-  'const x0 = Math.round(stage.left + STAGE_PAD);' 'const x0 = Math.round(STAGE_PAD);' "$PLAYER"
-run_mutation "layoutWindows ignores the scale" src/player/webampHost.ts \
-  'const w = MAIN_W * scale;' 'const w = MAIN_W;' "$PLAYER"
-run_mutation "layoutWindows places Milkdrop over the equalizer" src/player/webampHost.ts \
-  'if (milkdrop) points.milkdrop = { x: x0, y: y0 + h + eq };' 'if (milkdrop) points.milkdrop = { x: x0, y: y0 + h };' "$PLAYER"
+run_mutation "defaultLayout ignores the scale" src/player/webampLayout.ts \
+  'const column = WINDOW_WIDTH * scale;' 'const column = WINDOW_WIDTH;' "$PLAYER"
+run_mutation "defaultLayout places Milkdrop over the main window" src/player/webampLayout.ts \
+  'milkdrop: { x: STAGE_PAD + column, y: STAGE_PAD,' 'milkdrop: { x: STAGE_PAD, y: STAGE_PAD,' "$PLAYER"
 run_mutation "clampVolume does not clamp the top" src/player/webampHost.ts \
   'return Math.min(100, Math.max(0, Math.round(n)));' 'return Math.max(0, Math.round(n));' "$PLAYER"
 run_mutation "clampVolume passes NaN through" src/player/webampHost.ts \
