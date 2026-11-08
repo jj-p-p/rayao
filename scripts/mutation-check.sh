@@ -10,7 +10,7 @@
 set -u
 cd "$(dirname "$0")/.."
 
-for f in src-tauri/src/lib.rs engine/Commands.cs engine/Session.cs engine/Protocol.cs engine/Tagger.cs src/state.ts src/template.ts src/settings.ts src/player/lrc.ts src/player/lyrics.ts src/player/library.ts src/player/webampHost.ts src/player/queue/queue.ts src/player/queue/m3u.ts src/player/shortcuts.ts src/player/format.ts src-tauri/src/flac.rs src-tauri/src/library.rs src-tauri/src/lyrics_cache.rs src-tauri/src/skins.rs src/player/skins/museum.ts src/player/skins/SkinGallery.tsx; do
+for f in src-tauri/src/lib.rs engine/Commands.cs engine/Session.cs engine/Protocol.cs engine/Tagger.cs src/state.ts src/template.ts src/settings.ts src/player/lrc.ts src/player/lyrics.ts src/player/library.ts src/player/webampHost.ts src/player/queue/queue.ts src/player/queue/m3u.ts src/player/shortcuts.ts src/player/format.ts src-tauri/src/flac.rs src-tauri/src/library.rs src-tauri/src/lyrics_cache.rs src-tauri/src/skins.rs src-tauri/src/album.rs src/player/skins/museum.ts src/player/skins/SkinGallery.tsx; do
   if ! git diff --quiet -- "$f"; then
     echo "Working tree has uncommitted changes in $f; commit or stash first." >&2
     exit 2
