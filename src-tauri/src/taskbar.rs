@@ -1119,7 +1119,8 @@ mod tests {
         fn add(&self, playing: bool) -> Result<(), String> {
             self.calls.borrow_mut().push(("add", playing));
             if let Some((state, value)) = self.during_add {
-                record_playing(state, value);
+                // The same path the real command takes when it re-enters.
+                let _ = change_playing(state, value, self);
             }
             if self.add_fails.get() {
                 Err("add".into())
@@ -1679,10 +1680,9 @@ mod win_tests {
         destroy(hwnd);
     }
 
-    #[test]
-    fn the_real_icon_has_the_rasterized_size_and_pixels() {
-        let size = 24u32;
-        let icon = create_icon(Glyph::Pause, size).expect("icon");
+    /// The color bitmap of a real HICON, read back from GDI as top-down BGRA. The
+    /// request is built here, apart from the code under test.
+    fn icon_pixels(icon: Hicon, size: u32) -> Vec<u8> {
         let mut info = ffi::IconInfo {
             f_icon: 0,
             x_hotspot: 0,
@@ -1690,30 +1690,69 @@ mod win_tests {
             hbm_mask: null_mut(),
             hbm_color: null_mut(),
         };
+        let mut request = ffi::BitmapInfo::default();
+        request.header.bi_size = 40;
+        request.header.bi_width = size as i32;
+        request.header.bi_height = -(size as i32);
+        request.header.bi_planes = 1;
+        request.header.bi_bit_count = 32;
         // SAFETY: `icon` is live, every buffer outlives its call, and each handle
         // GetIconInfo returns is deleted below.
         unsafe {
             assert_ne!(GetIconInfo(icon, &mut info), 0, "GetIconInfo");
-            assert_eq!(info.f_icon, 1);
+            assert_eq!(info.f_icon, 1, "an icon, not a cursor");
 
             let mut bitmap = Bitmap::default();
-            let written = GetObjectW(info.hbm_color, size_of::<Bitmap>() as i32, &mut bitmap as *mut Bitmap as *mut c_void);
+            let written =
+                GetObjectW(info.hbm_color, size_of::<Bitmap>() as i32, &mut bitmap as *mut Bitmap as *mut c_void);
             assert!(written > 0);
             assert_eq!((bitmap.width, bitmap.height), (size as i32, size as i32));
             assert_eq!(bitmap.bits_pixel, 32);
 
-            let mut bmi = bitmap_info(size);
             let mut read = vec![0u8; (size * size * 4) as usize];
             let dc = GetDC(null_mut());
-            let lines =
-                GetDIBits(dc, info.hbm_color, 0, size, read.as_mut_ptr() as *mut c_void, &mut bmi, ffi::DIB_RGB_COLORS);
+            let lines = GetDIBits(
+                dc,
+                info.hbm_color,
+                0,
+                size,
+                read.as_mut_ptr() as *mut c_void,
+                &mut request,
+                ffi::DIB_RGB_COLORS,
+            );
             ReleaseDC(null_mut(), dc);
             assert_eq!(lines, size as i32);
-            assert_eq!(read, rgba_to_bgra(&rasterize(Glyph::Pause, size)));
 
             DeleteObject(info.hbm_color);
             DeleteObject(info.hbm_mask);
-            assert_ne!(DestroyIcon(icon), 0, "DestroyIcon");
+            read
         }
+    }
+
+    #[test]
+    fn the_real_icon_has_the_rasterized_size_and_pixels() {
+        let icon = create_icon(Glyph::Pause, 24).expect("icon");
+        assert_eq!(icon_pixels(icon, 24), rgba_to_bgra(&rasterize(Glyph::Pause, 24)));
+        // SAFETY: `icon` is live and nothing uses it afterwards.
+        assert_ne!(unsafe { DestroyIcon(icon) }, 0, "DestroyIcon");
+    }
+
+    #[test]
+    fn each_glyph_gets_its_own_icon() {
+        let icons = Icons::create(16).expect("icons");
+        for glyph in [Glyph::Previous, Glyph::Play, Glyph::Pause, Glyph::Next] {
+            assert_eq!(icon_pixels(icons.get(glyph), 16), rgba_to_bgra(&rasterize(glyph, 16)), "{glyph:?}");
+        }
+    }
+
+    #[test]
+    fn the_icon_bitmap_is_a_32_bit_top_down_dib() {
+        let header = bitmap_info(20).header;
+        assert_eq!(header.bi_size, 40);
+        assert_eq!(header.bi_width, 20);
+        assert_eq!(header.bi_height, -20, "negative height: first row on top");
+        assert_eq!(header.bi_planes, 1);
+        assert_eq!(header.bi_bit_count, 32);
+        assert_eq!(header.bi_compression, ffi::BI_RGB);
     }
 }
