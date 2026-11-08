@@ -1342,7 +1342,8 @@ details.adv summary {
   background:
     radial-gradient(ellipse at 30% 20%, color-mix(in srgb, var(--accent) 12%, transparent), transparent 55%),
     var(--bg-2);
-  overflow: hidden;
+  /* clip y no hidden: una ventana enfocada fuera del área no puede desplazar el escenario. */
+  overflow: clip;
 }
 
 .stage-loading {
@@ -1825,10 +1826,36 @@ button.link {
   margin-left: 0.35rem;
 }
 
-/* Nodo exclusivo de Webamp dentro del escenario (ver PlayerView). */
+/* Nodo exclusivo de Webamp dentro del escenario (ver PlayerView). Mide mucho más
+   que el escenario a propósito: Webamp resetea los tamaños de sus ventanas si cree
+   que no caben, y Rayao se encarga de mantenerlas a la vista (ADR-0011). */
 .webamp-host {
   position: absolute;
-  inset: 0;
+  left: 0;
+  top: 0;
+  width: 8192px;
+  height: 8192px;
+}
+
+/* Barras de desplazamiento discretas: sin riel, sin flechas, solo el detalle gris.
+   Por eso no se usa scrollbar-color: en Chromium anula estos estilos. */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+::-webkit-scrollbar-button {
+  display: none;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--line-2);
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--ink-3);
 }
 
 /* Menú emergente: tuerca del reproductor y clic derecho en la biblioteca. */
@@ -1882,4 +1909,22 @@ button.link {
   height: 16px;
   display: inline-flex;
   color: var(--ink-2);
+}
+
+/* La columna central se desplaza por dentro: con el ecualizador abierto, o en una
+   pantalla chica, el escenario no cabe y debe seguir al alcance. */
+.stage-wrap {
+  min-height: 0;
+  overflow-y: auto;
+}
+.stage-wrap > * {
+  flex-shrink: 0;
+}
+.stage-wrap > .webamp-stage {
+  flex-shrink: 1;
+}
+.now-playing.card.empty {
+  margin: 0;
+  max-width: none;
+  padding: 1.1rem 1.25rem;
 }

@@ -10,6 +10,10 @@ import { LyricsPane } from "./LyricsPane.tsx";
 import { EqPanel } from "./eq/EqPanel.tsx";
 import { browserHttp, LyricsResolver, realClock } from "./lyrics.ts";
 import { clampVolume, webampHost } from "./webampHost.ts";
+import { defaultLayout, rescaleLayout } from "./webampLayout.ts";
+import { flushLayout, loadLayout, saveLayout } from "./layoutStore.ts";
+import { reconcileVolume, scaleFromDoubled, type VolumeState } from "./webampSync.ts";
+import { Menu } from "../components/Menu.tsx";
 import { Transport } from "./Transport.tsx";
 import { NowPlaying } from "./NowPlaying.tsx";
 import { QueuePane } from "./queue/QueuePane.tsx";
@@ -137,19 +141,26 @@ export function PlayerView({ visible, settings, pendingFolder, onPendingHandled,
 
   useEffect(() => {
     if (!visible || !hostRef.current) return;
+    const host = hostRef.current;
     let cancelled = false;
-    webampHost
-      .mount(hostRef.current, { milkdrop: settings.milkdropOnStart, doubleSize: settings.webampScale === 2 })
-      .then(() => {
+    (async () => {
+      try {
+        // The saved arrangement goes in at construction, so Milkdrop is born with its
+        // final size. `milkdropOnStart` only decides a first run (ADR-0011).
+        const scale = settings.webampScale;
+        const saved = await loadLayout();
+        if (cancelled) return;
+        const layout = saved ? rescaleLayout(saved, scale) : defaultLayout(scale, settings.milkdropOnStart);
+        await webampHost.mount(host, { layout, doubleSize: scale === 2 });
         if (cancelled) return;
         setMounted(true);
         setMilkdrop(webampHost.isMilkdropOpen());
-      })
-      .catch((err) => {
+      } catch (err) {
         // Keep the stack: the on-screen message alone does not say where Webamp failed.
         void reportFrontendError("player:mount", err);
         setError("No se pudo iniciar el reproductor: " + (err instanceof Error ? err.message : String(err)));
-      });
+      }
+    })();
     return () => {
       cancelled = true;
     };
@@ -169,31 +180,89 @@ export function PlayerView({ visible, settings, pendingFolder, onPendingHandled,
   const getPosition = useCallback(() => (webampHost.ready ? webampHost.timeElapsed() : 0), []);
   const seekTo = useCallback((s: number) => webampHost.seekTo(s), []);
 
-  // Webamp draws its windows on a desktop element attached to document.body, in
-  // page coordinates: keep them glued to the stage and hide them with the view.
+  // The windows stay inside the stage whatever happens to it: another screen, a
+  // resized window, the equalizer panel opening. The user's arrangement is kept and
+  // comes back when there is room again (ADR-0011).
   useEffect(() => {
     if (!mounted || !stageRef.current) return;
     const stage = stageRef.current;
-    const place = () => webampHost.positionWindows(stage);
-    place();
-    const ro = new ResizeObserver(place);
+    webampHost.attachStage(stage);
+    const ro = new ResizeObserver(() => webampHost.refit());
     ro.observe(stage);
-    window.addEventListener("resize", place);
+    return () => ro.disconnect();
+  }, [mounted]);
+
+  // Whatever the user arranges survives a restart.
+  useEffect(() => {
+    if (!mounted) return;
+    const off = webampHost.onLayoutChange(saveLayout);
+    window.addEventListener("beforeunload", flushLayout);
     return () => {
-      ro.disconnect();
-      window.removeEventListener("resize", place);
+      off();
+      window.removeEventListener("beforeunload", flushLayout);
+      flushLayout();
     };
-  }, [mounted, milkdrop]);
+  }, [mounted]);
 
   useEffect(() => {
     if (!mounted) return;
     webampHost.setDesktopVisible(visible);
   }, [mounted, visible]);
 
-  // Volume: applied on mount and persisted in settings; mute is session-only.
+  // Volume has one value with two controls: the skin's slider and Rayao's. Webamp's
+  // store is the truth; Rayao's control writes to it and mirrors it back. The ref holds
+  // the value that is current between renders, so a fast drag never bounces.
+  const volumeRef = useRef<VolumeState>({ volume: settings.volume, muted });
+
+  const changeVolume = useCallback(
+    (volume: number) => {
+      volumeRef.current = { volume, muted: false };
+      setMuted(false);
+      webampHost.setVolume(volume);
+      onSettings({ volume });
+    },
+    [onSettings],
+  );
+
+  const toggleMute = useCallback(() => {
+    const next = !volumeRef.current.muted;
+    volumeRef.current = { ...volumeRef.current, muted: next };
+    setMuted(next);
+    webampHost.setVolume(next ? 0 : volumeRef.current.volume);
+  }, []);
+
   useEffect(() => {
-    if (mounted) webampHost.setVolume(muted ? 0 : settings.volume);
-  }, [mounted, settings.volume, muted]);
+    if (!mounted) return;
+    webampHost.setVolume(volumeRef.current.volume);
+    return webampHost.subscribe(() => {
+      const next = reconcileVolume(webampHost.volume(), volumeRef.current);
+      if (!next) return;
+      volumeRef.current = next;
+      setMuted(next.muted);
+      onSettings({ volume: next.volume });
+    });
+  }, [mounted, onSettings]);
+
+  // Window state that can change from either side: the skin's own buttons or Rayao's.
+  const scaleRef = useRef(settings.webampScale);
+  useEffect(() => {
+    if (!mounted) return;
+    return webampHost.subscribe(() => {
+      setMilkdrop(webampHost.isMilkdropOpen());
+      const scale = scaleFromDoubled(webampHost.isDoubled());
+      if (scale !== scaleRef.current) {
+        scaleRef.current = scale;
+        webampHost.syncScale(scale);
+        onSettings({ webampScale: scale });
+      }
+    });
+  }, [mounted, onSettings]);
+
+  useEffect(() => {
+    if (!mounted || settings.webampScale === scaleRef.current) return;
+    scaleRef.current = settings.webampScale;
+    webampHost.setScale(settings.webampScale);
+  }, [mounted, settings.webampScale]);
 
   const currentAlbum = useMemo(() => {
     if (!current || !index) return null;
@@ -227,11 +296,10 @@ export function PlayerView({ visible, settings, pendingFolder, onPendingHandled,
           else webampHost.previous();
           break;
         case "volume":
-          setMuted(false);
-          onSettings({ volume: clampVolume(settings.volume + a.delta) });
+          changeVolume(clampVolume(volumeRef.current.volume + a.delta));
           break;
         case "mute":
-          setMuted((m) => !m);
+          toggleMute();
           break;
         case "toggle-lyrics":
           onSettings({ showLyrics: !settings.showLyrics });
@@ -241,7 +309,7 @@ export function PlayerView({ visible, settings, pendingFolder, onPendingHandled,
           break;
       }
     },
-    [onSettings, settings.volume, settings.showLyrics, settings.showQueue],
+    [onSettings, changeVolume, toggleMute, settings.showLyrics, settings.showQueue],
   );
   useShortcuts(visible && mounted, onShortcut);
 
@@ -308,10 +376,8 @@ export function PlayerView({ visible, settings, pendingFolder, onPendingHandled,
     })();
   }, [mounted, settings.defaultSkin, applySkinBytes]);
 
-  function toggleMilkdrop() {
-    webampHost.toggleMilkdrop();
-    setMilkdrop(webampHost.isMilkdropOpen());
-  }
+  const [toolsAt, setToolsAt] = useState<{ x: number; y: number } | null>(null);
+  const closeTools = useCallback(() => setToolsAt(null), []);
 
   return (
     <div className="player-layout" hidden={!visible}>
@@ -332,15 +398,32 @@ export function PlayerView({ visible, settings, pendingFolder, onPendingHandled,
 
       <section className="stage-wrap">
         <div className="stage-bar">
-          <button className="btn" onClick={() => setSkinsOpen(true)} disabled={!mounted} title={skinLabel ? "Skin actual: " + skinLabel : "Skin clásica"}>
-            <Icon name="headphones" /> Skins
+          <button
+            className="btn icon"
+            disabled={!mounted}
+            aria-haspopup="menu"
+            aria-expanded={toolsAt !== null}
+            aria-label="Skins, Visualizer y Ecualizador"
+            title="Skins, Visualizer y Ecualizador"
+            onClick={(e) => {
+              const r = e.currentTarget.getBoundingClientRect();
+              setToolsAt(toolsAt ? null : { x: r.left, y: r.bottom + 4 });
+            }}
+          >
+            <Icon name="settings" />
           </button>
-          <button className="btn" onClick={toggleMilkdrop} disabled={!mounted} aria-pressed={milkdrop}>
-            <Icon name="music" /> {milkdrop ? "Ocultar Milkdrop" : "Milkdrop"}
-          </button>
-          <button className="btn" onClick={() => setEqOpen((o) => !o)} disabled={!mounted} aria-pressed={eqOpen} aria-controls="eq-panel">
-            <Icon name="settings" /> Ecualizador
-          </button>
+          {toolsAt ? (
+            <Menu
+              at={toolsAt}
+              label="Herramientas del reproductor"
+              onClose={closeTools}
+              items={[
+                { id: "skins", label: skinLabel ? "Skins: " + skinLabel : "Skins", icon: "skins", onSelect: () => setSkinsOpen(true) },
+                { id: "visualizer", label: "Visualizer", icon: "visualizer", checked: milkdrop, onSelect: () => webampHost.toggleMilkdrop() },
+                { id: "equalizer", label: "Ecualizador", icon: "equalizer", checked: eqOpen, onSelect: () => setEqOpen((o) => !o) },
+              ]}
+            />
+          ) : null}
           <span className="grow" />
           {current ? (
             <span className="small dim" aria-live="polite">
@@ -353,11 +436,8 @@ export function PlayerView({ visible, settings, pendingFolder, onPendingHandled,
           current={current}
           volume={settings.volume}
           muted={muted}
-          onVolume={(v) => {
-            setMuted(false);
-            onSettings({ volume: v });
-          }}
-          onMute={() => setMuted((m) => !m)}
+          onVolume={changeVolume}
+          onMute={toggleMute}
         />
         {mounted ? (
           <EqPanel

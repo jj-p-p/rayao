@@ -4,15 +4,36 @@
 // host creates it once, renders it into a container and afterwards only shows
 // or hides that container. The bundle is imported lazily: the ripping screens
 // never pay for it.
+//
+// The windows' arrangement belongs to the user (ADR-0011): this host keeps what
+// they decided, fits it to the stage and reports changes so they can be saved.
 
 import type Webamp from "webamp/butterchurn";
 import type { WebampTrack } from "./library.ts";
 import type { PlaylistTrackLike } from "./queue/queue.ts";
+import {
+  captureLayout,
+  clampMoved,
+  fitToStage,
+  positionsOf,
+  rescaleLayout,
+  sameLayout,
+  samePosition,
+  toWebampWindowLayout,
+  WINDOW_IDS,
+  type PlayerLayout,
+  type Positions,
+  type Scale,
+  type StageSize,
+  type WebampWindowsState,
+  type WindowId,
+} from "./webampLayout.ts";
 
 export type MediaStatus = "PLAYING" | "STOPPED" | "PAUSED";
 
 export interface MountOptions {
-  milkdrop: boolean;
+  /** The arrangement to restore, already validated (see parseLayout). */
+  layout: PlayerLayout;
   doubleSize: boolean;
 }
 
@@ -22,49 +43,8 @@ export interface TrackChange {
 
 type WebampCtor = typeof Webamp;
 
-// Window geometry of Winamp 2 skins in base size.
-const MAIN_W = 275;
-const MAIN_H = 116;
-const EQ_H = 116;
-const STAGE_PAD = 12;
-
 /** Webamp's windows sit below Rayao's sticky header (z-index 5) and drawer (20). */
 const WEBAMP_Z_INDEX = 3;
-
-export interface Rect {
-  left: number;
-  top: number;
-  width: number;
-  height: number;
-}
-
-export interface WindowPoints {
-  main: { x: number; y: number };
-  equalizer: { x: number; y: number };
-  playlist: { x: number; y: number };
-  milkdrop?: { x: number; y: number };
-}
-
-/**
- * Absolute (document) coordinates for the Winamp windows so they sit inside the
- * stage rectangle: main at the top-left, equalizer under it, playlist to the
- * right, Milkdrop under the equalizer. Webamp renders its windows in a portal
- * on document.body, so the stage's own box is never a positioning context.
- */
-export function layoutWindows(stage: Rect, scale: 1 | 2, milkdrop: boolean): WindowPoints {
-  const x0 = Math.round(stage.left + STAGE_PAD);
-  const y0 = Math.round(stage.top + STAGE_PAD);
-  const w = MAIN_W * scale;
-  const h = MAIN_H * scale;
-  const eq = EQ_H * scale;
-  const points: WindowPoints = {
-    main: { x: x0, y: y0 },
-    equalizer: { x: x0, y: y0 + h },
-    playlist: { x: x0 + w, y: y0 },
-  };
-  if (milkdrop) points.milkdrop = { x: x0, y: y0 + h + eq };
-  return points;
-}
 
 /** Volume is a percentage; anything else (NaN, strings from settings) becomes a safe default. */
 export function clampVolume(value: unknown, fallback = 75): number {
@@ -78,7 +58,15 @@ export class WebampHost {
   private mounting: Promise<void> | null = null;
   private trackListeners = new Set<(t: TrackChange) => void>();
   private skinObjectUrl: string | null = null;
-  private milkdropOpen = false;
+  /** What the user decided (persisted) and what Rayao last put on screen. */
+  private desired: PlayerLayout | null = null;
+  private applied: Positions | null = null;
+  /** True while Rayao itself dispatches positions, so they are not taken for a drag. */
+  private applying = false;
+  private stage: HTMLElement | null = null;
+  private movedSinceRelease = new Set<WindowId>();
+  private changedSinceRelease = false;
+  private layoutListeners = new Set<(layout: PlayerLayout) => void>();
 
   get ready(): boolean {
     return this.webamp !== null;
@@ -95,46 +83,151 @@ export class WebampHost {
         zIndex: WEBAMP_Z_INDEX,
         enableMediaSession: true,
         enableDoubleSizeMode: opts.doubleSize,
-        windowLayout: {
-          main: { position: { top: 0, left: 0 } },
-          equalizer: { position: { top: MAIN_H, left: 0 } },
-          playlist: { position: { top: 0, left: MAIN_W }, size: { extraHeight: 4, extraWidth: 0 } },
-          ...(opts.milkdrop ? { milkdrop: { position: { top: MAIN_H * 2, left: 0 }, size: { extraHeight: 6, extraWidth: 11 } } } : {}),
-        },
+        windowLayout: toWebampWindowLayout(opts.layout),
       });
-      this.milkdropOpen = opts.milkdrop;
       webamp.onTrackDidChange((info) => {
         const change: TrackChange = { url: info ? info.url : null };
         for (const cb of this.trackListeners) cb(change);
       });
+      // The X of the main window means "stop": there is no other way back to it in Rayao.
+      webamp.onClose(() => queueMicrotask(() => webamp.reopen()));
       // Webamp refuses a statically positioned node. The stylesheet gives the host
       // `position: absolute`, but a broken or late stylesheet must not take the player
       // down: enforce it on the node itself.
       if (getComputedStyle(container).position === "static") container.style.position = "relative";
+      this.desired = opts.layout;
+      this.applied = positionsOf(opts.layout);
+      // Marks the positions as absolute before rendering: otherwise Webamp centers
+      // them in the (very large) host and the saved arrangement is lost.
+      storeOf(webamp).dispatch({ type: "UPDATE_WINDOW_POSITIONS", positions: this.applied, absolute: true });
       await webamp.renderInto(container);
       this.webamp = webamp;
-      this.scale = opts.doubleSize ? 2 : 1;
-      this.positionWindows(container);
+      storeOf(webamp).subscribe(() => this.onStoreChange());
+      window.addEventListener("mouseup", this.onPointerRelease);
+      window.addEventListener("touchend", this.onPointerRelease);
     })();
     return this.mounting;
   }
 
-  private scale: 1 | 2 = 1;
+  /** Runs on every store change; a user's drag or resize shows up here. */
+  private onStoreChange() {
+    if (this.applying || !this.desired || !this.applied) return;
+    const state = this.windowsState();
+    if (!state) return;
+    const { layout, moved } = captureLayout(state, this.desired, this.applied);
+    for (const id of moved) {
+      this.movedSinceRelease.add(id);
+      this.applied[id] = { x: layout.windows[id].x, y: layout.windows[id].y };
+    }
+    if (sameLayout(layout, this.desired)) return;
+    const opened = WINDOW_IDS.some((id) => layout.windows[id].open && !this.desired!.windows[id].open);
+    this.desired = layout;
+    this.changedSinceRelease = true;
+    this.notifyLayout();
+    // A window that opens may land outside the stage of this moment.
+    if (opened) queueMicrotask(() => this.refit());
+  }
 
   /**
-   * Moves the windows onto the stage element (absolute document coordinates).
-   * Call it after mount and whenever the stage moves or resizes.
+   * A window dropped, or resized, past the edge of the stage would be clipped out
+   * of reach. Moved windows come back for good; a resize only fits what is on screen.
    */
-  positionWindows(stage: HTMLElement) {
-    if (!this.webamp) return;
-    const r = stage.getBoundingClientRect();
-    const rect: Rect = { left: r.left + window.scrollX, top: r.top + window.scrollY, width: r.width, height: r.height };
-    const points = layoutWindows(rect, this.scale, this.milkdropOpen);
-    (this.webamp.store as { dispatch: (a: unknown) => void }).dispatch({
-      type: "UPDATE_WINDOW_POSITIONS",
-      positions: points,
-      absolute: true,
-    });
+  private onPointerRelease = () => {
+    if (!this.changedSinceRelease || !this.desired) return;
+    const moved = [...this.movedSinceRelease];
+    this.movedSinceRelease.clear();
+    this.changedSinceRelease = false;
+    const stage = this.stageSize();
+    if (!stage) return;
+    const next = clampMoved(this.desired, moved, stage);
+    if (!sameLayout(next, this.desired)) {
+      this.desired = next;
+      this.notifyLayout();
+    }
+    this.refit();
+  };
+
+  private notifyLayout() {
+    if (!this.desired) return;
+    for (const cb of this.layoutListeners) cb(this.desired);
+  }
+
+  private windowsState(): WebampWindowsState | null {
+    return this.webamp ? (storeOf(this.webamp).getState() as WebampWindowsState) : null;
+  }
+
+  /** Measured with clientWidth/Height; null while the view is hidden (0 x 0). */
+  private stageSize(): StageSize | null {
+    const el = this.stage;
+    if (!el || el.clientWidth === 0 || el.clientHeight === 0) return null;
+    return { width: el.clientWidth, height: el.clientHeight };
+  }
+
+  /** Tells the host which element the windows must stay inside, and fits them now. */
+  attachStage(stage: HTMLElement) {
+    this.stage = stage;
+    this.refit();
+  }
+
+  /**
+   * Puts the desired layout on screen, fitted to the stage. Call it whenever the
+   * stage changes size; the desired layout itself is not touched.
+   */
+  refit() {
+    if (!this.webamp || !this.desired || !this.applied) return;
+    const stage = this.stageSize();
+    if (!stage) return;
+    const next = fitToStage(this.desired, stage);
+    if (WINDOW_IDS.every((id) => samePosition(next[id], this.applied![id]))) return;
+    this.applied = next;
+    this.applying = true;
+    try {
+      storeOf(this.webamp).dispatch({ type: "UPDATE_WINDOW_POSITIONS", positions: next, absolute: true });
+    } finally {
+      this.applying = false;
+    }
+  }
+
+  /** Runs whenever the user changes the arrangement; returns the unsubscribe. */
+  onLayoutChange(cb: (layout: PlayerLayout) => void): () => void {
+    this.layoutListeners.add(cb);
+    return () => this.layoutListeners.delete(cb);
+  }
+
+  /** Current volume in Webamp's store, 0..100. */
+  volume(): number {
+    const state = this.state() as { media?: { volume?: number } } | null;
+    return state?.media?.volume ?? 0;
+  }
+
+  isDoubled(): boolean {
+    const state = this.state() as { display?: { doubled?: boolean } } | null;
+    return Boolean(state?.display?.doubled);
+  }
+
+  /**
+   * Applies a size chosen in Rayao's settings. The plain store action changes only
+   * the size, so the neighbours are moved here (Webamp's own button does the same).
+   */
+  setScale(scale: Scale) {
+    if (!this.webamp || !this.desired) return;
+    this.desired = rescaleLayout(this.desired, scale);
+    this.applying = true;
+    try {
+      if (this.isDoubled() !== (scale === 2)) this.dispatch({ type: "TOGGLE_DOUBLESIZE_MODE" });
+    } finally {
+      this.applying = false;
+    }
+    this.notifyLayout();
+    this.refit();
+  }
+
+  /** The skin's own "double size" button moves the neighbours itself; only record the scale. */
+  syncScale(scale: Scale) {
+    if (!this.desired || this.desired.scale === scale) return;
+    this.desired = { ...this.desired, scale };
+    this.notifyLayout();
+    this.refit();
   }
 
   /** Webamp's desktop lives on document.body; hide it while Rayao shows the rip screens. */
@@ -315,19 +408,28 @@ export class WebampHost {
    * store action is the same one its own context menu dispatches.
    */
   toggleMilkdrop() {
-    if (!this.webamp) return;
-    (this.webamp.store as { dispatch: (a: { type: string; windowId: string }) => void }).dispatch({ type: "TOGGLE_WINDOW", windowId: "milkdrop" });
-    this.milkdropOpen = !this.milkdropOpen;
+    this.dispatch({ type: "TOGGLE_WINDOW", windowId: "milkdrop" });
   }
 
+  /** Read from the store: the window's own X closes it too. */
   isMilkdropOpen(): boolean {
-    return this.milkdropOpen;
+    return this.windowsState()?.windows.genWindows.milkdrop.open ?? false;
   }
 
   /** Webamp's Redux store (internal API, pinned version); null before mount. */
   getStore(): { getState(): unknown; dispatch(a: unknown): void; subscribe(l: () => void): () => void } | null {
-    return this.webamp ? (this.webamp.store as unknown as { getState(): unknown; dispatch(a: unknown): void; subscribe(l: () => void): () => void }) : null;
+    return this.webamp ? storeOf(this.webamp) : null;
   }
+}
+
+interface WebampStore {
+  getState(): unknown;
+  dispatch(a: unknown): void;
+  subscribe(l: () => void): () => void;
+}
+
+function storeOf(webamp: Webamp): WebampStore {
+  return webamp.store as unknown as WebampStore;
 }
 
 /** Wraps skin bytes in a Blob without copying; exported for the tests. */

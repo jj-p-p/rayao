@@ -7,7 +7,10 @@
 
 import { activeLineIndex, formatLrc, parseLrc } from "./lrc.ts";
 import { cacheKey, LyricsResolver, nextDelayMs, parseCacheEntry, pickSearchHit, CACHE_TTL_MS, ERROR_TTL_MS, type Backend, type Http, type Clock, type LrclibHit } from "./lyrics.ts";
-import { clampVolume, layoutWindows, skinBlob } from "./webampHost.ts";
+import { clampVolume, skinBlob } from "./webampHost.ts";
+import { captureLayout, clampMoved, defaultLayout, fitToStage, parseLayout, positionsOf, rescaleLayout, sameLayout, toWebampWindowLayout, windowPixelSize, type PlayerLayout, type WebampWindowsState } from "./webampLayout.ts";
+import { reconcileVolume, scaleFromDoubled } from "./webampSync.ts";
+import { clampMenuPosition, nextEnabledIndex } from "../components/menuLogic.ts";
 import { fileNameFromUrl, fromPlaylist, moveId, pathFromAssetUrl, removeIds, totalDuration } from "./queue/queue.ts";
 import { dirOf, isAbsolutePath, parseM3u, resolveEntryPath, serializeM3u } from "./queue/m3u.ts";
 import { shortcutFor } from "./shortcuts.ts";
@@ -34,6 +37,10 @@ function test(name: string, fn: () => void | Promise<void>): Promise<void> {
       console.log("FAIL " + name);
       console.log("     " + (err instanceof Error ? err.message : String(err)));
     });
+}
+
+function ok(condition: boolean, msg = "") {
+  if (!condition) throw new Error(msg || "se esperaba verdadero");
 }
 
 function eq<T>(actual: T, expected: T, msg = "") {
@@ -422,19 +429,246 @@ it("mergeSettings valida los ajustes del reproductor", () => {
 
 // ---------------------------------------------------------------- ventana de Webamp
 
-it("layoutWindows apila las ventanas dentro del escenario en coordenadas de página", () => {
-  const p = layoutWindows({ left: 300, top: 200, width: 800, height: 600 }, 1, false);
-  eq(p.main, { x: 312, y: 212 });
-  eq(p.equalizer, { x: 312, y: 212 + 116 });
-  eq(p.playlist, { x: 312 + 275, y: 212 });
-  eq(p.milkdrop, undefined);
+// The arrangement from the user's report: 2x, shaded equalizer, tall playlist, large Milkdrop.
+function reportedLayout(): PlayerLayout {
+  return {
+    version: 1,
+    scale: 2,
+    windows: {
+      main: { x: 20, y: 34, open: true, shade: false, size: [0, 0] },
+      equalizer: { x: 20, y: 266, open: true, shade: true, size: [0, 0] },
+      playlist: { x: 20, y: 294, open: true, shade: false, size: [11, 4] },
+      milkdrop: { x: 570, y: 34, open: true, shade: false, size: [12, 12] },
+    },
+  };
+}
+
+function inside(layout: PlayerLayout, stage: { width: number; height: number }) {
+  const p = fitToStage(layout, stage);
+  for (const id of ["main", "equalizer", "playlist", "milkdrop"] as const) {
+    const w = layout.windows[id];
+    if (!w.open) continue;
+    const s = windowPixelSize(id, w, layout.scale);
+    if (s.width > stage.width || s.height > stage.height) continue;
+    ok(p[id].x >= 0 && p[id].x + s.width <= stage.width, id + " en X: " + JSON.stringify(p[id]));
+    ok(p[id].y >= 0 && p[id].y + s.height <= stage.height, id + " en Y: " + JSON.stringify(p[id]));
+  }
+}
+
+it("windowPixelSize dobla solo Winamp y el ecualizador, y respeta el modo enrollado", () => {
+  const w = { shade: false, size: [0, 0] as [number, number] };
+  eq(windowPixelSize("main", w, 2), { width: 550, height: 232 });
+  eq(windowPixelSize("equalizer", { shade: true, size: [0, 0] }, 2), { width: 550, height: 28 });
+  eq(windowPixelSize("playlist", { shade: false, size: [11, 4] }, 2), { width: 550, height: 232 });
+  eq(windowPixelSize("milkdrop", { shade: false, size: [12, 12] }, 2), { width: 575, height: 464 });
 });
 
-it("layoutWindows escala a 2x y ubica Milkdrop bajo el ecualizador", () => {
-  const p = layoutWindows({ left: 0, top: 0, width: 1200, height: 900 }, 2, true);
-  eq(p.equalizer, { x: 12, y: 12 + 232 });
-  eq(p.playlist, { x: 12 + 550, y: 12 });
-  eq(p.milkdrop, { x: 12, y: 12 + 232 + 232 });
+it("defaultLayout cabe en el escenario más bajo a 1x y a 2x, con Milkdrop a la vista", () => {
+  for (const scale of [1, 2] as const) {
+    const l = defaultLayout(scale, true);
+    eq(l.scale, scale);
+    eq(l.windows.milkdrop.open, true);
+    const unchanged = fitToStage(l, { width: 1188, height: 560 });
+    eq(unchanged, positionsOf(l), "no hace falta ajustarla a " + scale + "x");
+    eq(defaultLayout(scale, false).windows.milkdrop.open, false);
+  }
+});
+
+it("fitToStage deja intacta una disposición que cabe, sin importar el tamaño de la pantalla", () => {
+  const l = reportedLayout();
+  eq(fitToStage(l, { width: 1188, height: 560 }), positionsOf(l));
+  eq(fitToStage(l, { width: 3000, height: 2000 }), positionsOf(l));
+});
+
+it("fitToStage mueve el grupo completo si cabe, conservando las distancias", () => {
+  const l = reportedLayout();
+  // The group is 1125 x 492: it fits, but its right and bottom edges stick out.
+  const p = fitToStage(l, { width: 1130, height: 500 });
+  eq(p.main, { x: 5, y: 8 });
+  eq(p.milkdrop.x - p.main.x, 550);
+  eq(p.playlist.y - p.main.y, 260);
+  inside(l, { width: 1130, height: 500 });
+});
+
+it("fitToStage corrige coordenadas negativas: nada queda arriba o a la izquierda del escenario", () => {
+  const l = reportedLayout();
+  l.windows.main = { ...l.windows.main, x: -30, y: -40 };
+  const p = fitToStage(l, { width: 1400, height: 800 });
+  eq(p.main, { x: 0, y: 0 });
+  eq(p.milkdrop.x, 600);
+  inside(l, { width: 1400, height: 800 });
+});
+
+it("fitToStage nunca pierde Milkdrop: si el grupo no cabe, ajusta cada ventana", () => {
+  const l = reportedLayout();
+  const stage = { width: 700, height: 500 };
+  const p = fitToStage(l, stage);
+  inside(l, stage);
+  eq(p.main, { x: 20, y: 34 }, "lo que ya estaba dentro no se mueve");
+  eq(p.milkdrop, { x: 125, y: 34 });
+});
+
+it("fitToStage no toca los tamaños ni la disposición deseada", () => {
+  const l = reportedLayout();
+  const before = JSON.stringify(l);
+  fitToStage(l, { width: 300, height: 200 });
+  eq(JSON.stringify(l), before);
+});
+
+it("fitToStage pone en 0 una ventana más grande que el escenario", () => {
+  const l = reportedLayout();
+  const p = fitToStage(l, { width: 300, height: 200 });
+  eq(p.milkdrop, { x: 0, y: 0 });
+});
+
+it("fitToStage ignora las ventanas cerradas al calcular el grupo", () => {
+  const l = reportedLayout();
+  l.windows.milkdrop = { ...l.windows.milkdrop, open: false, x: 5000, y: 5000 };
+  const p = fitToStage(l, { width: 1188, height: 560 });
+  eq(p.main, { x: 20, y: 34 }, "Milkdrop cerrado no empuja a las demás");
+});
+
+it("clampMoved solo devuelve al escenario las ventanas que el usuario soltó", () => {
+  const l = reportedLayout();
+  l.windows.playlist = { ...l.windows.playlist, x: 900, y: 900 };
+  l.windows.milkdrop = { ...l.windows.milkdrop, x: 4000, y: 4000 };
+  const out = clampMoved(l, ["playlist"], { width: 1000, height: 600 });
+  eq({ x: out.windows.playlist.x, y: out.windows.playlist.y }, { x: 450, y: 368 });
+  eq(out.windows.milkdrop.x, 4000, "la otra no se toca");
+  eq(out.scale, 2);
+});
+
+it("rescaleLayout empuja lo que está debajo y a la derecha, sin solapar", () => {
+  const l = defaultLayout(1, true);
+  const big = rescaleLayout(l, 2);
+  eq(big.scale, 2);
+  eq(big.windows.main, l.windows.main, "el origen no cambia");
+  eq(big.windows.equalizer.y, l.windows.equalizer.y + 116);
+  eq(big.windows.playlist.y, l.windows.playlist.y + 232, "bajo Winamp y bajo el ecualizador");
+  eq(big.windows.milkdrop.x, l.windows.milkdrop.x + 275);
+  eq(big.windows.milkdrop.y, l.windows.milkdrop.y, "al lado no baja");
+  eq(rescaleLayout(big, 1).windows.playlist.y, l.windows.playlist.y, "ida y vuelta");
+  eq(rescaleLayout(l, 1), l, "misma escala, nada que hacer");
+});
+
+it("parseLayout acepta lo que guarda y rechaza archivos dañados", () => {
+  const good = reportedLayout();
+  eq(parseLayout(JSON.parse(JSON.stringify(good))), good);
+  eq(parseLayout(null), null);
+  eq(parseLayout("x"), null);
+  eq(parseLayout({ ...good, version: 2 }), null);
+  eq(parseLayout({ ...good, scale: 3 }), null);
+  eq(parseLayout({ version: 1, scale: 1 }), null);
+  const missing = JSON.parse(JSON.stringify(good));
+  delete missing.windows.milkdrop;
+  eq(parseLayout(missing), null);
+  for (const bad of [{ x: "1" }, { x: Number.NaN }, { x: 1e9 }, { open: 1 }, { shade: "no" }, { size: [1] }, { size: [1.5, 0] }, { size: [-1, 0] }, { size: [9999, 0] }]) {
+    const copy = JSON.parse(JSON.stringify(good));
+    copy.windows.playlist = { ...copy.windows.playlist, ...bad };
+    eq(parseLayout(copy), null, JSON.stringify(bad));
+  }
+});
+
+it("parseLayout nunca deja la ventana principal cerrada", () => {
+  const l = reportedLayout();
+  l.windows.main = { ...l.windows.main, open: false };
+  eq(parseLayout(l)?.windows.main.open, true);
+});
+
+function stateFrom(l: PlayerLayout, over: Partial<Record<"main" | "equalizer" | "playlist" | "milkdrop", Partial<{ open: boolean; shade: boolean; size: [number, number]; position: { x: number; y: number } }>>> = {}): WebampWindowsState {
+  const gen = {} as WebampWindowsState["windows"]["genWindows"];
+  for (const id of ["main", "equalizer", "playlist", "milkdrop"] as const) {
+    const w = l.windows[id];
+    gen[id] = { open: w.open, shade: w.shade, size: w.size, position: { x: w.x, y: w.y }, ...over[id] };
+  }
+  return { windows: { genWindows: gen } };
+}
+
+it("captureLayout distingue el arrastre del usuario del ajuste que hizo Rayao", () => {
+  const desired = reportedLayout();
+  // Rayao fitted Milkdrop to (125, 34); the store shows exactly that: not a drag.
+  const applied = { ...positionsOf(desired), milkdrop: { x: 125, y: 34 } };
+  const fitted = captureLayout(stateFrom(desired, { milkdrop: { position: { x: 125, y: 34 } } }), desired, applied);
+  eq(fitted.moved, []);
+  eq(fitted.layout.windows.milkdrop.x, 570, "lo deseado sobrevive al ajuste");
+  ok(sameLayout(fitted.layout, desired));
+  // Now the user drags it.
+  const dragged = captureLayout(stateFrom(desired, { milkdrop: { position: { x: 200, y: 50 } } }), desired, applied);
+  eq(dragged.moved, ["milkdrop"]);
+  eq(dragged.layout.windows.milkdrop.x, 200);
+  ok(!sameLayout(dragged.layout, desired));
+});
+
+it("captureLayout guarda tamaño, enrollado y ventana cerrada sin contarlos como movimiento", () => {
+  const desired = reportedLayout();
+  const c = captureLayout(stateFrom(desired, { playlist: { size: [11, 9] }, equalizer: { shade: false }, milkdrop: { open: false } }), desired, positionsOf(desired));
+  eq(c.moved, []);
+  eq(c.layout.windows.playlist.size, [11, 9]);
+  eq(c.layout.windows.equalizer.shade, false);
+  eq(c.layout.windows.milkdrop.open, false);
+  eq(c.layout.scale, 2);
+  ok(!sameLayout(c.layout, desired));
+});
+
+it("sameLayout detecta cada campo que importa", () => {
+  const base = reportedLayout();
+  const change = (patch: Partial<PlayerLayout["windows"]["main"]>) => {
+    const l = reportedLayout();
+    l.windows.main = { ...l.windows.main, ...patch };
+    return l;
+  };
+  ok(sameLayout(base, reportedLayout()));
+  ok(!sameLayout(base, change({ x: 1 })));
+  ok(!sameLayout(base, change({ y: 1 })));
+  ok(!sameLayout(base, change({ open: false })));
+  ok(!sameLayout(base, change({ shade: true })));
+  ok(!sameLayout(base, change({ size: [1, 0] })));
+  ok(!sameLayout(base, change({ size: [0, 1] })));
+  ok(!sameLayout(base, { ...reportedLayout(), scale: 1 }));
+});
+
+it("toWebampWindowLayout traduce al formato del constructor y cierra lo cerrado", () => {
+  const l = reportedLayout();
+  l.windows.milkdrop = { ...l.windows.milkdrop, open: false };
+  const w = toWebampWindowLayout(l);
+  eq(w.playlist.position, { left: 20, top: 294 });
+  eq(w.playlist.size, { extraWidth: 11, extraHeight: 4 });
+  eq(w.milkdrop.closed, true);
+  eq(w.main.closed, false);
+  eq(w.equalizer.shadeMode, true);
+  eq(w.milkdrop.size, { extraWidth: 12, extraHeight: 12 });
+  eq("size" in w.main, false, "Webamp no redimensiona la ventana principal");
+});
+
+it("reconcileVolume sigue el control de Winamp y respeta el silencio de Rayao", () => {
+  eq(reconcileVolume(50, { volume: 50, muted: false }), null);
+  eq(reconcileVolume(30, { volume: 50, muted: false }), { volume: 30, muted: false });
+  eq(reconcileVolume(0, { volume: 50, muted: false }), { volume: 0, muted: false }, "bajarlo a 0 en Winamp también cuenta");
+  eq(reconcileVolume(0, { volume: 50, muted: true }), null, "el 0 del silencio no borra el volumen");
+  eq(reconcileVolume(40, { volume: 50, muted: true }), { volume: 40, muted: false }, "mover Winamp quita el silencio");
+});
+
+it("scaleFromDoubled traduce el estado de Webamp", () => {
+  eq(scaleFromDoubled(true), 2);
+  eq(scaleFromDoubled(false), 1);
+});
+
+it("clampMenuPosition abre junto al puntero y voltea en los bordes", () => {
+  const vp = { width: 1000, height: 800 };
+  const m = { width: 200, height: 150 };
+  eq(clampMenuPosition({ x: 100, y: 100 }, m, vp), { x: 100, y: 100 });
+  eq(clampMenuPosition({ x: 900, y: 100 }, m, vp), { x: 700, y: 100 }, "voltea a la izquierda");
+  eq(clampMenuPosition({ x: 100, y: 750 }, m, vp), { x: 100, y: 600 }, "voltea hacia arriba");
+  eq(clampMenuPosition({ x: 100, y: 100 }, { width: 1200, height: 150 }, vp).x, 8, "más ancho que la ventana: al borde");
+});
+
+it("nextEnabledIndex salta lo deshabilitado y da la vuelta", () => {
+  eq(nextEnabledIndex([false, true, false], 0, 1), 2);
+  eq(nextEnabledIndex([false, true, false], 2, 1), 0);
+  eq(nextEnabledIndex([false, true, false], 0, -1), 2);
+  eq(nextEnabledIndex([false, false], -1, 1), 0);
+  eq(nextEnabledIndex([true, true], 0, 1), -1);
+  eq(nextEnabledIndex([], 0, 1), -1);
 });
 
 it("clampVolume acota a 0..100 y rechaza valores no numéricos", () => {

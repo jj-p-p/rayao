@@ -20,7 +20,7 @@ import {
   type EqProfile,
   type EqProfiles,
 } from "./model.ts";
-import { applyProfile, readProfile, type EqStoreLike } from "./webampEq.ts";
+import { applyProfile, isEqOn, readProfile, setEqOn, type EqStoreLike } from "./webampEq.ts";
 
 interface Props {
   open: boolean;
@@ -50,6 +50,7 @@ function errorText(err: unknown): string {
 export function EqPanel({ open: isOpen, store, current, albums, fallback, onFallback, onError }: Props) {
   const [profiles, setProfiles] = useState<EqProfiles>(EMPTY_PROFILES);
   const [live, setLive] = useState<EqProfile>(flatProfile("Actual"));
+  const [on, setOn] = useState(false);
   const [presetName, setPresetName] = useState("");
   const [importing, setImporting] = useState<{ profile: EqProfile; report: ApproximationReport; file: string } | null>(null);
   const [saving, setSaving] = useState(false);
@@ -77,6 +78,7 @@ export function EqPanel({ open: isOpen, store, current, albums, fallback, onFall
   useEffect(() => {
     if (!store) return;
     const sync = () => {
+      setOn(isEqOn(store));
       if (suppressMirror.current > 0) return;
       const p = readProfile(store, "Actual");
       setLive((prev) => (sameProfile(prev, p) ? prev : p));
@@ -195,6 +197,9 @@ export function EqPanel({ open: isOpen, store, current, albums, fallback, onFall
     <section id="eq-panel" className="card eq-panel" hidden={!isOpen} aria-label="Ecualizador">
       <div className="eq-head">
         <strong>Ecualizador</strong>
+        <button className="btn small" aria-pressed={on} disabled={!store} onClick={() => store && setEqOn(store, !on)} title="El mismo botón ON de la ventana de Winamp">
+          {on ? "Encendido" : "Apagado"}
+        </button>
         <span className="eq-status">
           {status}
           {dirtyForAlbum && albumId ? " (cambios sin guardar)" : ""}

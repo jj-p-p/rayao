@@ -53,11 +53,17 @@ export function Menu({ at, label, items, onClose }: Props) {
       if (!ref.current?.contains(e.target as Node)) onClose();
     };
     const dismiss = () => onClose();
+    // On the document too: Escape must work even if the focus never reached the menu.
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
     document.addEventListener("pointerdown", onPointerDown, true);
+    document.addEventListener("keydown", onKey);
     window.addEventListener("resize", dismiss);
     window.addEventListener("blur", dismiss);
     return () => {
       document.removeEventListener("pointerdown", onPointerDown, true);
+      document.removeEventListener("keydown", onKey);
       window.removeEventListener("resize", dismiss);
       window.removeEventListener("blur", dismiss);
     };
