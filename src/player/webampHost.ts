@@ -9,7 +9,7 @@
 // they decided, fits it to the stage and reports changes so they can be saved.
 
 import type Webamp from "webamp/butterchurn";
-import { withoutSongTitle } from "./webampSync.ts";
+import { MilkdropDirector } from "./milkdropDirector.ts";
 import type { WebampTrack } from "./library.ts";
 import type { PlaylistTrackLike } from "./queue/queue.ts";
 import {
@@ -56,6 +56,7 @@ export function clampVolume(value: unknown, fallback = 75): number {
 
 export class WebampHost {
   private webamp: Webamp | null = null;
+  readonly director = new MilkdropDirector();
   private mounting: Promise<void> | null = null;
   private trackListeners = new Set<(t: TrackChange) => void>();
   private skinObjectUrl: string | null = null;
@@ -85,7 +86,9 @@ export class WebampHost {
         enableMediaSession: true,
         enableDoubleSizeMode: opts.doubleSize,
         windowLayout: toWebampWindowLayout(opts.layout),
-        __customMiddlewares: [() => withoutSongTitle()],
+        __customMiddlewares: [this.director.middleware],
+        // Webamp's 15-second timer stays off: the director decides (ADR-0016).
+        __initialState: { milkdrop: { cycling: false } },
       });
       webamp.onTrackDidChange((info) => {
         const change: TrackChange = { url: info ? info.url : null };
@@ -104,6 +107,7 @@ export class WebampHost {
       storeOf(webamp).dispatch({ type: "UPDATE_WINDOW_POSITIONS", positions: this.applied, absolute: true });
       await webamp.renderInto(container);
       this.webamp = webamp;
+      this.director.start();
       storeOf(webamp).subscribe(() => this.onStoreChange());
       window.addEventListener("mouseup", this.onPointerRelease);
       window.addEventListener("touchend", this.onPointerRelease);

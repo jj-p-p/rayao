@@ -101,10 +101,6 @@ run_mutation "A: a piled-up layout write is lost" src/player/webampSync.ts \
         const next' "$PLAYER"
 run_mutation "A: a lyric line is centered past the end of the list" src/player/lrc.ts \
   'Math.max(0, Math.min(top, Math.max(0, contentHeight - viewHeight)))' 'Math.max(0, top)' "$PLAYER"
-run_mutation "A: the visualizer still draws the song title" src/player/webampSync.ts \
-  'visualizer.launchSongTitleAnim = () => {};' '' "$PLAYER"
-run_mutation "A: Webamp is created without the title filter" src/player/webampHost.ts \
-  '__customMiddlewares: [() => withoutSongTitle()],' '' "$E2E"
 run_mutation "session: the current track is not kept" src/player/session.ts \
   'if (t.id === currentId) current = paths.length;' '' "$PLAYER"
 run_mutation "session: a track without a name shifts the current one" src/player/session.ts \
@@ -133,3 +129,78 @@ run_mutation "wheel: the volume slider ignores it" src/player/Transport.tsx \
   'volumeEl?.addEventListener("wheel", onVolumeWheel, { passive: false });' '' "$E2E"
 run_mutation "wheel: the progress bar ignores it" src/player/Transport.tsx \
   'seekEl?.addEventListener("wheel", onSeekWheel, { passive: false });' '' "$E2E"
+R=src/player/milkdropRhythm.ts
+run_mutation "milk: blends never vary" $R \
+  'return clock + RHYTHM.minSeconds + random() * RHYTHM.extraSeconds;' 'return clock + RHYTHM.minSeconds;' "$PLAYER"
+run_mutation "milk: cuts ignore the warm-up" $R \
+  'averageAge >= RHYTHM.warmupSeconds && clock' 'clock' "$PLAYER"
+run_mutation "milk: cuts ignore the gap" $R \
+  ' && clock - state.lastChangeAt >= RHYTHM.minHardCutGapSeconds' '' "$PLAYER"
+run_mutation "milk: a cut does not raise the bar" $R \
+  'bar: loudness }, change: "cut"' 'bar: floor }, change: "cut"' "$PLAYER"
+run_mutation "milk: the bar never falls" $R \
+  'const bar = floor + (state.bar - floor) * Math.pow(0.5, dt / RHYTHM.barHalflifeSeconds);' 'const bar = state.bar;' "$PLAYER"
+run_mutation "milk: the bar falls below its floor" $R \
+  'const bar = floor + (state.bar - floor) * Math.pow(0.5, dt / RHYTHM.barHalflifeSeconds);' 'const bar = state.bar * Math.pow(0.5, dt / RHYTHM.barHalflifeSeconds);' "$PLAYER"
+run_mutation "milk: a hit dilutes itself in the average" $R \
+  'const loudness = state.average ? relativeLoudness(bands, state.average) : 0;' 'const loudness = relativeLoudness(bands, average);' "$PLAYER"
+run_mutation "milk: one band can cut alone" $R \
+  'Math.min(RHYTHM.bandRatioCap, now / usual)' 'now / usual' "$PLAYER"
+run_mutation "milk: silence gives a ratio" $R \
+  'usual > SILENCE ? ' 'usual > 0 ? ' "$PLAYER"
+run_mutation "milk: a change does not delay the next blend" $R \
+  'return { ...state, lastChangeAt: state.clock, nextBlendAt: nextBlend(state.clock, random) };' 'return { ...state, lastChangeAt: state.clock };' "$PLAYER"
+run_mutation "milk: the bass top is off" $R \
+  'if (hz <= BASS_TOP) out.bass' 'if (hz < BASS_TOP) out.bass' "$PLAYER"
+run_mutation "milk: the mid top is off" $R \
+  'else if (hz <= MID_TOP) out.mid' 'else if (hz < MID_TOP) out.mid' "$PLAYER"
+run_mutation "milk: the treble top is off" $R \
+  'if (hz > TREBLE_TOP) break;' 'if (hz >= TREBLE_TOP) break;' "$PLAYER"
+run_mutation "milk: the DC bin counts as sound" $R \
+  'for (let i = 1; i < db.length; i++) {' 'for (let i = 0; i < db.length; i++) {' "$PLAYER"
+run_mutation "milk: a preset can repeat" $R \
+  'if (current !== null) recent.add(current);' '' "$PLAYER"
+run_mutation "milk: recent presets are not avoided" $R \
+  'const recent = new Set(history.slice(-RECENT));' 'const recent = new Set<number>();' "$PLAYER"
+run_mutation "milk: the whole history counts as recent" $R \
+  'history.slice(-RECENT)' 'history' "$PLAYER"
+run_mutation "milk: order does not wrap" $R \
+  ': (current + 1) % count' ': current + 1' "$PLAYER"
+D=src/player/milkdropDirector.ts
+run_mutation "milk: the visualizer still draws the song title" $D \
+  'visualizer.launchSongTitleAnim = () => {};' '' "$PLAYER"
+run_mutation "milk: Webamp's mesh stays" $D \
+  '{ ...options, ...MESH }' '{ ...options }' "$PLAYER"
+run_mutation "milk: Butterchurn loses the audio" $D \
+  'connect(node);' '' "$PLAYER"
+run_mutation "milk: the director hears nothing" $D \
+  'onAudio(node);' '' "$PLAYER"
+run_mutation "milk: the analyser smooths the hits" $D \
+  'analyser.smoothingTimeConstant = 0;' '' "$PLAYER"
+run_mutation "milk: Scroll Lock reaches Webamp" $D \
+  'this.locked = !this.locked;
+          return undefined;' 'this.locked = !this.locked;
+          break;' "$PLAYER"
+run_mutation "milk: a locked visual still changes" $D \
+  'if (!state || this.locked) return;' 'if (!state) return;' "$PLAYER"
+run_mutation "milk: it keeps changing with nothing playing" $D \
+  'state.media.status !== "PLAYING" || ' '' "$PLAYER"
+run_mutation "milk: it keeps changing with the window closed" $D \
+  ' || !state.windows.genWindows.milkdrop.open' '' "$PLAYER"
+run_mutation "milk: a manual change does not reset the count" $D \
+  'if (!this.ownChange) this.rhythm = noteChange(this.rhythm, this.random);' '' "$PLAYER"
+run_mutation "milk: a new song keeps the last average" $D \
+  'this.rhythm = forgetAverage(this.rhythm);' '' "$PLAYER"
+run_mutation "milk: a cut blends" $D \
+  'step.change === "cut" ? TRANSITION_CUT : TRANSITION_BLEND' 'TRANSITION_BLEND' "$PLAYER"
+run_mutation "milk: a late timer counts as music" $D \
+  'Math.min(MAX_TICK_SECONDS, Math.max(0, seconds))' 'seconds' "$PLAYER"
+run_mutation "milk: an empty filter empties Milkdrop" $D \
+  'return next(kept?.length ? { ...a, presets: kept } : a);' 'return next({ ...a, presets: kept });' "$PLAYER"
+run_mutation "milk: a lazy preset is not resolved" $D \
+  'this.store.dispatch({ type: "RESOLVE_PRESET_AT_INDEX", index, json: await preset.getPreset() });' '' "$PLAYER"
+run_mutation "milk: Webamp's timer stays on" src/player/webampHost.ts \
+  '__initialState: { milkdrop: { cycling: false } },' '' "$E2E"
+run_mutation "milk: the director is not wired into Webamp" src/player/webampHost.ts \
+  '__customMiddlewares: [this.director.middleware],' '' "$E2E"
+

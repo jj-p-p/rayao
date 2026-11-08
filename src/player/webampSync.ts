@@ -46,29 +46,6 @@ export function latestOnly<T>(write: (value: T) => Promise<unknown>): (value: T)
   };
 }
 
-type Next = (action: unknown) => unknown;
-
-/**
- * Redux middleware for Webamp: the visualizer it creates never draws the song's title
- * over the visuals. Webamp has no option for that, and the title's font suits very few
- * records. Webamp only ever calls createVisualizer on what this hands over.
- */
-export function withoutSongTitle() {
-  return (next: Next) => (action: unknown) => {
-    const a = action as { type?: string; butterchurn?: { createVisualizer: (...args: unknown[]) => { launchSongTitleAnim: (title: string) => void } } };
-    if (a?.type !== "GOT_BUTTERCHURN" || !a.butterchurn) return next(action);
-    const original = a.butterchurn;
-    const butterchurn = {
-      createVisualizer: (...args: unknown[]) => {
-        const visualizer = original.createVisualizer(...args);
-        visualizer.launchSongTitleAnim = () => {};
-        return visualizer;
-      },
-    };
-    return next({ ...a, butterchurn });
-  };
-}
-
 export const WHEEL_VOLUME_STEP = 5;
 export const WHEEL_SEEK_SECONDS = 5;
 

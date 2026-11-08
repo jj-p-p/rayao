@@ -508,6 +508,9 @@ async function main() {
     // ---------------------------------------------------------- no title over the visuals
     const titleOff = await cdp.ev(`(async () => { const h = ${HOST}; return h.getStore().getState().milkdrop.butterchurn.createVisualizer.toString().includes("launchSongTitleAnim"); })()`);
     check("Rayao intercepta el visualizador que crea Webamp", titleOff === true);
+    const milk = await cdp.ev(`(async () => { const h = ${HOST}; const s = () => h.getStore().getState(); const before = s().milkdrop.currentPresetIndex; const count = s().milkdrop.presets.length; const wasOpen = h.isMilkdropOpen(); if (!wasOpen) h.toggleMilkdrop(); h.getStore().dispatch({ type: "IS_PLAYING" }); for (let i = 0; i < 30; i++) h.director.tick(1); await new Promise((r) => setTimeout(r, 50)); const open = h.isMilkdropOpen(); if (!wasOpen) h.toggleMilkdrop(); return { cycling: s().milkdrop.cycling, before, after: s().milkdrop.currentPresetIndex, type: s().milkdrop.transitionType, count, open }; })()`);
+    check("el temporizador de Webamp queda apagado", milk.cycling === false, JSON.stringify(milk));
+    check("el director cambia el visual de Milkdrop", milk.count > 0 && milk.after !== null && milk.after !== milk.before && milk.type === 0, JSON.stringify(milk));
 
     // ---------------------------------------------------------- the queue plays what it shows
     const secondPlay = await cdp.ev(`(() => { const r = document.querySelectorAll('.library-list button[aria-label^="Reproducir "]')[1].getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);

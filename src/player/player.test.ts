@@ -10,7 +10,9 @@ import { cacheKey, LyricsResolver, nextDelayMs, parseCacheEntry, pickSearchHit, 
 import { clampVolume, skinBlob } from "./webampHost.ts";
 import { captureLayout, clampMoved, defaultLayout, fitToStage, parseLayout, positionsOf, rescaleLayout, sameLayout, toWebampWindowLayout, windowPixelSize, type PlayerLayout, type WebampWindowsState } from "./webampLayout.ts";
 import { captureSession, parseSession, restorable } from "./session.ts";
-import { latestOnly, reconcileVolume, scaleFromDoubled, wheelStep, withoutSongTitle } from "./webampSync.ts";
+import { latestOnly, reconcileVolume, scaleFromDoubled, wheelStep } from "./webampSync.ts";
+import { bandEnergies, createRhythm, forgetAverage, noteChange, pickPreset, relativeLoudness, RHYTHM, stepRhythm, type RhythmState } from "./milkdropRhythm.ts";
+import { MilkdropDirector } from "./milkdropDirector.ts";
 import { clampMenuPosition, nextEnabledIndex } from "../components/menuLogic.ts";
 import { fileNameFromUrl, fromPlaylist, moveId, pathFromAssetUrl, removeIds, totalDuration } from "./queue/queue.ts";
 import { dirOf, isAbsolutePath, parseM3u, resolveEntryPath, serializeM3u } from "./queue/m3u.ts";
@@ -937,23 +939,6 @@ it("centeredScrollTop centra la línea sin salirse de la lista", () => {
   eq(centeredScrollTop(50, 30, 400, 200), 0, "todo cabe");
 });
 
-it("withoutSongTitle deja el visualizador sin el título de la canción", () => {
-  const seen: unknown[] = [];
-  const titles: string[] = [];
-  const dispatch = withoutSongTitle()((a) => seen.push(a));
-  const made = { launchSongTitleAnim: (t: string) => titles.push(t), render: () => "dibuja" };
-  dispatch({ type: "GOT_BUTTERCHURN", butterchurn: { createVisualizer: (x: unknown) => { eq(x, "canvas", "los argumentos pasan tal cual"); return made; } } });
-  const got = seen[0] as { type: string; butterchurn: { createVisualizer: (x: unknown) => typeof made } };
-  eq(got.type, "GOT_BUTTERCHURN");
-  const visualizer = got.butterchurn.createVisualizer("canvas");
-  visualizer.launchSongTitleAnim("Baby's in Black");
-  eq(titles, [], "no se dibuja");
-  eq(visualizer.render(), "dibuja", "el resto sigue igual");
-  const other = { type: "PLAY" };
-  dispatch(other);
-  eq(seen[1], other, "las demás acciones pasan intactas");
-});
-
 it("captureSession guarda la cola y la pista actual; lo que no se puede nombrar no cuenta", () => {
   const list = [{ id: 7, url: "u1" }, { id: 8, url: "x" }, { id: 9, url: "u3" }];
   const pathOf = (u: string) => (u === "x" ? null : "C:\\" + u);
@@ -1000,6 +985,299 @@ it("wheelStep sube con la rueda hacia arriba, baja hacia abajo y no se sale", ()
   eq(wheelStep(2, 100, 5, 100), 0);
   eq(wheelStep(50, 0, 5, 100), 50, "un gesto horizontal no cambia nada");
   eq(wheelStep(50, -3, 5, 100), 55, "un paso igual en mouse y en panel táctil");
+});
+
+// ---------------------------------------------------------------- ritmo de Milkdrop
+
+const QUIET = { bass: 1e-3, mid: 1e-3, treble: 1e-3 };
+const HIT = { bass: 1, mid: 1, treble: 1 };
+const half = () => 0.5;
+
+/** Avanza `seconds` con el mismo sonido y devuelve lo que pasó, con su segundo. */
+function hear(start: RhythmState, seconds: number, bands = QUIET, random = half) {
+  let state = start;
+  const changes: Array<{ at: number; change: string }> = [];
+  for (let i = 0; i < Math.round(seconds * 20); i++) {
+    const r = stepRhythm(state, 0.05, bands, random);
+    state = r.state;
+    if (r.change) changes.push({ at: Math.round(state.clock * 100) / 100, change: r.change });
+  }
+  return { state, changes };
+}
+
+it("el ritmo mezcla a intervalos de 16 a 26 segundos", () => {
+  eq(hear(createRhythm(() => 0), 15.9).changes, [], "todavía no");
+  eq(hear(createRhythm(() => 0), 16.1).changes.map((c) => c.change), ["blend"]);
+  eq(hear(createRhythm(() => 0.999), 25.9).changes, [], "lo más largo");
+  eq(hear(createRhythm(() => 0.999), 26.1).changes.length, 1);
+  // Cada intervalo se sortea de nuevo: no es un reloj.
+  const values = [0, 0.9, 0.1];
+  let n = 0;
+  const seq = () => values[n++ % values.length];
+  const { changes } = hear(createRhythm(seq), 70, QUIET, seq);
+  eq(changes[1].at - changes[0].at > 20, true, "el segundo es largo");
+  eq(changes[2].at - changes[1].at < 20, true, "el tercero es corto");
+});
+
+it("el ritmo corta en un golpe fuerte, y solo pasado el calentamiento", () => {
+  const warm = hear(createRhythm(half), 14).state;
+  eq(hear(warm, 0.1, HIT).changes, [], "a los 14 s la media todavía no dice nada");
+  const ready = hear(createRhythm(half), 15.1).state;
+  const hit = hear(ready, 0.05, HIT);
+  eq(hit.changes.map((c) => c.change), ["cut"]);
+  eq(hit.state.lastChangeAt, hit.state.clock, "cuenta como cambio");
+  eq(hit.state.nextBlendAt > hit.state.clock + RHYTHM.minSeconds - 0.01, true, "y aleja la próxima mezcla");
+});
+
+it("el ritmo no corta dos veces seguidas y un golpe sube la vara", () => {
+  const ready = hear(createRhythm(() => 0.999), 15.1).state;
+  const first = stepRhythm(ready, 0.05, HIT, () => 0.999);
+  eq(first.change, "cut");
+  eq(first.state.bar, RHYTHM.bandRatioCap, "la vara queda en lo que causó el corte");
+  // Justo antes de la pausa mínima no corta.
+  const soon = hear(first.state, RHYTHM.minHardCutGapSeconds - 0.2, QUIET, () => 0.999);
+  eq(soon.changes, []);
+  eq(stepRhythm(soon.state, 0.05, HIT, () => 0.999).change, null, "demasiado pronto");
+  // Pasada la pausa, la vara sigue alta: un golpe igual de fuerte no alcanza a superarla.
+  const later = hear(soon.state, 1, QUIET, () => 0.999).state;
+  eq(later.bar > RHYTHM.hardCutRatio + 2, true, "la vara baja de a poco");
+  eq(stepRhythm(later, 0.05, { bass: later.average!.bass * 5, mid: later.average!.mid * 5, treble: later.average!.treble * 5 }, () => 0.999).change, null, "cinco veces no alcanza todavía");
+});
+
+it("la vara vuelve a su piso con la vida media", () => {
+  const start: RhythmState = { ...createRhythm(() => 0.999), bar: RHYTHM.hardCutRatio + 4 };
+  const { state } = hear(start, RHYTHM.barHalflifeSeconds, QUIET, () => 0.999);
+  eq(Math.abs(state.bar - (RHYTHM.hardCutRatio + 2)) < 0.01, true, "a la mitad: " + state.bar);
+  const low: RhythmState = { ...createRhythm(() => 0.999), bar: RHYTHM.hardCutRatio };
+  eq(hear(low, 10, QUIET, () => 0.999).state.bar, RHYTHM.hardCutRatio, "nunca baja del piso");
+});
+
+it("relativeLoudness compara con lo reciente, limita cada banda y calla en el silencio", () => {
+  eq(relativeLoudness({ bass: 2, mid: 2, treble: 2 }, { bass: 1, mid: 1, treble: 1 }), 2);
+  eq(relativeLoudness({ bass: 3, mid: 0, treble: 0 }, { bass: 1, mid: 1, treble: 1 }), 1, "promedia las tres");
+  eq(relativeLoudness({ bass: 0, mid: 0, treble: 1000 }, { bass: 1, mid: 1, treble: 1 }), RHYTHM.bandRatioCap / 3, "un platillo no basta");
+  eq(relativeLoudness(HIT, { bass: 1e-9, mid: 1e-9, treble: 1e-9 }), 0, "tras el silencio no hay proporción");
+  const silent = hear(createRhythm(() => 0.999), 20, { bass: 0, mid: 0, treble: 0 }, () => 0.999).state;
+  eq(stepRhythm(silent, 0.05, HIT, () => 0.999).change, null, "lo primero tras un silencio no corta");
+});
+
+it("noteChange aleja la próxima mezcla y forgetAverage olvida la canción anterior", () => {
+  const later = hear(createRhythm(() => 0), 10, QUIET, () => 0).state;
+  const noted = noteChange(later, () => 0);
+  eq(noted.nextBlendAt, later.clock + RHYTHM.minSeconds);
+  eq(noted.lastChangeAt, later.clock);
+  const forgotten = forgetAverage(later);
+  eq(forgotten.average, null);
+  eq(forgotten.averageAge, 0);
+  eq(forgotten.clock, later.clock, "el reloj sigue");
+  eq(stepRhythm({ ...forgotten, clock: 40, lastChangeAt: 0, nextBlendAt: 99 }, 0.05, HIT, half).change, null, "sin media no se corta");
+});
+
+it("bandEnergies reparte el espectro en graves, medios y agudos", () => {
+  // 1024 bins a 44100/2048 = 21.5 Hz por bin.
+  const db = new Float32Array(1024).fill(-Infinity);
+  db[0] = 0; // continua: no es sonido
+  db[5] = 0; // 107 Hz
+  db[50] = -10; // 1076 Hz
+  db[200] = -20; // 4306 Hz
+  db[600] = 0; // 12.9 kHz: fuera
+  const b = bandEnergies(db, 44100, 2048);
+  eq(b.bass, 1);
+  eq(Math.abs(b.mid - 0.1) < 1e-6, true, String(b.mid));
+  eq(Math.abs(b.treble - 0.01) < 1e-6, true, String(b.treble));
+  // Límites exactos a 1 Hz por bin.
+  const edge = new Float32Array(9000).fill(-Infinity);
+  edge[250] = 0;
+  edge[251] = 0;
+  edge[2000] = 0;
+  edge[2001] = 0;
+  edge[8000] = 0;
+  edge[8001] = 0;
+  const e = bandEnergies(edge, 2, 2);
+  eq([e.bass, e.mid, e.treble], [1, 2, 2]);
+});
+
+it("pickPreset no repite lo reciente y respeta el orden si no es aleatorio", () => {
+  eq(pickPreset(0, null, [], true, half), null);
+  eq(pickPreset(5, 1, [], false, half), 2, "sigue");
+  eq(pickPreset(5, 4, [], false, half), 0, "da la vuelta");
+  eq(pickPreset(5, null, [], false, half), 0);
+  eq(pickPreset(3, 1, [0, 2], true, () => 0.99), 2, "con todo reciente, cualquiera menos la actual");
+  eq(pickPreset(1, 0, [0], true, half), 0, "con una sola no hay otra");
+  const history = Array.from({ length: 24 }, (_, i) => i);
+  const seen = new Set<number>();
+  for (let r = 0; r < 1; r += 0.01) seen.add(pickPreset(30, 24, history, true, () => r)!);
+  eq([...seen].sort((a, b) => a - b), [25, 26, 27, 28, 29], "solo las que no salieron hace poco");
+  // Lo reciente son los últimos 24; lo anterior vuelve a contar.
+  const older = [0, ...history.map((i) => i + 1)];
+  eq(pickPreset(26, 25, older, true, () => 0), 0);
+});
+
+// ---------------------------------------------------------------- director de Milkdrop
+
+function director(over: { allowedPresets?: string[]; playing?: boolean; open?: boolean; randomize?: boolean } = {}) {
+  const log: Array<Record<string, unknown>> = [];
+  const state = {
+    media: { status: over.playing === false ? "STOPPED" : "PLAYING" },
+    windows: { genWindows: { milkdrop: { open: over.open !== false } } },
+    milkdrop: {
+      presets: ["a", "b", "c"].map((name) => ({ name, type: "RESOLVED" as const })) as Array<{ name: string; type: "RESOLVED" | "UNRESOLVED"; getPreset?: () => Promise<unknown> }>,
+      currentPresetIndex: 0 as number | null,
+      presetHistory: [] as number[],
+      randomize: over.randomize !== false,
+      butterchurn: {} as unknown,
+    },
+  };
+  const d = new MilkdropDirector({ random: () => 0, allowedPresets: over.allowedPresets });
+  const store = { getState: () => state, dispatch: (a: unknown): unknown => send(a) };
+  const send: (a: unknown) => unknown = d.middleware(store)((a: unknown) => {
+    const action = a as Record<string, unknown>;
+    log.push(action);
+    if (action.type === "SELECT_PRESET_AT_INDEX") state.milkdrop.currentPresetIndex = action.index as number;
+    return a;
+  });
+  let level = -40;
+  const analyser = { fftSize: 0, smoothingTimeConstant: 1, frequencyBinCount: 1024, context: { sampleRate: 44100 }, getFloatFrequencyData: (b: Float32Array) => b.fill(level) };
+  const connected: unknown[] = [];
+  const made = { launchSongTitleAnim: (t: string) => titles.push(t), connectAudio: (n: unknown) => connected.push(n), render: () => "dibuja" };
+  const titles: string[] = [];
+  const createArgs: unknown[][] = [];
+  send({ type: "GOT_BUTTERCHURN", butterchurn: { createVisualizer: (...args: unknown[]) => { createArgs.push(args); return made; } } });
+  const got = log.pop() as { butterchurn: { createVisualizer: (...args: unknown[]) => typeof made } };
+  const visualizer = got.butterchurn.createVisualizer("ctx", "canvas", { width: 10, meshWidth: 32, meshHeight: 24 });
+  const node = { context: { createAnalyser: () => analyser }, connect: (t: unknown) => connected.push(t) };
+  visualizer.connectAudio(node as never);
+  const run = (seconds: number) => {
+    for (let i = 0; i < Math.round(seconds * 20); i++) d.tick(0.05);
+  };
+  return { d, log, state, send, run, setLevel: (v: number) => (level = v), analyser, connected, visualizer, node, titles, createArgs, selects: () => log.filter((a) => a.type === "SELECT_PRESET_AT_INDEX") };
+}
+
+it("el director quita el título, usa la malla clásica y escucha el audio sin robárselo", () => {
+  const t = director();
+  t.visualizer.launchSongTitleAnim("Baby's in Black");
+  eq(t.titles, [], "no se dibuja");
+  eq(t.visualizer.render(), "dibuja", "el resto sigue igual");
+  eq(t.createArgs[0][0], "ctx");
+  eq(t.createArgs[0][1], "canvas");
+  eq(t.createArgs[0][2], { width: 10, meshWidth: 48, meshHeight: 36 });
+  eq(t.connected, [t.node, t.analyser], "Butterchurn recibe el audio y el analizador también");
+  eq(t.analyser.fftSize, 2048);
+  eq(t.analyser.smoothingTimeConstant, 0, "un golpe no debe llegar suavizado");
+});
+
+it("el director deja pasar las demás acciones intactas", () => {
+  const t = director();
+  const other = { type: "PLAY" };
+  t.send(other);
+  eq(t.log[t.log.length - 1], other);
+});
+
+it("el director mezcla con la transición normal y corta sin ella", () => {
+  const t = director();
+  t.run(16.1);
+  eq(t.log.filter((a) => a.type === "PRESET_REQUESTED").length, 1, "pasa por el historial de Webamp");
+  eq(t.selects().map((a) => a.transitionType), [0]);
+  const c = director();
+  c.run(15.1);
+  c.setLevel(0);
+  c.run(0.1);
+  eq(c.selects().map((a) => a.transitionType), [1]);
+});
+
+it("el director elige otro preset distinto del actual", () => {
+  const t = director();
+  t.run(16.1);
+  eq(t.selects()[0].index !== 0, true);
+  const inOrder = director({ randomize: false });
+  inOrder.run(16.1);
+  eq(inOrder.selects()[0].index, 1, "sin aleatorio sigue el orden");
+});
+
+it("el director espera si nada suena o si Milkdrop está cerrado", () => {
+  const stopped = director({ playing: false });
+  stopped.run(40);
+  eq(stopped.selects(), [], "detenido");
+  const closed = director({ open: false });
+  closed.run(40);
+  eq(closed.selects(), [], "cerrado");
+  // La pausa detiene su reloj: al volver no cambia de golpe.
+  const t = director({ playing: false });
+  t.run(100);
+  t.state.media.status = "PLAYING";
+  t.run(15);
+  eq(t.selects(), []);
+  t.state.milkdrop.presets = [];
+  t.run(30);
+  eq(t.selects(), [], "sin presets no hay nada que elegir");
+});
+
+it("el director respeta Scroll Lock sin que el temporizador de Webamp se encienda", () => {
+  const t = director();
+  const before = t.log.length;
+  t.send({ type: "TOGGLE_PRESET_CYCLING" });
+  eq(t.log.length, before, "esa acción no llega al estado de Webamp");
+  eq(t.d.isLocked, true);
+  t.run(40);
+  eq(t.selects(), [], "bloqueado");
+  t.send({ type: "TOGGLE_PRESET_CYCLING" });
+  eq(t.d.isLocked, false);
+  t.run(17);
+  eq(t.selects().length, 1, "y vuelve a cambiar");
+});
+
+it("un cambio a mano reinicia la cuenta; el propio no la reinicia dos veces", () => {
+  const t = director();
+  t.run(15);
+  t.send({ type: "SELECT_PRESET_AT_INDEX", index: 2, transitionType: 2 });
+  t.log.length = 0;
+  t.run(15);
+  eq(t.selects(), [], "cuenta desde el cambio a mano");
+  t.run(1.2);
+  eq(t.selects().length, 1);
+});
+
+it("una canción nueva olvida lo fuerte de la anterior", () => {
+  const t = director();
+  t.run(15.1);
+  t.send({ type: "PLAY_TRACK", id: 1 });
+  t.setLevel(0);
+  t.run(0.1);
+  eq(t.selects(), [], "la media ya no sirve para comparar");
+  const buffered = director();
+  buffered.run(15.1);
+  buffered.send({ type: "BUFFER_TRACK", id: 1 });
+  buffered.setLevel(0);
+  buffered.run(0.1);
+  eq(buffered.selects(), []);
+});
+
+it("el director filtra los presets y nunca deja a Milkdrop sin visuales", () => {
+  const presets = [{ name: "a" }, { name: "b" }, { name: "c" }];
+  const some = director({ allowedPresets: ["b"] });
+  some.send({ type: "GOT_BUTTERCHURN_PRESETS", presets });
+  eq((some.log[some.log.length - 1] as { presets: unknown[] }).presets, [{ name: "b" }]);
+  const none = director({ allowedPresets: ["zz"] });
+  none.send({ type: "GOT_BUTTERCHURN_PRESETS", presets });
+  eq((none.log[none.log.length - 1] as { presets: unknown[] }).presets, presets, "sin coincidencias, todos");
+  const all = director();
+  all.send({ type: "GOT_BUTTERCHURN_PRESETS", presets });
+  eq((all.log[all.log.length - 1] as { presets: unknown[] }).presets, presets);
+});
+
+it("el director resuelve un preset perezoso antes de elegirlo", async () => {
+  const t = director({ randomize: false });
+  t.state.milkdrop.presets[1] = { name: "b", type: "UNRESOLVED", getPreset: async () => ({ json: 1 }) };
+  t.run(16.1);
+  await new Promise((r) => setTimeout(r, 0));
+  eq(t.log.filter((a) => a.type !== "GOT_BUTTERCHURN").map((a) => a.type), ["PRESET_REQUESTED", "RESOLVE_PRESET_AT_INDEX", "SELECT_PRESET_AT_INDEX"]);
+  eq((t.log.find((a) => a.type === "RESOLVE_PRESET_AT_INDEX") as { json: unknown }).json, { json: 1 });
+});
+
+it("un temporizador atrasado no cuenta como minutos de música", () => {
+  const t = director();
+  t.d.tick(1000);
+  eq(t.selects(), []);
 });
 
 it("latestOnly escribe de a una y solo la última de las que se juntaron", async () => {
