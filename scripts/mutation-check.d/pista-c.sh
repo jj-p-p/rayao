@@ -141,3 +141,16 @@ run_mutation "split: --track-template not read" engine/Program.cs \
 run_mutation "split: stdin not read" engine/Program.cs \
   'case "split":
                         StartControlThread();' 'case "split":' "$CS"
+run_mutation "split: an image without length or MD5 is accepted" engine/Commands.cs \
+  'if (info.TotalSamples == 0 && !info.Md5IsSet)' 'if (false)' "$CS"
+run_mutation "split: a cue naming the WAV is refused" engine/Commands.cs \
+  'if (File.Exists(flac)) return flac;' '' "$CS"
+run_mutation "split: the FLAC wins over the exact name" engine/Commands.cs \
+  'if (File.Exists(path)) return path;
+            string flac' 'string flac' "$CS"
+run_mutation "split: unquoted cue names are not read" engine/Commands.cs \
+  '"^FILE\\s+(?:\"(.+?)\"|(\\S+))\\s+\\w+$", RegexOptions.IgnoreCase);
+                    if (!m.Success) continue;
+                    string path = ResolveCueFile' '"^FILE\\s+\"(.+?)\"\\s+\\w+$", RegexOptions.IgnoreCase);
+                    if (!m.Success) continue;
+                    string path = ResolveCueFile' "$CS"

@@ -337,7 +337,9 @@ namespace Rayao.Engine
                     if (Commands.IdentityProblem(image, new Commands.PcmDigest { Md5 = a, Samples = 11 }) == null) return false;
                     if (Commands.IdentityProblem(image, new Commands.PcmDigest { Md5 = a, Samples = 10 }) != null) return false;
 
-                    var zeros = new Commands.FlacStreamInfo { Md5 = new byte[16] };
+                    var zeros = new Commands.FlacStreamInfo { Md5 = new byte[16], TotalSamples = 10 };
+                    string unfinished = Commands.StreamInfoProblem(image, new Commands.FlacStreamInfo { Md5 = new byte[16] });
+                    if (unfinished == null || !unfinished.Contains("no declara")) return false;
                     var same = new Commands.FlacStreamInfo { Md5 = a };
                     var other = new Commands.FlacStreamInfo { Md5 = b };
                     string bad = Commands.StreamInfoProblem(image, other);
@@ -656,6 +658,32 @@ namespace Rayao.Engine
                     File.WriteAllText(cue, album.Replace("Album.flac", "NoExiste.flac"), new System.Text.UTF8Encoding(true));
                     message = RefusalLeavesAlbumIntact(cue, dir);
                     return message != null && message.Contains("NoExiste.flac") ? true : Fail(message);
+                }));
+
+            Check("split acepta un cue que nombra el .wav original de la imagen",
+                () => WithAlbum((cue, dir, pcm) =>
+                {
+                    File.WriteAllText(cue, File.ReadAllText(cue).Replace("\"Album.flac\"", "\"Album.wav\""), new System.Text.UTF8Encoding(true));
+                    var outcome = Commands.Split(cue, null, true, null);
+                    return outcome.tracks == 3 && File.Exists(Path.Combine(outcome.keepDir, "Album.flac")) ? true : Fail("tracks " + outcome.tracks);
+                }));
+
+            Check("split acepta un cue con el nombre de la imagen sin comillas",
+                () => WithAlbum((cue, dir, pcm) =>
+                {
+                    File.WriteAllText(cue, File.ReadAllText(cue).Replace("\"Album.flac\"", "Album.flac"), new System.Text.UTF8Encoding(true));
+                    var outcome = Commands.Split(cue, null, true, null);
+                    return outcome.tracks == 3 && File.Exists(Path.Combine(outcome.keepDir, "Album.flac")) ? true : Fail("tracks " + outcome.tracks);
+                }));
+
+            Check("CueAudioFiles prefiere el nombre exacto antes que el FLAC del mismo nombre",
+                () => WithTempDir(dir =>
+                {
+                    string cue = Path.Combine(dir, "a.cue");
+                    File.WriteAllText(Path.Combine(dir, "x.wav"), "w");
+                    File.WriteAllText(Path.Combine(dir, "x.flac"), "f");
+                    File.WriteAllText(cue, "FILE \"x.wav\" WAVE\r\n");
+                    return Path.GetFileName(Commands.CueAudioFiles(cue).Single()) == "x.wav";
                 }));
 
             Check("split falla antes de mover nada si una pista nueva chocaría, nombrando el archivo",

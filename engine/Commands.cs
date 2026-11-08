@@ -1006,10 +1006,16 @@ namespace Rayao.Engine
             return null;
         }
 
-        /// <summary>Why the image's decoded audio contradicts its own STREAMINFO MD5, or null.</summary>
+        /// <summary>
+        /// Why STREAMINFO rules the image out, or null. An encoder that never finished leaves
+        /// no length and no MD5, and then nothing says whether the last track is whole.
+        /// </summary>
         internal static string StreamInfoProblem(PcmDigest image, FlacStreamInfo info)
         {
-            if (info == null || !info.Md5IsSet || info.Md5.SequenceEqual(image.Md5)) return null;
+            if (info == null) return null;
+            if (info.TotalSamples == 0 && !info.Md5IsSet)
+                return "La imagen no declara su largo ni tiene suma MD5, así que no se puede comprobar que esté completa. No se tocó nada.";
+            if (!info.Md5IsSet || info.Md5.SequenceEqual(image.Md5)) return null;
             return "La imagen está dañada: su audio decodificado tiene MD5 " + ToHex(image.Md5) +
                 ", pero STREAMINFO declara " + ToHex(info.Md5) + ". No se tocó nada.";
         }
@@ -1172,7 +1178,8 @@ namespace Rayao.Engine
         /// The audio files a cue sheet names, in order. Reads the cue with CUETools'
         /// encoding detection (UTF-8 with or without BOM, or ANSI, which is what older
         /// CUETools versions wrote) and fails loudly when a named file is missing,
-        /// because silently skipping one would leave it untagged or unrepaired.
+        /// because silently skipping one would leave it untagged or unrepaired. Accepts
+        /// unquoted names, and a name whose file is now the FLAC of the same name.
         /// </summary>
         internal static List<string> CueAudioFiles(string cuePath)
         {
@@ -1183,15 +1190,26 @@ namespace Rayao.Engine
                 string line;
                 while ((line = reader.ReadLine()) != null)
                 {
-                    var m = Regex.Match(line.Trim(), "^FILE\\s+\"(.+?)\"\\s+\\w+$", RegexOptions.IgnoreCase);
+                    var m = Regex.Match(line.Trim(), "^FILE\\s+(?:\"(.+?)\"|(\\S+))\\s+\\w+$", RegexOptions.IgnoreCase);
                     if (!m.Success) continue;
-                    string path = Path.Combine(dir, m.Groups[1].Value);
-                    if (!File.Exists(path))
-                        throw new FileNotFoundException("El cue nombra un archivo que no existe: " + m.Groups[1].Value, path);
+                    string path = ResolveCueFile(dir, m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value);
                     if (!audio.Contains(path)) audio.Add(path);
                 }
             }
             return audio;
+        }
+
+        /// <summary>
+        /// A rip often keeps in its cue the name of the WAV it read, next to the FLAC that
+        /// WAV became. The exact name always wins.
+        /// </summary>
+        private static string ResolveCueFile(string dir, string name)
+        {
+            string path = Path.Combine(dir, name);
+            if (File.Exists(path)) return path;
+            string flac = Path.ChangeExtension(path, ".flac");
+            if (File.Exists(flac)) return flac;
+            throw new FileNotFoundException("El cue nombra un archivo que no existe: " + name, path);
         }
 
         /// <summary>
