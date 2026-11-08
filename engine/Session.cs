@@ -16,7 +16,7 @@ namespace Rayao.Engine
 {
     public static class Session
     {
-        public const string UserAgent = "Rayao 0.1.0";
+        public const string UserAgent = "Rayao 1.0.0";
 
         public static CUEConfig NewConfig()
         {

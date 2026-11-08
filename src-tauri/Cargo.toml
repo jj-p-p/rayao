@@ -1,6 +1,6 @@
 [package]
 name = "rayao"
-version = "0.1.0"
+version = "1.0.0"
 description = "Rayao - ripea tus CDs con verificación y reparación colaborativa"
 authors = ["JP"]
 edition = "2021"

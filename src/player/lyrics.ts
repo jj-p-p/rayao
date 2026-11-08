@@ -38,7 +38,7 @@ export const CACHE_TTL_MS = 7 * 24 * 3600 * 1000;
 /** A transport failure is remembered only briefly so the next play retries on its own. */
 export const ERROR_TTL_MS = 10 * 60 * 1000;
 export const LRCLIB_BASE = "https://lrclib.net";
-export const LRCLIB_CLIENT = "Rayao/0.1.0 (https://github.com/kakas/rayao)";
+export const LRCLIB_CLIENT = "Rayao/1.0.0 (https://github.com/kakas/rayao)";
 export const MIN_INTERVAL_MS = 300;
 
 export function cacheKey(t: Pick<Track, "artist" | "title" | "album" | "durationSeconds">): string {
