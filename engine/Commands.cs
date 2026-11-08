@@ -661,6 +661,8 @@ namespace Rayao.Engine
         /// <summary>Test seams: production leaves them null.</summary>
         internal class SplitHooks
         {
+            /// <summary>Runs after CUETools wrote the tracks, before Rayao tags them.</summary>
+            public Action<string> beforeTagging;
             /// <summary>Runs after the tracks are written and tagged, before the identity check.</summary>
             public Action<string> afterTracksWritten;
             public Action<string, string> move;
@@ -770,6 +772,7 @@ namespace Rayao.Engine
 
                 // 3. Tags before the identity check, so the check covers the final files.
                 progress.Report(75, "Escribiendo etiquetas...", force: true);
+                hooks?.beforeTagging?.Invoke(staging);
                 var plan = Tagger.PlanFor(sheet, config, image: false, embedCover: embedCover, embedLog: false, logText: null);
                 var untagged = Tagger.WriteAll(plan);
                 if (untagged.Count > 0)
@@ -779,7 +782,6 @@ namespace Rayao.Engine
 
                 _active = null;
                 sheet.Close(); // releases the image, which is about to move
-                CheckStopRequested();
                 hooks?.afterTracksWritten?.Invoke(staging);
 
                 // 4. Identity: the new tracks, in cue order, must decode to the image's PCM.
@@ -790,8 +792,8 @@ namespace Rayao.Engine
                 if (identityProblem != null) throw new Exception(identityProblem);
 
                 // 5. Swap. Nothing above this line touched the album's files.
-                CheckStopRequested();
                 progress.Report(98, "Reemplazando la imagen por las pistas...", force: true);
+                CheckStopRequested();
                 RequireNoCollision(srcDir, Directory.GetFiles(staging).Select(Path.GetFileName), albumFiles);
                 string keep = SwapInPlace(srcDir, staging, albumFiles, SplitKeepDirName, move);
                 progress.Report(100, "Listo.", force: true);
@@ -828,8 +830,6 @@ namespace Rayao.Engine
             config.useHTOALengthThreshold = false; // a short pregap is audio too: keep it, in its own file
             config.extractAlbumArt = false; // folder.jpg stays where it is
             config.embedAlbumArt = false;   // Tagger embeds the image's own pictures, untouched
-            config.writeArTagsOnEncode = false; // nothing was looked up: there is nothing to write
-            config.advanced.WriteCTDBTagsOnEncode = false;
             SetFlacLevel(config, new RipRequest().flacLevel);
             return config;
         }
@@ -1117,7 +1117,7 @@ namespace Rayao.Engine
         }
 
         /// <summary>Rate-limited progress that never moves backwards.</summary>
-        private sealed class SplitProgressReporter
+        internal sealed class SplitProgressReporter
         {
             private readonly Action<SplitProgressEvent> _sink;
             private readonly Stopwatch _clock = Stopwatch.StartNew();
@@ -1132,7 +1132,7 @@ namespace Rayao.Engine
                 long now = _clock.ElapsedMilliseconds;
                 if (!force && now - _last < 200) return;
                 _last = now;
-                _max = Math.Max(_max, Math.Max(0, Math.Min(100, percent)));
+                _max = Math.Max(_max, Math.Min(100, percent));
                 _sink(new SplitProgressEvent { percent = Math.Round(_max, 1), text = text });
             }
         }

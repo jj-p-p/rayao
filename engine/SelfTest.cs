@@ -293,6 +293,15 @@ namespace Rayao.Engine
                     var withId3 = Commands.ReadFlacStreamInfo(tagged);
                     if (withId3 == null || withId3.TotalSamples != total) return false;
 
+                    // The footer flag adds ten more bytes after the tag.
+                    var footer = new byte[220 + flac.Length];
+                    System.Text.Encoding.ASCII.GetBytes("ID3").CopyTo(footer, 0);
+                    footer[5] = 0x10; footer[8] = 1; footer[9] = 72;
+                    flac.CopyTo(footer, 220);
+                    File.WriteAllBytes(tagged, footer);
+                    var withFooter = Commands.ReadFlacStreamInfo(tagged);
+                    if (withFooter == null || withFooter.TotalSamples != total) return false;
+
                     for (int i = 26; i < 42; i++) flac[i] = 0;
                     File.WriteAllBytes(plain, flac);
                     if (Commands.ReadFlacStreamInfo(plain).Md5IsSet) return false;
@@ -432,6 +441,17 @@ namespace Rayao.Engine
                     catch (IOException ex) { return ex.Message.Contains("revertir") && ex.Message.Contains("Album.flac"); }
                 }));
 
+            Check("El progreso de split nunca retrocede ni pasa de 100",
+                () =>
+                {
+                    var seen = new List<double>();
+                    var reporter = new Commands.SplitProgressReporter(e => seen.Add(e.percent));
+                    reporter.Report(50, "a", force: true);
+                    reporter.Report(40, "b", force: true);
+                    reporter.Report(150, "c", force: true);
+                    return seen.SequenceEqual(new double[] { 50, 50, 100 });
+                });
+
             // ---- end to end, on a synthetic image encoded with the rip's own codec
 
             Check("split separa, verifica, etiqueta y deja los originales a salvo",
@@ -450,6 +470,9 @@ namespace Rayao.Engine
                     string[] tracks = { "01. Uno.flac", "02. Dos.flac", "03. Tres.flac" };
                     var audio = Commands.CueAudioFiles(cue).Select(Path.GetFileName).ToList();
                     if (!audio.SequenceEqual(tracks)) return Fail("cue: " + string.Join("|", audio));
+                    string newCue = File.ReadAllText(cue);
+                    if (!newCue.Contains("REM ACCURATERIPID 000a1b2c-003d4e5f-12345678") || !newCue.Contains("REM DATE 1999") || !newCue.Contains("ISRC USAAA0000002"))
+                        return Fail("el cue nuevo perdió datos del original");
                     if (!tracks.All(t => File.Exists(Path.Combine(dir, t)))) return Fail("pistas");
                     if (Directory.Exists(Path.Combine(dir, "_rayao_separando"))) return Fail("temporal");
                     if (File.Exists(Path.Combine(dir, "Album.flac")) || File.Exists(Path.Combine(dir, "Album.accurip")) || File.Exists(Path.Combine(dir, "Album.m3u")))
@@ -529,11 +552,12 @@ namespace Rayao.Engine
             Check("split niega una imagen cuyos frames terminan antes de lo declarado, sin relleno ni pistas (caso The Strokes)",
                 () => WithAlbum((cue, dir, pcm) =>
                 {
-                    // Frames valid up to a frame boundary, MD5 in zeros, STREAMINFO still declaring the whole disc.
+                    // Frames valid up to a frame boundary inside the last track, so the cue alone
+                    // cannot tell; MD5 in zeros; STREAMINFO still declaring the whole disc.
                     string image = Path.Combine(dir, "Album.flac");
                     File.Delete(image);
                     int sectors = TrackSectors * 3;
-                    WriteFlac(image, pcm.Take(sectors * 2 / 3 * 588 * 4).ToArray());
+                    WriteFlac(image, pcm.Take(sectors * 5 / 6 * 588 * 4).ToArray());
                     PatchStreamInfo(image, sectors * 588L, new byte[16]);
                     string message = RefusalLeavesAlbumIntact(cue, dir);
                     return message != null && message.Contains("truncada") ? true : Fail(message);
@@ -595,8 +619,61 @@ namespace Rayao.Engine
                 () => WithAlbum((cue, dir, pcm) =>
                 {
                     File.WriteAllText(Path.Combine(dir, "02. Dos.flac"), "ajeno");
-                    string message = RefusalLeavesAlbumIntact(cue, dir);
-                    return message != null && message.Contains("02. Dos.flac") ? true : Fail(message);
+                    bool encoded = false;
+                    var hooks = new Commands.SplitHooks { beforeTagging = staging => encoded = true };
+                    string message = RefusalLeavesAlbumIntact(cue, dir, hooks);
+                    if (message == null || !message.Contains("02. Dos.flac")) return Fail(message);
+                    return encoded ? Fail("codificó antes de ver el choque") : true;
+                }));
+
+            Check("split vuelve a comprobar choques tras codificar, antes del primer movimiento",
+                () => WithAlbum((cue, dir, pcm) =>
+                {
+                    int moves = 0;
+                    string late = Path.Combine(dir, "02. Dos.flac");
+                    var hooks = new Commands.SplitHooks
+                    {
+                        afterTracksWritten = staging => File.WriteAllText(late, "ajeno"),
+                        move = (from, to) => { moves++; File.Move(from, to); },
+                    };
+                    string message = null;
+                    try { Commands.Split(cue, null, true, null, hooks); }
+                    catch (IOException ex) { message = ex.Message; }
+                    if (message == null || !message.Contains("Rayao no sobrescribe")) return Fail(message);
+                    return moves == 0 && File.ReadAllText(late) == "ajeno" && File.Exists(Path.Combine(dir, "Album.flac"))
+                        && !Directory.Exists(Path.Combine(dir, "_rayao_separando")) ? true : Fail("movió " + moves);
+                }));
+
+            Check("split niega un cue que nombra una imagen fuera de su carpeta",
+                () => WithAlbum((cue, dir, pcm) =>
+                {
+                    string sub = Path.Combine(dir, "sub");
+                    Directory.CreateDirectory(sub);
+                    string inner = Path.Combine(sub, "Album.cue");
+                    File.WriteAllText(inner, File.ReadAllText(cue).Replace("\"Album.flac\"", "\"..\\Album.flac\""), new System.Text.UTF8Encoding(true));
+                    string message = RefusalLeavesAlbumIntact(inner, dir);
+                    return message != null && message.Contains("fuera de su carpeta") ? true : Fail(message);
+                }));
+
+            Check("split niega una plantilla que daría el mismo nombre a dos pistas",
+                () => WithAlbum((cue, dir, pcm) =>
+                {
+                    File.WriteAllText(cue, File.ReadAllText(cue).Replace("TITLE \"Tres\"", "TITLE \"Dos\""), new System.Text.UTF8Encoding(true));
+                    var before = Snapshot(dir);
+                    try { Commands.Split(cue, "%title%", true, null); return Fail("no se negó"); }
+                    catch (Exception ex)
+                    {
+                        if (!ex.Message.Contains("repite")) return Fail(ex.Message);
+                    }
+                    return Snapshot(dir).SequenceEqual(before) ? true : Fail("tocó algo");
+                }));
+
+            Check("split no reemplaza nada si una pista no se pudo etiquetar",
+                () => WithAlbum((cue, dir, pcm) =>
+                {
+                    var hooks = new Commands.SplitHooks { beforeTagging = staging => File.Delete(Path.Combine(staging, "02. Dos.flac")) };
+                    string message = RefusalLeavesAlbumIntact(cue, dir, hooks);
+                    return message != null && message.Contains("etiquetar") && message.Contains("02. Dos.flac") ? true : Fail(message);
                 }));
 
             Check("split falla con la carpeta temporal ocupada sin borrar lo ajeno",
@@ -677,7 +754,22 @@ namespace Rayao.Engine
                     try { Commands.Split(cue, null, true, null, hooks); return Fail("ignoró stop"); }
                     catch (StopException) { }
                     finally { Commands.ClearStopRequest(); }
-                    return Snapshot(dir).SequenceEqual(before) ? true : Fail("no limpió");
+                    if (!Snapshot(dir).SequenceEqual(before)) return Fail("no limpió");
+
+                    // At the two later boundaries: before encoding starts, and just before the swap.
+                    bool encoded = false;
+                    var noEncode = new Commands.SplitHooks { beforeTagging = staging => encoded = true };
+                    Action<SplitProgressEvent> stopAtOpen = e => { if (e.text.StartsWith("Abriendo")) Commands.Control("stop"); };
+                    try { Commands.Split(cue, null, true, stopAtOpen, noEncode); return Fail("ignoró stop al abrir"); }
+                    catch (StopException) { }
+                    finally { Commands.ClearStopRequest(); }
+                    if (encoded || !Snapshot(dir).SequenceEqual(before)) return Fail("siguió tras stop al abrir");
+
+                    Action<SplitProgressEvent> stopAtSwap = e => { if (e.text.StartsWith("Reemplazando")) Commands.Control("stop"); };
+                    try { Commands.Split(cue, null, true, stopAtSwap); return Fail("ignoró stop antes del reemplazo"); }
+                    catch (StopException) { }
+                    finally { Commands.ClearStopRequest(); }
+                    return Snapshot(dir).SequenceEqual(before) ? true : Fail("reemplazó tras stop");
                 }));
 
             Check("El comando split de la línea de órdenes emite split-done, y al negarse da error con salida distinta de cero",
@@ -740,7 +832,7 @@ namespace Rayao.Engine
                 }
                 string cue = Path.Combine(dir, "Album.cue");
                 Func<int, string> msf = sectors => string.Format("{0:00}:{1:00}:{2:00}", sectors / 4500, sectors / 75 % 60, sectors % 75);
-                string text = "REM DATE 1999\r\nREM DISCNUMBER 2\r\nREM TOTALDISCS 3\r\nPERFORMER \"Artista\"\r\nTITLE \"Álbum sintético\"\r\nFILE \"Album.flac\" WAVE\r\n";
+                string text = "REM ACCURATERIPID 000a1b2c-003d4e5f-12345678\r\nREM DATE 1999\r\nREM DISCNUMBER 2\r\nREM TOTALDISCS 3\r\nPERFORMER \"Artista\"\r\nTITLE \"Álbum sintético\"\r\nFILE \"Album.flac\" WAVE\r\n";
                 string[] titles = { "Uno", "Dos", "Tres" };
                 for (int i = 0; i < 3; i++)
                 {
