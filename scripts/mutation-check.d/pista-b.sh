@@ -345,8 +345,9 @@ run_mutation "B: cancel writes nothing" $ALBUM \
 run_mutation "B: stop is not a full line" $ALBUM \
   'writeln!(engine, "stop")?;' 'write!(engine, "stop")?;' "$RUST"
 run_mutation "B: stderr is not drained" $ALBUM   'let _ = (&mut stderr).take(MAX_STDERR_BYTES).read_to_end(&mut text);
-                let _ = io::copy(&mut stderr, &mut io::sink());'   'std::thread::sleep(std::time::Duration::from_secs(600)); let _ = (&mut stderr).take(MAX_STDERR_BYTES).read_to_end(&mut text);' "$RUST"
-run_mutation "B: stderr past the cap blocks the engine" $ALBUM   'let _ = io::copy(&mut stderr, &mut io::sink());'   'std::thread::sleep(std::time::Duration::from_secs(600));' "$RUST"
+                let _ = io::copy(&mut stderr, &mut io::sink());'   'std::thread::sleep(std::time::Duration::from_secs(90)); let _ = (&mut stderr).take(MAX_STDERR_BYTES).read_to_end(&mut text);' "$RUST"
+run_mutation "B: stderr past the cap blocks the engine" $ALBUM   'let _ = io::copy(&mut stderr, &mut io::sink());'   'std::thread::sleep(std::time::Duration::from_secs(90));' "$RUST"
+run_mutation "B: refreshing a folder keeps the cover version" $ALBUM   'index.scanned_at = library::iso_timestamp_now();' 'let _ = library::iso_timestamp_now();' "$RUST"
 run_mutation "B: cue of a split is not checked" $ALBUM \
   'if !has_extension(&cue, "cue") || !cue.is_file() {' 'if false {' "$RUST"
 run_mutation "B: layout size is not checked" $ALBUM \

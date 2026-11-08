@@ -186,6 +186,9 @@ pub fn refresh_folder(ctx: &AlbumCtx, folder: &Path) -> Result<LibraryIndex, Str
     if let Some(album) = album {
         library::insert_album_sorted(&mut index.albums, album);
     }
+    // The UI versions the cached covers with this value: their file keeps its name
+    // when the image changes, so without a new value it would keep showing the old one.
+    index.scanned_at = library::iso_timestamp_now();
     library::save_index(&ctx.index_file, &index).map_err(|e| format!("No se pudo guardar el índice: {e}"))?;
     Ok(index)
 }
@@ -1050,6 +1053,22 @@ mod tests {
     // ------------------------------------------------------------ refresh
 
     #[test]
+    fn refreshing_a_folder_changes_the_version_of_the_cached_covers() {
+        const OLD: &str = "2000-01-01T00:00:00Z";
+        let lib = Lib::new();
+        let folder = lib.folder("Album");
+        track(&folder, "01. x.flac", "A", "V", "1");
+        lib.scan();
+        let mut saved = lib.index();
+        saved.scanned_at = OLD.to_string();
+        library::save_index(&lib.ctx.index_file, &saved).unwrap();
+
+        let index = rescan(&lib.ctx, &text(&folder)).unwrap();
+        assert_ne!(index.scanned_at, OLD, "the UI would keep showing the old image");
+        assert_eq!(index, lib.index(), "the new version is the one saved");
+    }
+
+    #[test]
     fn refreshing_one_folder_keeps_the_rest_and_the_order() {
         let lib = Lib::new();
         let abba = lib.folder("Abba");
@@ -1059,7 +1078,6 @@ mod tests {
         let p1 = track(&pixies, "01. y.flac", "Pixies", "D", "1");
         track(&zed, "01. z.flac", "Zed", "Z", "1");
         lib.scan();
-        let scanned_at = lib.index().scanned_at;
         let artists = |i: &LibraryIndex| i.albums.iter().map(|a| a.artist.clone()).collect::<Vec<_>>();
         assert_eq!(artists(&lib.index()), vec!["Abba", "Pixies", "Zed"]);
 
@@ -1071,7 +1089,6 @@ mod tests {
         assert_eq!(artists(&index), vec!["Abba", "Zed", "Zzz"]);
         assert_eq!(index.albums[0].tracks.len(), 1, "other folders are not reread");
         assert_eq!(index, lib.index(), "the result is what got saved");
-        assert_eq!(index.scanned_at, scanned_at, "the library was not scanned as a whole");
 
         // A track added to the folder shows up, sorted by its number.
         track(&pixies, "00. first.flac", "Zzz", "D", "0");
