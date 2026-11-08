@@ -99,3 +99,5 @@ run_mutation "A: a piled-up layout write is lost" src/player/webampSync.ts \
   'if (waiting) {
         const next' 'if (false) {
         const next' "$PLAYER"
+run_mutation "A: a lyric line is centered past the end of the list" src/player/lrc.ts \
+  'Math.max(0, Math.min(top, Math.max(0, contentHeight - viewHeight)))' 'Math.max(0, top)' "$PLAYER"

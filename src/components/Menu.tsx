@@ -23,6 +23,8 @@ interface Props {
   onClose: () => void;
   /** The button that opens the menu: it toggles it, so pressing it is not a click outside. */
   anchor?: { current: HTMLElement | null };
+  /** "end": `at` is where the menu's right edge goes, for a button at the end of a bar. */
+  align?: "start" | "end";
 }
 
 /**
@@ -30,7 +32,7 @@ interface Props {
  * Rendered on document.body so no panel can clip it, above Webamp's windows.
  * Keyboard: arrows, Home, End, Enter, Space and Escape; Tab closes it.
  */
-export function Menu({ at, label, items, onClose, anchor }: Props) {
+export function Menu({ at, label, items, onClose, anchor, align = "start" }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<Point | null>(null);
   const disabled = items.map((i) => Boolean(i.disabled));
@@ -39,8 +41,9 @@ export function Menu({ at, label, items, onClose, anchor }: Props) {
     const el = ref.current;
     if (!el) return;
     const r = el.getBoundingClientRect();
-    setPos(clampMenuPosition(at, { width: r.width, height: r.height }, { width: window.innerWidth, height: window.innerHeight }));
-  }, [at]);
+    const start = align === "end" ? { x: at.x - r.width, y: at.y } : at;
+    setPos(clampMenuPosition(start, { width: r.width, height: r.height }, { width: window.innerWidth, height: window.innerHeight }));
+  }, [at, align]);
 
   // The first enabled item takes the focus, so the keyboard works from the start.
   useEffect(() => {

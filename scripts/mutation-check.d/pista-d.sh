@@ -372,3 +372,23 @@ run_mutation "review: a track belongs to the file of its TRACK line" $CUE \
   'if (Number(idx[1]) === 1) track.file = file;' '' "$ALBUM"
 run_mutation "review: a cue with several FILE lines can be an image" $AS \
   'if (sheet.files.length !== 1) return null;' '' "$ALBUM"
+run_mutation "ui: the queue starts a track by its position" src/player/queue/QueuePane.tsx \
+  'onDoubleClick={() => jump(it.id)}' 'onDoubleClick={() => jump(i)}' "$E2E_D"
+run_mutation "ui: lyrics do not follow the active line" src/player/LyricsPane.tsx \
+  'list.scrollTo({' 'void ({' "$E2E_D"
+run_mutation "ui: the app can be scrolled from code" src/App.css \
+  'body:has(.main-player),
+.app:has(.main-player) {
+  overflow: clip;' 'body:has(.main-player),
+.app:has(.main-player) {
+  overflow: hidden;' "$E2E_D"
+run_mutation "ui: the main area can be scrolled from code" src/App.css \
+  '.main-player {
+  min-height: 0;
+  overflow: clip;' '.main-player {
+  min-height: 0;
+  overflow: hidden;' "$E2E_D"
+run_mutation "ui: the gear menu ignores its alignment" src/components/Menu.tsx \
+  'align === "end" ? { x: at.x - r.width, y: at.y } : at' 'at' "$E2E_D"
+run_mutation "ui: the queue cannot be toggled" src/player/PlayerView.tsx \
+  'onSelect: () => onSettings({ showQueuePane: !settings.showQueuePane })' 'onSelect: () => {}' "$E2E_D"

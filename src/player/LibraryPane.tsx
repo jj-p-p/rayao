@@ -104,7 +104,9 @@ export function LibraryPane(props: Props) {
                     <span className="title">{a.title}</span>
                     <span className="small dim">
                       {a.year ? a.year + " · " : ""}
-                      {a.tracks.length} pistas · {formatTime(albumDuration(a))}
+                      {a.tracks.length} {a.tracks.length === 1 ? "pista" : "pistas"}
+                      <br />
+                      {formatTime(albumDuration(a))}
                     </span>
                   </span>
                 </button>

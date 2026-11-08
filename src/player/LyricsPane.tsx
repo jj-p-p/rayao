@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Icon } from "../components/Icon.tsx";
-import { activeLineIndex, parseLrc, type LrcDocument } from "./lrc.ts";
+import { activeLineIndex, parseLrc, type LrcDocument, centeredScrollTop } from "./lrc.ts";
 import type { LyricsResolver, LyricsResult, LyricsSource } from "./lyrics.ts";
 import type { Track } from "./types.ts";
 
@@ -85,9 +85,14 @@ export function LyricsPane({ track, resolver, useLrclib, getPosition, active: pa
   const active = doc && doc.synced ? activeLineIndex(doc.lines, position) : -1;
 
   useEffect(() => {
-    if (active < 0 || !listRef.current) return;
-    const el = listRef.current.children[active] as HTMLElement | undefined;
-    el?.scrollIntoView({ block: "center", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    const list = listRef.current;
+    const el = active < 0 || !list ? undefined : (list.children[active] as HTMLElement | undefined);
+    if (!list || !el) return;
+    const lineTop = el.getBoundingClientRect().top - list.getBoundingClientRect().top + list.scrollTop;
+    list.scrollTo({
+      top: centeredScrollTop(lineTop, el.offsetHeight, list.clientHeight, list.scrollHeight),
+      behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
+    });
   }, [active]);
 
   async function save() {
@@ -159,8 +164,8 @@ export function LyricsPane({ track, resolver, useLrclib, getPosition, active: pa
         <div className="lyrics-foot">
           <span className="small dim">{SOURCE_LABEL[result.source]}{doc.synced ? ", sincronizada" : ""}</span>
           {result.source !== "embedded" ? (
-            <button className="btn small" onClick={save} disabled={saved}>
-              <Icon name="log" size={14} /> {saved ? "Guardado" : "Guardar .lrc junto a la pista"}
+            <button className="btn small" onClick={save} disabled={saved} title="Guarda la letra en un archivo .lrc junto a la pista">
+              <Icon name="log" size={14} /> {saved ? "Guardado" : "Guardar .lrc"}
             </button>
           ) : null}
         </div>

@@ -30,7 +30,7 @@ export function NowPlaying({ track, album, onGoToAlbum }: Props) {
           {track.album}
           {track.year ? ` · ${track.year}` : ""}
         </p>
-        <p className="small dim mono">{formatFormat(track)}</p>
+        <p className="small dim mono format">{formatFormat(track)}</p>
         {album ? (
           <button className="btn small ghost" onClick={() => onGoToAlbum(album)}>
             <Icon name="disc" size={14} /> Ir al álbum

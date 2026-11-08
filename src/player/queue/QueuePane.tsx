@@ -58,9 +58,8 @@ export function QueuePane({ active, onLoadPaths }: Props) {
     refresh();
   }
 
-  function jump(index: number) {
-    webampHost.setCurrentTrack(index);
-    webampHost.play();
+  function jump(id: number) {
+    webampHost.playTrack(id);
     refresh();
   }
 
@@ -157,7 +156,7 @@ export function QueuePane({ active, onLoadPaths }: Props) {
         <ol className="queue-list">
           {items.map((it, i) => (
             <li key={it.id} className={it.id === currentId ? "current" : ""}>
-              <button className="queue-main" onDoubleClick={() => jump(i)} title="Doble clic para reproducir">
+              <button className="queue-main" onDoubleClick={() => jump(it.id)} title="Doble clic para reproducir">
                 <span className="n mono small dim">{i + 1}</span>
                 <span className="grow">
                   <span className="t">{it.title}</span>

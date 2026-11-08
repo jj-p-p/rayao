@@ -5,7 +5,7 @@
 // Sin dependencias: mini runner propio. Ejecutar desde la raíz del repo con
 //   node src/player/player.test.ts
 
-import { activeLineIndex, formatLrc, parseLrc } from "./lrc.ts";
+import { activeLineIndex, formatLrc, parseLrc, centeredScrollTop } from "./lrc.ts";
 import { cacheKey, LyricsResolver, nextDelayMs, parseCacheEntry, pickSearchHit, CACHE_TTL_MS, ERROR_TTL_MS, type Backend, type Http, type Clock, type LrclibHit } from "./lyrics.ts";
 import { clampVolume, skinBlob } from "./webampHost.ts";
 import { captureLayout, clampMoved, defaultLayout, fitToStage, parseLayout, positionsOf, rescaleLayout, sameLayout, toWebampWindowLayout, windowPixelSize, type PlayerLayout, type WebampWindowsState } from "./webampLayout.ts";
@@ -927,6 +927,13 @@ it("el cliente del museo rechaza descargas grandes y errores HTTP", async () => 
     msg2 = err instanceof Error ? err.message : "";
   }
   assert(msg2.includes("503"), "estado HTTP en el error: " + msg2);
+});
+
+it("centeredScrollTop centra la línea sin salirse de la lista", () => {
+  eq(centeredScrollTop(1000, 30, 400, 3000), 1000 + 15 - 200);
+  eq(centeredScrollTop(10, 30, 400, 3000), 0, "arriba del todo");
+  eq(centeredScrollTop(2950, 30, 400, 3000), 2600, "abajo del todo");
+  eq(centeredScrollTop(50, 30, 400, 200), 0, "todo cabe");
 });
 
 it("latestOnly escribe de a una y solo la última de las que se juntaron", async () => {

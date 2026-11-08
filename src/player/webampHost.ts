@@ -273,9 +273,13 @@ export class WebampHost {
     this.webamp?.toggleRepeat();
   }
 
-  /** Zero-based index in the current playlist order. */
-  setCurrentTrack(index: number) {
-    this.webamp?.setCurrentTrack(index);
+  /**
+   * Starts a track by its id. Not through Webamp's setCurrentTrack: 2.3.1 documents
+   * an index but uses it as an id, and a track that left the playlist keeps its id,
+   * so position 3 could start a track of the album heard before.
+   */
+  playTrack(id: number) {
+    this.dispatch({ type: "PLAY_TRACK", id });
   }
 
   playlist(): PlaylistTrackLike[] {

@@ -269,7 +269,7 @@ export function SettingsDrawer({ open: isOpen, settings, musicDir, meta, onClose
               <Toggle checked={false} onChange={() => undefined} disabled label="Musixmatch" hint="Próximamente, requiere clave propia. Sus términos exigen atribución y un píxel de seguimiento por cada letra (ADR-0006)." />
               <Toggle checked={draft.showNowPlaying} onChange={(v) => set({ showNowPlaying: v })} label='Tarjeta "Sonando ahora"' hint="Carátula grande y datos de la pista sobre el panel de letras." />
               <Toggle checked={draft.showLyrics} onChange={(v) => set({ showLyrics: v })} label="Panel de letras" hint="También se alterna con la tecla L." />
-              <Toggle checked={draft.showQueue} onChange={(v) => set({ showQueue: v })} label="Panel de cola" hint="También se alterna con la tecla Q." />
+              <Toggle checked={draft.showQueuePane} onChange={(v) => set({ showQueuePane: v })} label="Panel de cola" hint="También se alterna con la tecla Q." />
               <div className="field" style={{ marginTop: "0.75rem" }}>
                 <span className="label">Atajos de teclado</span>
                 <ul className="shortcut-help small dim">

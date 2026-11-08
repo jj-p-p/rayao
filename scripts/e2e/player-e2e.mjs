@@ -73,7 +73,7 @@ const MOCK = `(() => {
     if (String(url).startsWith("https://coverartarchive.org/release/")) return new Promise((resolve) => { window.__releaseCover = () => resolve(new Response(new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]), { status: 200, headers: { "Content-Type": "image/jpeg" } })); });
     return realFetch(url, init);
   };
-  const defaults = { uiMode: "listen", milkdropOnStart: true, webampScale: 2, volume: 60, showQueue: true, showNowPlaying: true, showLyrics: true, outDir: "C:\\\\M" };
+  const defaults = { uiMode: "listen", milkdropOnStart: true, webampScale: 2, volume: 60, showQueuePane: true, showNowPlaying: true, showLyrics: true, outDir: "C:\\\\M" };
   const read = (k, d) => { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch { return d; } };
   const handlers = {
     engine_info: () => ({ engine_path: "x", engine_present: true, music_dir: "C:\\\\M", settings_path: "x" }),
@@ -89,6 +89,7 @@ const MOCK = `(() => {
     engine_drives: () => ({ drives: [unknownDisc.drive] }),
     engine_lookup: () => unknownDisc,
     album_inspect: (a) => inspections[a.folder],
+    track_lyrics_embedded: () => ({ synced: Array.from({ length: 60 }, (_, i) => "[" + String(Math.floor(i * 5 / 60)).padStart(2, "0") + ":" + String(i * 5 % 60).padStart(2, "0") + ".00]Verso número " + i).join("\\n"), plain: null }),
     album_cover_stage: () => ({ mime: "image/jpeg", bytes: 7 }),
     album_apply_edit: (a) => { window.__lastEdit = a.edit; return { index, written: a.edit.tracks.length, failed: [] }; },
     album_split: (a) => { window.__lastSplit = a; return index; },
@@ -402,15 +403,17 @@ async function main() {
     // ---------------------------------------------------------- gear menu
     await openTools();
     const items = await cdp.ev(`[...document.querySelectorAll(".menu-item")].map((b) => b.textContent.trim())`);
-    check("la tuerca tiene Skins, Visualizer y Ecualizador", same(items, ["Skins", "Visualizer", "Ecualizador"]), JSON.stringify(items));
-    check("los botones sueltos ya no están", (await cdp.ev(`[...document.querySelectorAll(".stage-bar .btn")].length`)) === 1);
-    check("la barra no dice Milkdrop en ninguna parte", !(await cdp.ev(`document.querySelector(".stage-bar").textContent.includes("Milkdrop")`)));
+    check("la tuerca tiene Skins, Visualizer, Ecualizador y Cola", same(items, ["Skins", "Visualizer", "Ecualizador", "Cola"]), JSON.stringify(items));
+    check("los botones sueltos ya no están", (await cdp.ev(`[...document.querySelectorAll(".transport-tools .btn")].length`)) === 1 && (await cdp.ev(`document.querySelector(".stage-bar") === null`)));
+    check("la barra no dice Milkdrop en ninguna parte", !(await cdp.ev(`document.querySelector(".transport").textContent.includes("Milkdrop")`)));
+    const menuEdge = await cdp.ev(`(() => { const m = document.querySelector(".menu").getBoundingClientRect(); const b = document.querySelector('button[aria-haspopup="menu"]').getBoundingClientRect(); return { menu: m.right, button: b.right }; })()`);
+    check("el menú de la tuerca se alinea con su botón", Math.abs(menuEdge.menu - menuEdge.button) < 2, JSON.stringify(menuEdge));
     check("Ecualizador tiene un icono propio", await cdp.ev(`document.querySelectorAll(".menu-item")[2].querySelector(".icon-equalizer") !== null`));
     await shot("07-tuerca");
     await cdp.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
     await sleep(100);
     check("Escape cierra el menú", !(await cdp.ev(`document.querySelector(".menu") !== null`)));
-    const gear = await center(".stage-bar .btn");
+    const gear = await center(`button[aria-haspopup="menu"]`);
     await clickAt(gear.x, gear.y);
     await sleep(100);
     check("la tuerca abre el menú", await cdp.ev(`document.querySelector(".menu") !== null`));
@@ -429,6 +432,11 @@ async function main() {
     await cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: 5, y: 5, button: "left", clickCount: 1 });
     await sleep(100);
     check("al volver al tamaño anterior regresa a su posición", same((await storeWindows()).milkdrop.position, movedPosition), JSON.stringify((await storeWindows()).milkdrop));
+
+    await pickTool("Cola");
+    check("la tuerca oculta la cola", await cdp.ev(`document.querySelector(".queue") === null`));
+    await pickTool("Cola");
+    check("y la vuelve a mostrar", await cdp.ev(`document.querySelector(".queue") !== null`));
 
     await pickTool("Visualizer");
     check("Visualizer cierra Milkdrop", (await storeWindows()).milkdrop.open === false);
@@ -468,6 +476,54 @@ async function main() {
     const thumb = await cdp.ev(`(() => { const s = getComputedStyle(document.querySelector(".library-list"), "::-webkit-scrollbar-track"); const t = getComputedStyle(document.querySelector(".library-list"), "::-webkit-scrollbar-thumb"); const b = getComputedStyle(document.querySelector(".library-list"), "::-webkit-scrollbar-button"); return { track: s.backgroundColor, thumb: t.backgroundColor, button: b.display }; })()`);
     check("scrollbar sin riel ni flechas, solo el detalle", thumb.track === "rgba(0, 0, 0, 0)" && thumb.button === "none" && thumb.thumb !== "rgba(0, 0, 0, 0)", JSON.stringify(thumb));
     await shot("08-scrollbars");
+
+    // ---------------------------------------------------------- nothing but the lyrics moves with the lyrics
+    await viewport(1919, 1031);
+    await sleep(300);
+    const offenders = () => cdp.ev(`[document.documentElement, document.body, ...document.querySelectorAll("#root, .app, .main-player, .player-layout, .side, .lyrics, .library, .stage-wrap")].filter((e) => e.scrollTop > 0).map((e) => e.tagName + "." + e.className)`);
+    const overflowing = () => cdp.ev(`(() => { const d = document.documentElement; const over = d.scrollHeight - d.clientHeight; if (over <= 0) return null; return { over, who: [...document.querySelectorAll("body *")].filter((e) => e.getBoundingClientRect().bottom > innerHeight + 1 && !e.closest(".webamp-stage, .library-list, .queue-list, .lyrics-lines")).slice(0, 6).map((e) => e.tagName + "." + e.className) }; })()`);
+    const bars = () => cdp.ev(`["html", "body", "#root", ".app", ".main-player", ".stage-wrap"].filter((s) => { const e = document.querySelector(s); const o = getComputedStyle(e).overflowY; const scrolls = o === "auto" || o === "scroll" || s === "html"; return scrolls && e.scrollHeight > e.clientHeight; })`);
+    check("el reproductor no tiene barras de desplazamiento propias", (await bars()).length === 0, JSON.stringify([await bars(), await overflowing()]));
+    const firstPlay = await center(`.library-list button[aria-label^="Reproducir "]`);
+    await clickAt(firstPlay.x, firstPlay.y);
+    await until("la letra", () => cdp.ev(`document.querySelectorAll(".lyrics-lines button").length === 60`), 10000);
+    const headerTop = () => cdp.ev(`document.querySelector(".app").firstElementChild.getBoundingClientRect().top`);
+    const headerBefore = await headerTop();
+    await cdp.ev(`(async () => { const h = ${HOST}; window.__timeElapsed = h.timeElapsed; h.timeElapsed = () => 150; return true; })()`);
+    await sleep(1500);
+    check("la letra avanza a la línea que suena", (await cdp.ev(`document.querySelector(".lyrics-lines li.active")?.textContent ?? ""`)) === "Verso número 30");
+    check("la lista de la letra se desplaza hasta esa línea", (await cdp.ev(`(() => { const l = document.querySelector(".lyrics-lines").getBoundingClientRect(); const a = document.querySelector(".lyrics-lines li.active").getBoundingClientRect(); return a.top >= l.top && a.bottom <= l.bottom && document.querySelector(".lyrics-lines").scrollTop > 0; })()`)));
+    check("avanzar la letra no desplaza nada más", (await offenders()).length === 0, JSON.stringify(await offenders()));
+    check("avanzar la letra no corta el encabezado", (await headerTop()) === headerBefore && headerBefore === 0, String(await headerTop()));
+    check("con la cola llena tampoco hay barras propias", (await bars()).length === 0, JSON.stringify(await bars()));
+    // Whatever overflows one day, and whoever scrolls: the page stays put.
+    await cdp.ev(`(() => { const tall = document.createElement("div"); tall.id = "__tall"; tall.style.cssText = "height:5000px;width:5000px"; document.querySelector(".side").append(tall); tall.scrollIntoView({ block: "end", inline: "end" }); })()`);
+    await sleep(200);
+    check("nada que se desborde puede correr la página", (await headerTop()) === 0 && (await cdp.ev(`document.querySelector(".app").firstElementChild.getBoundingClientRect().left`)) === 0, String(await headerTop()));
+    await cdp.ev(`document.getElementById("__tall").remove()`);
+    await sleep(100);
+
+    // ---------------------------------------------------------- the queue plays what it shows
+    const secondPlay = await cdp.ev(`(() => { const r = document.querySelectorAll('.library-list button[aria-label^="Reproducir "]')[1].getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+    await clickAt(secondPlay.x, secondPlay.y);
+    await sleep(300);
+    const wanted = await cdp.ev(`(async () => { const h = ${HOST}; const p = h.playlist(); return { id: p[1].id, url: p[1].url, count: p.length }; })()`);
+    // The test's audio cannot load, so Webamp skips ahead at once: what counts is what the row asked for.
+    await cdp.ev(`(async () => { const h = ${HOST}; window.__played = []; h.playTrack = (id) => window.__played.push(id); return true; })()`);
+    const row = await center(".queue-list li:nth-child(2) .queue-main");
+    await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: row.x, y: row.y });
+    for (const clickCount of [1, 2]) {
+      await cdp.send("Input.dispatchMouseEvent", { type: "mousePressed", x: row.x, y: row.y, button: "left", clickCount });
+      await cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: row.x, y: row.y, button: "left", clickCount });
+    }
+    await sleep(200);
+    check("doble clic en la cola pide esa pista por su id", same(await cdp.ev(`window.__played`), [wanted.id]), JSON.stringify([wanted, await cdp.ev(`window.__played`)]));
+    const playingNow = await cdp.ev(`(async () => { const h = ${HOST}; delete h.playTrack; h.playTrack(${wanted.id}); const s = h.getStore().getState(); return { id: s.playlist.currentTrack, url: s.tracks[s.playlist.currentTrack]?.url }; })()`);
+    check("Webamp pasa a esa pista y no a una de otro disco", playingNow.id === wanted.id && playingNow.url === wanted.url, JSON.stringify([wanted, playingNow]));
+    await shot("06b-reproductor");
+    await cdp.ev(`(async () => { const h = ${HOST}; h.timeElapsed = window.__timeElapsed; h.stop(); return true; })()`);
+    await dispatch({ type: "STOP" });
+    await sleep(200);
 
     // ---------------------------------------------------------- taskbar thumbnail buttons
     const spied = await cdp.ev(`(async () => { const h = ${HOST}; window.__calls = []; for (const m of ["previous", "next", "play", "pause"]) { h[m] = () => window.__calls.push(m); } return true; })()`);

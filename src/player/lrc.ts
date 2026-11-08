@@ -72,6 +72,15 @@ export function parseLrc(source: string): LrcDocument {
  * Index of the line that should be highlighted at `seconds`: the last line whose
  * time is at or before the position. -1 before the first line or for unsynced text.
  */
+/**
+ * The scrollTop that centers a line in its list. Computed by hand because
+ * scrollIntoView also moves every ancestor that can scroll, the page included.
+ */
+export function centeredScrollTop(lineTop: number, lineHeight: number, viewHeight: number, contentHeight: number): number {
+  const top = lineTop + lineHeight / 2 - viewHeight / 2;
+  return Math.max(0, Math.min(top, Math.max(0, contentHeight - viewHeight)));
+}
+
 export function activeLineIndex(lines: LrcLine[], seconds: number): number {
   // NaN compares false against every time, so it falls out as -1 without a guard.
   let lo = 0;

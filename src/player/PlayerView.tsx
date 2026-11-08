@@ -339,11 +339,11 @@ export function PlayerView({ visible, settings, pendingFolder, onPendingHandled,
           onSettings({ showLyrics: !settings.showLyrics });
           break;
         case "toggle-queue":
-          onSettings({ showQueue: !settings.showQueue });
+          onSettings({ showQueuePane: !settings.showQueuePane });
           break;
       }
     },
-    [onSettings, playPause, changeVolume, toggleMute, settings.showLyrics, settings.showQueue],
+    [onSettings, playPause, changeVolume, toggleMute, settings.showLyrics, settings.showQueuePane],
   );
   useShortcuts(visible && mounted, onShortcut);
 
@@ -446,42 +446,6 @@ export function PlayerView({ visible, settings, pendingFolder, onPendingHandled,
       />
 
       <section className="stage-wrap">
-        <div className="stage-bar">
-          <button
-            ref={toolsButton}
-            className="btn icon"
-            disabled={!mounted}
-            aria-haspopup="menu"
-            aria-expanded={toolsAt !== null}
-            aria-label="Skins, Visualizer y Ecualizador"
-            title="Skins, Visualizer y Ecualizador"
-            onClick={(e) => {
-              const r = e.currentTarget.getBoundingClientRect();
-              setToolsAt(toolsAt ? null : { x: r.left, y: r.bottom + 4 });
-            }}
-          >
-            <Icon name="settings" />
-          </button>
-          {toolsAt ? (
-            <Menu
-              at={toolsAt}
-              anchor={toolsButton}
-              label="Herramientas del reproductor"
-              onClose={closeTools}
-              items={[
-                { id: "skins", label: skinLabel ? "Skins: " + skinLabel : "Skins", icon: "skins", onSelect: () => setSkinsOpen(true) },
-                { id: "visualizer", label: "Visualizer", icon: "visualizer", checked: milkdrop, onSelect: () => webampHost.toggleMilkdrop() },
-                { id: "equalizer", label: "Ecualizador", icon: "equalizer", checked: eqOpen, onSelect: () => setEqOpen((o) => !o) },
-              ]}
-            />
-          ) : null}
-          <span className="grow" />
-          {current ? (
-            <span className="small dim" aria-live="polite">
-              {current.artist} · {current.title}
-            </span>
-          ) : null}
-        </div>
         <Transport
           active={visible && mounted}
           current={current}
@@ -489,6 +453,40 @@ export function PlayerView({ visible, settings, pendingFolder, onPendingHandled,
           muted={muted}
           onVolume={changeVolume}
           onMute={toggleMute}
+          tools={
+            <>
+              <button
+                ref={toolsButton}
+                className="btn icon"
+                disabled={!mounted}
+                aria-haspopup="menu"
+                aria-expanded={toolsAt !== null}
+                aria-label="Skins, Visualizer y Ecualizador"
+                title="Skins, Visualizer y Ecualizador"
+                onClick={(e) => {
+                  const r = e.currentTarget.getBoundingClientRect();
+                  setToolsAt(toolsAt ? null : { x: r.right, y: r.bottom + 4 });
+                }}
+              >
+                <Icon name="settings" />
+              </button>
+              {toolsAt ? (
+                <Menu
+                  at={toolsAt}
+                  anchor={toolsButton}
+                  align="end"
+                  label="Herramientas del reproductor"
+                  onClose={closeTools}
+                  items={[
+                    { id: "skins", label: skinLabel ? "Skins: " + skinLabel : "Skins", icon: "skins", onSelect: () => setSkinsOpen(true) },
+                    { id: "visualizer", label: "Visualizer", icon: "visualizer", checked: milkdrop, onSelect: () => webampHost.toggleMilkdrop() },
+                    { id: "equalizer", label: "Ecualizador", icon: "equalizer", checked: eqOpen, onSelect: () => setEqOpen((o) => !o) },
+                    { id: "queue", label: "Cola", icon: "queue", checked: settings.showQueuePane, separated: true, onSelect: () => onSettings({ showQueuePane: !settings.showQueuePane }) },
+                  ]}
+                />
+              ) : null}
+            </>
+          }
         />
         {mounted ? (
           <EqPanel
@@ -515,7 +513,7 @@ export function PlayerView({ visible, settings, pendingFolder, onPendingHandled,
             {error}
           </p>
         ) : null}
-        {settings.showQueue ? <QueuePane active={visible && mounted} onLoadPaths={loadEntries} /> : null}
+        {settings.showQueuePane ? <QueuePane active={visible && mounted} onLoadPaths={loadEntries} /> : null}
       </section>
 
       <SkinGallery

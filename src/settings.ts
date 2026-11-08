@@ -38,7 +38,8 @@ export interface Settings {
   volume: number;
   /** Album without EQ profile: apply the global profile or leave the EQ as it is. */
   eqFallback: "global" | "leave";
-  showQueue: boolean;
+  /** Rayao's own queue, next to Winamp's playlist: off unless asked for. */
+  showQueuePane: boolean;
   showNowPlaying: boolean;
   showLyrics: boolean;
 }
@@ -73,7 +74,7 @@ export const DEFAULT_SETTINGS: Settings = {
   defaultSkin: null,
   volume: 75,
   eqFallback: "leave",
-  showQueue: true,
+  showQueuePane: false,
   showNowPlaying: true,
   showLyrics: true,
 };
