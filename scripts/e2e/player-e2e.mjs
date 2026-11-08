@@ -39,11 +39,40 @@ const MOCK = `(() => {
     for (let n = 1; n <= 14; n++) tracks.push({ path: "C:\\\\M\\\\A" + i + "\\\\" + n + ".flac", title: "Pista " + n + " del disco " + i, artist: "Artista " + i, album: "Disco " + i, albumArtist: null, year: "19" + (60 + i), trackNumber: n, discNumber: 1, durationSeconds: 200, sampleRate: 44100, bitsPerSample: 16, channels: 2, hasLyrics: false });
     albums.push({ id: "a" + i, artist: "Artista " + i, title: "Disco " + i, year: "19" + (60 + i), folder: "C:\\\\M\\\\A" + i, coverPath: null, tracks });
   }
+  // The two real folders from the user's report.
+  const STROKES = "C:\\\\M\\\\Strokes";
+  const REM = "C:\\\\M\\\\REM";
+  const STROKES_TITLES = ["You Only Live Once", "Juicebox", "Heart in a Cage", "Razorblade", "On the Other Side", "Vision of Division", "Ask Me Anything", "Electricityscape", "Killing Lies", "Fear of Sleep", "15 Minutes", "Ize of the World", "Evening Sun", "Red Light"];
+  const STROKES_STARTS = ["00:00:00", "03:09:17", "06:23:00", "09:40:00", "12:50:00", "17:50:00", "22:00:00", "24:00:00", "28:00:00", "32:30:00", "36:58:52", "41:33:07", "46:02:20", "49:08:20"];
+  const bare = (name, folder, seconds) => ({ path: folder + "\\\\" + name + ".flac", title: name, artist: "Artista desconocido", album: "2005 - First Impressions of Earth", albumArtist: null, year: null, trackNumber: null, discNumber: null, durationSeconds: seconds, sampleRate: 44100, bitsPerSample: 16, channels: 2, hasLyrics: false });
+  const strokesTracks = STROKES_TITLES.slice(0, 11).map((title, i) => bare(String(i + 1).padStart(2, "0") + ". " + title, STROKES, 240));
+  strokesTracks.push(bare("The Strokes - First Impressions of Earth", STROKES, 3139.96));
+  albums.unshift({ id: "strokes", artist: "Artista desconocido", title: "2005 - First Impressions of Earth", year: "", folder: STROKES, coverPath: null, tracks: strokesTracks });
+  albums.unshift({ id: "rem", artist: "R.E.M.", title: "Part Lies", year: "2011", folder: REM, coverPath: null, tracks: [{ ...bare("R.E.M. - Part Lies", REM, 240), album: "Part Lies", artist: "R.E.M.", year: "2011", durationSeconds: 300 }] });
+  const cueOf = (file, performer, title, year, titles, starts) => 'PERFORMER "' + performer + '"\\nTITLE "' + title + '"\\nREM DATE ' + year + '\\nFILE "' + file + '" WAVE\\n' + titles.map((t, i) => "  TRACK " + String(i + 1).padStart(2, "0") + ' AUDIO\\n    PERFORMER "' + performer + '"\\n    TITLE "' + t + '"\\n    INDEX 01 ' + starts[i] + "\\n").join("");
+  const inspections = {
+    [STROKES]: { folder: STROKES, cue: { fileName: "The Strokes - First Impressions of Earth.cue", text: cueOf("The Strokes - First Impressions of Earth.flac", "The Strokes", "First Impressions of Earth", "2005", STROKES_TITLES, STROKES_STARTS) }, flacs: strokesTracks.map((t, i) => (i === 11 ? { path: t.path, sizeBytes: 304461736, declaredSeconds: 3139.96, audioEndSeconds: 2592, md5Unset: true } : { path: t.path, sizeBytes: 25000000, declaredSeconds: 240, audioEndSeconds: 240, md5Unset: false })) },
+    [REM]: { folder: REM, cue: { fileName: "R.E.M. - Part Lies.cue", text: cueOf("R.E.M. - Part Lies.flac", "R.E.M.", "Part Lies", "2011", ["Uno", "Dos"], ["00:00:00", "02:30:00"]) }, flacs: [{ path: REM + "\\\\R.E.M. - Part Lies.flac", sizeBytes: 50000000, declaredSeconds: 300, audioEndSeconds: 300, md5Unset: false }] },
+  };
   const index = { scannedAt: "2026-11-08T00:00:00Z", roots: ["C:\\\\M"], albums };
+  const seconds = [183, 140, 242, 220, 221, 279, 186, 171, 235, 218, 281, 190, 216, 181];
+  let at = 0;
+  const msf = (s) => String(Math.floor(s / 60)).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0") + ":00";
+  const tocTracks = seconds.map((s, i) => { const t = { number: i + 1, startMsf: msf(at), lengthMsf: msf(s), seconds: s, isAudio: true, preEmphasis: false }; at += s; return t; });
+  const unknownDisc = { drive: { letter: "I", offset: 6, offsetKnown: true, hasDisc: true, hasAudio: true, toc: { tocId: "x", musicBrainzId: "x", arId: "x", cddbId: "x", trackCount: 14, audioTracks: 14, firstAudio: 1, totalSeconds: at, tracks: tocTracks } }, accurateRip: { found: true, status: "", confidence: 48 }, ctdb: { found: false, status: "", entries: [] }, releases: [{ source: "blank", artist: "Artista desconocido", album: "Álbum desconocido", year: "", genre: "", tracks: tocTracks.map((t) => ({ title: "Track " + String(t.number).padStart(2, "0"), artist: "Artista desconocido" })) }] };
+  const mutantes = { id: "8f4991ca-76e7-480e-ae01-13fc13974b40", title: "Everything Is Possible! The Best of Os Mutantes", date: "1999", country: "US", "artist-credit": [{ name: "Os Mutantes" }], "cover-art-archive": { front: true }, media: [{ position: 1, format: "CD", "track-count": 14, tracks: seconds.map((s, i) => ({ number: String(i + 1), position: i + 1, title: "Tema " + (i + 1), length: s * 1000, "artist-credit": [{ name: "Os Mutantes" }] })) }] };
+  const realFetch = window.fetch.bind(window);
+  window.fetch = (url, init) => {
+    if (String(url).startsWith("https://musicbrainz.org/ws/2/discid/")) {
+      (window.__mbUrls = window.__mbUrls || []).push(String(url));
+      return Promise.resolve(new Response(JSON.stringify({ "release-count": 1, releases: [mutantes] }), { status: 200, headers: { "Content-Type": "application/json" } }));
+    }
+    return realFetch(url, init);
+  };
   const defaults = { uiMode: "listen", milkdropOnStart: true, webampScale: 2, volume: 60, showQueue: true, showNowPlaying: true, showLyrics: true, outDir: "C:\\\\M" };
   const read = (k, d) => { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch { return d; } };
   const handlers = {
-    engine_info: () => ({ engine_path: "x", engine_present: false, music_dir: "C:\\\\M", settings_path: "x" }),
+    engine_info: () => ({ engine_path: "x", engine_present: true, music_dir: "C:\\\\M", settings_path: "x" }),
     load_settings: () => read("settings", defaults),
     save_settings: (a) => { localStorage.setItem("settings", JSON.stringify(a.settings)); return null; },
     library_get: () => index,
@@ -53,6 +82,12 @@ const MOCK = `(() => {
     player_layout_set: (a) => { localStorage.setItem("layout", JSON.stringify(a.layout)); window.__layoutWrites = (window.__layoutWrites || 0) + 1; return null; },
     frontend_log: (a) => { (window.__log = window.__log || []).push(a.entry); return null; },
     skins_list: () => [], skins_trash_list: () => [],
+    engine_drives: () => ({ drives: [unknownDisc.drive] }),
+    engine_lookup: () => unknownDisc,
+    album_inspect: (a) => inspections[a.folder],
+    album_apply_edit: (a) => { window.__lastEdit = a.edit; return { index, written: a.edit.tracks.length, failed: [] }; },
+    album_split: (a) => { window.__lastSplit = a; return index; },
+    album_set_aside: (a) => { window.__lastAside = a; return index; },
   };
   let nextId = 1;
   window.__TAURI_INTERNALS__ = {
@@ -415,6 +450,88 @@ async function main() {
     const thumb = await cdp.ev(`(() => { const s = getComputedStyle(document.querySelector(".library-list"), "::-webkit-scrollbar-track"); const t = getComputedStyle(document.querySelector(".library-list"), "::-webkit-scrollbar-thumb"); const b = getComputedStyle(document.querySelector(".library-list"), "::-webkit-scrollbar-button"); return { track: s.backgroundColor, thumb: t.backgroundColor, button: b.display }; })()`);
     check("scrollbar sin riel ni flechas, solo el detalle", thumb.track === "rgba(0, 0, 0, 0)" && thumb.button === "none" && thumb.thumb !== "rgba(0, 0, 0, 0)", JSON.stringify(thumb));
     await shot("08-scrollbars");
+
+    // ---------------------------------------------------------- right click on an album
+    await cdp.ev(`document.querySelector(".library-list").scrollTop = 0`);
+    const rowOf = (title) => cdp.ev(`(() => { const row = [...document.querySelectorAll(".album-row")].find((r) => r.textContent.includes(${JSON.stringify(title)})); row.scrollIntoView({ block: "center" }); const r = row.getBoundingClientRect(); return { x: r.left + r.width / 3, y: r.top + r.height / 2 }; })()`);
+    const rightClick = async (p) => {
+      await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: p.x, y: p.y });
+      await cdp.send("Input.dispatchMouseEvent", { type: "mousePressed", x: p.x, y: p.y, button: "right", clickCount: 1 });
+      await cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: p.x, y: p.y, button: "right", clickCount: 1 });
+      await sleep(150);
+    };
+    const pickMenu = async (label) => {
+      const pos = await cdp.ev(`(() => { const b = [...document.querySelectorAll(".menu-item")].find((x) => x.textContent.trim().startsWith(${JSON.stringify(label)})); const r = b.getBoundingClientRect(); return { x: r.left + 20, y: r.top + r.height / 2 }; })()`);
+      await clickAt(pos.x, pos.y);
+      await sleep(250);
+    };
+    const clickButton = async (label) => {
+      const pos = await cdp.ev(`(() => { const b = [...document.querySelectorAll(".ae-dialog button")].find((x) => x.textContent.trim().startsWith(${JSON.stringify(label)})); if (!b) return null; b.scrollIntoView({ block: "center" }); const r = b.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+      if (!pos) throw new Error("No está el botón " + label);
+      await clickAt(pos.x, pos.y);
+      await sleep(250);
+    };
+    const dialogText = () => cdp.ev(`document.querySelector(".ae-dialog")?.textContent ?? ""`);
+
+    await rightClick(await rowOf("First Impressions"));
+    const albumMenu = await cdp.ev(`[...document.querySelectorAll(".menu-item")].map((b) => b.textContent.trim())`);
+    check("clic derecho en un disco abre su menú", same(albumMenu, ["Reproducir", "Agregar a la cola", "Editar información", "Cambiar portada", "Buscar en internet", "Volver a leer del disco", "Abrir carpeta"]), JSON.stringify(albumMenu));
+    await shot("09-menu-disco");
+    await pickMenu("Editar información");
+    await until("el editor", () => cdp.ev(`document.querySelector(".ae-dialog") !== null`));
+    await until("el diagnóstico", async () => (await dialogText()).includes("Apartar imagen"));
+    await shot("10-editor-strokes");
+    const strokes = await dialogText();
+    check("The Strokes: avisa que la imagen está truncada y ofrece apartarla", strokes.includes("Apartar imagen") && !strokes.includes("Separar en pistas"), strokes.slice(0, 600));
+    check("The Strokes: lista las pistas que faltan", strokes.includes("Ize of the World") && strokes.includes("Evening Sun") && strokes.includes("Red Light") && strokes.includes("Agregar archivo FLAC"), strokes.slice(0, 900));
+    check("The Strokes: Guardar parte deshabilitado sin cambios", await cdp.ev(`[...document.querySelectorAll(".ae-dialog button")].find((x) => x.textContent.trim().startsWith("Guardar")).disabled`));
+    await clickButton("Completar desde el .cue");
+    await shot("11-editor-strokes-propuesta");
+    await clickButton("Guardar");
+    // Saving a disc that is not sounding asks nothing else.
+    await until("el guardado", () => cdp.ev(`window.__lastEdit !== undefined`));
+    const edit = await cdp.ev(`window.__lastEdit`);
+    const first = edit.tracks.find((x) => x.path.includes("01. You Only Live Once"));
+    check("The Strokes: el .cue completa artista, álbum, año y título", first?.set?.ARTIST === "The Strokes" && first?.set?.ALBUM === "First Impressions of Earth" && first?.set?.DATE === "2005" && first?.set?.TITLE === "You Only Live Once" && first?.set?.TRACKNUMBER === "01", JSON.stringify(first));
+    check("The Strokes: se escriben las 11 pistas y no la imagen truncada", edit.tracks.length === 11 && !edit.tracks.some((x) => x.path.includes("The Strokes - First")), JSON.stringify(edit.tracks.map((x) => x.path)));
+    await sleep(200);
+    if (await cdp.ev(`document.querySelector(".ae-dialog") !== null`)) {
+      await clickButton("Cerrar");
+      await sleep(200);
+    }
+
+    await rightClick(await rowOf("Part Lies"));
+    await pickMenu("Editar información");
+    await until("el diagnóstico de R.E.M.", async () => (await dialogText()).includes("Separar en pistas"));
+    await shot("12-editor-rem");
+    await clickButton("Separar en pistas");
+    await sleep(200);
+    check("R.E.M.: pide confirmación y explica dónde queda el original", (await dialogText()).includes("original (imagen completa)"), (await dialogText()).slice(0, 700));
+    await shot("13-editor-rem-confirmar");
+    check("R.E.M.: nada se separa antes de confirmar", await cdp.ev(`window.__lastSplit === undefined`));
+    await cdp.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+    await sleep(200);
+    await clickButton("Cerrar").catch(() => {});
+    await sleep(200);
+
+    // ---------------------------------------------------------- MusicBrainz on the rip screen
+    const session = JSON.parse(await cdp.ev(`localStorage.getItem("settings") ?? "{}"`));
+    await cdp.ev(`localStorage.setItem("settings", ${JSON.stringify(JSON.stringify({ ...session, uiMode: "rip", outDir: "C:\\M" }))})`);
+    await cdp.send("Page.navigate", { url: `http://localhost:${VITE_PORT}/` });
+    await until("la pantalla del disco", () => cdp.ev(`document.querySelector(".disc-lookup button") !== null`));
+    check("ripeo: ya no se ofrece la imagen única", !(await cdp.ev(`document.body.textContent.includes("Imagen única")`)));
+    await shot("14-ripeo-desconocido");
+    const lookupButton = await center(".disc-lookup button");
+    await clickAt(lookupButton.x, lookupButton.y);
+    await until("el resultado de MusicBrainz", () => cdp.ev(`[...document.querySelectorAll("input")].some((i) => i.value.includes("Everything Is Possible"))`), 10000).catch(async (err) => {
+      console.log("disc-lookup:", await cdp.ev(`document.querySelector(".disc-lookup").textContent`), "urls:", await cdp.ev(`JSON.stringify(window.__mbUrls ?? null)`));
+      throw err;
+    });
+    await shot("15-ripeo-musicbrainz");
+    const mbUrl = await cdp.ev(`window.__mbUrls[0]`);
+    check("ripeo: consulta por la tabla de contenidos, con el pregap de 150 sectores", mbUrl.includes("toc=1+14+") && mbUrl.includes("+150+"), mbUrl);
+    check("ripeo: el disco desconocido toma el artista y los títulos", await cdp.ev(`[...document.querySelectorAll("input")].some((i) => i.value === "Os Mutantes") && [...document.querySelectorAll("input")].some((i) => i.value === "Tema 1")`));
+    await cdp.ev(`localStorage.setItem("settings", ${JSON.stringify(JSON.stringify({ ...session, uiMode: "listen" }))})`);
 
     // ---------------------------------------------------------- errors
     const errors = await cdp.ev(`[...(window.__errors || []), ...(window.__log || [])]`);

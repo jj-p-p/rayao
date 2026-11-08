@@ -6,6 +6,7 @@ import type { Settings } from "../settings.ts";
 import { onLibraryProgress, playerApi } from "./api.ts";
 import { findAlbumByFolder, sortTracks, toWebampTracks, trackForUrl } from "./library.ts";
 import { LibraryPane } from "./LibraryPane.tsx";
+import { AlbumManager, type AlbumManagerHandle } from "./album/AlbumManager.tsx";
 import { LyricsPane } from "./LyricsPane.tsx";
 import { EqPanel } from "./eq/EqPanel.tsx";
 import { browserHttp, LyricsResolver, realClock } from "./lyrics.ts";
@@ -317,12 +318,12 @@ export function PlayerView({ visible, settings, pendingFolder, onPendingHandled,
     const tracks = sortTracks(album.tracks);
     const start = from ? Math.max(0, tracks.findIndex((t) => t.path === from.path)) : 0;
     const ordered = [...tracks.slice(start), ...tracks.slice(0, start)];
-    webampHost.setTracksToPlay(toWebampTracks(ordered, convertFileSrc, album.coverPath));
+    webampHost.setTracksToPlay(toWebampTracks(ordered, convertFileSrc, album.coverPath, indexRef.current?.scannedAt));
     setSelectedAlbumId(album.id);
   }, []);
 
   const queueAlbum = useCallback((album: Album) => {
-    webampHost.appendTracks(toWebampTracks(sortTracks(album.tracks), convertFileSrc, album.coverPath));
+    webampHost.appendTracks(toWebampTracks(sortTracks(album.tracks), convertFileSrc, album.coverPath, indexRef.current?.scannedAt));
   }, []);
 
   // "Escuchar ahora" desde el resultado del ripeo.
@@ -376,6 +377,7 @@ export function PlayerView({ visible, settings, pendingFolder, onPendingHandled,
     })();
   }, [mounted, settings.defaultSkin, applySkinBytes]);
 
+  const albumManager = useRef<AlbumManagerHandle>(null);
   const [toolsAt, setToolsAt] = useState<{ x: number; y: number } | null>(null);
   const closeTools = useCallback(() => setToolsAt(null), []);
 
@@ -394,6 +396,19 @@ export function PlayerView({ visible, settings, pendingFolder, onPendingHandled,
         onQueueAlbum={queueAlbum}
         onPlayTrack={(a, t) => playAlbum(a, t)}
         onSelectAlbum={(a) => setSelectedAlbumId(a?.id ?? null)}
+        onAlbumContextMenu={(album, at) => albumManager.current?.openMenu(album, at)}
+      />
+      <AlbumManager
+        ref={albumManager}
+        index={index}
+        onIndex={setIndex}
+        currentPath={current?.path ?? null}
+        onBeforeSave={() => webampHost.stop()}
+        onPlay={(a) => playAlbum(a)}
+        onQueue={queueAlbum}
+        trackTemplate={settings.trackTemplate}
+        embedCover={settings.embedCover}
+        saveCoverFile={settings.saveCoverFile}
       />
 
       <section className="stage-wrap">
@@ -477,7 +492,7 @@ export function PlayerView({ visible, settings, pendingFolder, onPendingHandled,
       />
 
       <div className="side">
-        {settings.showNowPlaying ? <NowPlaying track={current} album={currentAlbum} onGoToAlbum={(a) => setSelectedAlbumId(a.id)} /> : null}
+        {settings.showNowPlaying ? <NowPlaying track={current} album={currentAlbum} coverVersion={index?.scannedAt} onGoToAlbum={(a) => setSelectedAlbumId(a.id)} /> : null}
         {settings.showLyrics ? (
       <LyricsPane
         track={current}

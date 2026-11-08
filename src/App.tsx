@@ -301,6 +301,7 @@ export default function App() {
           onEditMeta={(patch) => dispatch({ type: "edit-meta", patch })}
           onEditTrack={(index, patch) => dispatch({ type: "edit-track", index, patch })}
           onVariousArtists={(value) => dispatch({ type: "various-artists", value })}
+          onAddReleases={(releases) => dispatch({ type: "add-releases", releases })}
         />
         <OptionsPanel
           settings={state.settings}
