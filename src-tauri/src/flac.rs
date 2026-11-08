@@ -2570,8 +2570,12 @@ mod writer_tests {
         let sb = Sandbox::new();
         let path = sb.put("a.flac", b"not a flac");
         assert!(matches!(probe_audio(&path), Err(FlacError::NotFlac)));
-        let path = sb.put("b.flac", &file_with_audio(&[(BLOCK_STREAMINFO, streaminfo(0, 2, 16, 0))], &fixed_frame(0, 4096, 10)));
-        assert_eq!(probe_audio(&path).unwrap().audio_end_seconds, None, "no sample rate, no seconds");
+        // A frame that takes its rate from STREAMINFO passes the header checks even
+        // when that rate is zero: no sample rate, no seconds.
+        let mut frame = vec![0xff, 0xf8, 0xc0, 0x18, 0x00];
+        frame.push(crc8(&frame));
+        let path = sb.put("b.flac", &file_with_audio(&[(BLOCK_STREAMINFO, streaminfo(0, 2, 16, 0))], &frame));
+        assert_eq!(probe_audio(&path).unwrap().audio_end_seconds, None);
     }
 
     /// Prints the measure of the file named by RAYAO_PROBE (read only).

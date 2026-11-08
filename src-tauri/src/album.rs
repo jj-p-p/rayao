@@ -328,9 +328,6 @@ fn load_staged_cover(staged_dir: &Path) -> Result<CoverImage, String> {
 /// Reads at most one byte past the limit, so a huge file is refused without
 /// loading it and the validation that follows sees that it is too large.
 fn read_image_file(path: &Path) -> io::Result<Vec<u8>> {
-    if !std::fs::metadata(path)?.is_file() {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "no es un archivo"));
-    }
     let mut bytes = Vec::new();
     File::open(path)?
         .take(u64::from(flac::MAX_PICTURE_BYTES) + 1)
@@ -1038,7 +1035,9 @@ mod tests {
         std::fs::write(a.join("01.flac"), flac_with(&tags, Some((3, "image/jpeg", JPEG)))).unwrap();
         // Not in any saved index yet, so this text is all there is to go by.
         let spelled = format!("{}{}", text(&a), std::path::MAIN_SEPARATOR);
-        assert_eq!(ensure_within_roots(&spelled, &lib.ctx.roots).unwrap(), a);
+        // As text: PathBuf equality would ignore the separator, and the id hashes the text.
+        assert_eq!(text(&ensure_within_roots(&spelled, &lib.ctx.roots).unwrap()), text(&a));
+        assert_eq!(inspect(&lib.ctx, &spelled).unwrap().folder, text(&a));
         let index = rescan(&lib.ctx, &spelled).unwrap();
         assert_eq!(index.albums[0].folder, text(&a));
         assert_eq!(index.albums[0].id, library::stable_id(&text(&a)));
