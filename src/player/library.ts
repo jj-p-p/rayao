@@ -69,8 +69,8 @@ export interface WebampTrack {
 }
 
 /** Converts library tracks to Webamp tracks; `toUrl` is convertFileSrc in the app. */
-export function toWebampTracks(tracks: Track[], toUrl: (path: string) => string, coverPath: string | null = null): WebampTrack[] {
-  const cover = coverPath ? toUrl(coverPath) : undefined;
+export function toWebampTracks(tracks: Track[], toUrl: (path: string) => string, coverPath: string | null = null, coverVersion?: string): WebampTrack[] {
+  const cover = coverSrc({ coverPath }, toUrl, coverVersion) ?? undefined;
   return tracks.map((t) => ({
     url: toUrl(t.path),
     duration: t.durationSeconds,
@@ -81,6 +81,25 @@ export function toWebampTracks(tracks: Track[], toUrl: (path: string) => string,
       albumArtUrl: cover,
     },
   }));
+}
+
+/**
+ * URL of an album cover. The path does not change when the cover is replaced and
+ * the webview caches by URL, so the index timestamp goes in as a version.
+ */
+export function coverSrc(album: Pick<Album, "coverPath">, toUrl: (path: string) => string, version?: string | null): string | null {
+  if (!album.coverPath) return null;
+  const url = toUrl(album.coverPath);
+  return version ? `${url}?v=${encodeURIComponent(version)}` : url;
+}
+
+/**
+ * Where a context menu opens. The menu key and Shift+F10 fire the same event
+ * with no pointer position, so the menu then opens over the element itself.
+ */
+export function contextMenuPoint(clientX: number, clientY: number, rect: { left: number; top: number; width: number; height: number }): { x: number; y: number } {
+  if (clientX !== 0) return { x: clientX, y: clientY };
+  return { x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + rect.height / 2) };
 }
 
 /** Finds the library track that a Webamp track URL came from. */
