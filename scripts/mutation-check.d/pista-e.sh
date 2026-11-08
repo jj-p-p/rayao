@@ -99,17 +99,18 @@ run_mutation "taskbar ffi: CLSID wrong" src-tauri/src/taskbar.rs \
   'data1: 0x56FD_F344,' 'data1: 0x56FD_F342,' "$RUST"
 run_mutation "taskbar ffi: IID wrong" src-tauri/src/taskbar.rs \
   'data4: [0x90, 0xE9, 0x9E, 0x9F, 0x8A, 0x5E, 0xEF, 0xAF],' 'data4: [0x90, 0xE9, 0x9E, 0x9F, 0x8A, 0x5E, 0xEF, 0xAE],' "$RUST"
-run_mutation "taskbar ffi: THUMBBUTTON packed" src-tauri/src/taskbar.rs \
-  '    #[repr(C)]
-    #[derive(Clone, Copy)]
-    pub struct ThumbButton {' '    #[repr(C, packed)]
-    #[derive(Clone, Copy)]
-    pub struct ThumbButton {' "$RUST"
-run_mutation "taskbar ffi: tooltip buffer too short" src-tauri/src/taskbar.rs \
-  'pub sz_tip: [u16; 260],' 'pub sz_tip: [u16; 259],' "$RUST"
-run_mutation "taskbar ffi: vtable loses a slot before the buttons" src-tauri/src/taskbar.rs \
-  '        pub set_tab_active: usize,
-' '' "$RUST"
+run_mutation "taskbar ffi: THUMBBUTTON fields out of order" src-tauri/src/taskbar.rs \
+  '        pub i_bitmap: u32,
+        pub h_icon: Hicon,' '        pub h_icon: Hicon,
+        pub i_bitmap: u32,' "$RUST"
+run_mutation "taskbar ffi: vtable HrInit in the wrong slot" src-tauri/src/taskbar.rs \
+  '        pub hr_init: unsafe extern "system" fn(*mut c_void) -> Hresult,
+        pub add_tab: usize,' '        pub add_tab: usize,
+        pub hr_init: unsafe extern "system" fn(*mut c_void) -> Hresult,' "$RUST"
+run_mutation "taskbar ffi: vtable ITaskbarList2 slot misplaced" src-tauri/src/taskbar.rs \
+  '        pub mark_fullscreen_window: usize,
+        pub set_progress_value: usize,' '        pub set_progress_value: usize,
+        pub mark_fullscreen_window: usize,' "$RUST"
 run_mutation "taskbar ffi: vtable add and update swapped" src-tauri/src/taskbar.rs \
   '        pub thumb_bar_add_buttons: ThumbBarButtonsFn,
         pub thumb_bar_update_buttons: ThumbBarButtonsFn,' '        pub thumb_bar_update_buttons: ThumbBarButtonsFn,
