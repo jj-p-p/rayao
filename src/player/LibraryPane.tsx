@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import { Icon } from "../components/Icon.tsx";
-import { albumDuration, filterAlbums, formatTime, groupByArtist, sortTracks } from "./library.ts";
+import { albumDuration, contextMenuPoint, coverSrc, filterAlbums, formatTime, groupByArtist, sortTracks } from "./library.ts";
 import type { Album, LibraryIndex, LibraryProgress, Track } from "./types.ts";
 
 interface Props {
@@ -18,6 +18,8 @@ interface Props {
   onQueueAlbum: (album: Album) => void;
   onPlayTrack: (album: Album, track: Track) => void;
   onSelectAlbum: (album: Album | null) => void;
+  /** Right click, menu key or Shift+F10 on an album row. */
+  onAlbumContextMenu?: (album: Album, at: { x: number; y: number }) => void;
 }
 
 export function LibraryPane(props: Props) {
@@ -87,9 +89,17 @@ export function LibraryPane(props: Props) {
           <section key={g.artist}>
             <h4>{g.artist}</h4>
             {g.albums.map((a) => (
-              <div key={a.id} className={"album-row" + (a.id === selectedAlbumId ? " selected" : "")}>
+              <div
+                key={a.id}
+                className={"album-row" + (a.id === selectedAlbumId ? " selected" : "")}
+                onContextMenu={(e) => {
+                  if (!props.onAlbumContextMenu) return;
+                  e.preventDefault();
+                  props.onAlbumContextMenu(a, contextMenuPoint(e.clientX, e.clientY, e.currentTarget.getBoundingClientRect()));
+                }}
+              >
                 <button className="album-main" onClick={() => props.onSelectAlbum(a.id === selectedAlbumId ? null : a)} aria-expanded={a.id === selectedAlbumId}>
-                  {a.coverPath ? <img className="thumb" src={convertFileSrc(a.coverPath)} alt="" /> : <span className="thumb placeholder"><Icon name="disc" size={16} /></span>}
+                  {a.coverPath ? <img className="thumb" src={coverSrc(a, convertFileSrc, index?.scannedAt) ?? undefined} alt="" /> : <span className="thumb placeholder"><Icon name="disc" size={16} /></span>}
                   <span className="grow">
                     <span className="title">{a.title}</span>
                     <span className="small dim">

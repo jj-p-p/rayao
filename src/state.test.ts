@@ -160,6 +160,97 @@ test("various-artists en falso iguala los artistas de pista al del álbum", () =
   eq(s.meta!.tracks.map((t) => t.artist), ["Various", "Various", "Various"]);
 });
 
+const blankRelease = {
+  source: "blank",
+  artist: "Artista desconocido",
+  album: "Álbum desconocido",
+  year: "",
+  genre: "",
+  tracks: [
+    { title: "Track 01", artist: "Artista desconocido" },
+    { title: "Track 02", artist: "Artista desconocido" },
+    { title: "Track 03", artist: "Artista desconocido" },
+  ],
+};
+
+const mbRelease = {
+  source: "musicbrainz",
+  id: "8f4991ca-76e7-480e-ae01-13fc13974b40",
+  artist: "Os Mutantes",
+  album: "Everything Is Possible!",
+  year: "1999",
+  genre: "",
+  coverUrl: "https://coverartarchive.org/release/8f4991ca-76e7-480e-ae01-13fc13974b40/front-1200",
+  tracks: [
+    { title: "Uno", artist: "Os Mutantes" },
+    { title: "Dos", artist: "Os Mutantes" },
+    { title: "Tres", artist: "Invitado" },
+  ],
+};
+
+function blankState(): State {
+  let s = reducer(initialState, { type: "scan-start" });
+  s = reducer(s, { type: "lookup", lookup: { ...lookupSample, releases: [blankRelease] } });
+  return s;
+}
+
+test("add-releases agrega y selecciona si la edición actual es la en blanco", () => {
+  const s = reducer(blankState(), { type: "add-releases", releases: [mbRelease] });
+  eq(s.lookup!.releases.length, 2);
+  eq(s.releaseIndex, 1);
+  eq(s.meta!.album, "Everything Is Possible!");
+  eq(s.meta!.coverUrl, mbRelease.coverUrl);
+  assert(s.meta !== mbRelease, "debe ser una copia");
+  eq(s.variousArtists, true, "recalcula varios artistas");
+  // El menú sigue pudiendo volver a la edición en blanco.
+  eq(reducer(s, { type: "select-release", index: 0 }).meta!.source, "blank");
+});
+
+test("add-releases no reemplaza una edición real: solo la suma a la lista", () => {
+  const before = readyState();
+  const s = reducer(before, { type: "add-releases", releases: [mbRelease] });
+  eq(s.lookup!.releases.length, 3);
+  eq(s.releaseIndex, 0);
+  eq(s.meta!.album, "First Impressions of Earth");
+  eq(before.lookup!.releases.length, 2, "no muta el estado anterior");
+  eq(s.variousArtists, false);
+});
+
+test("add-releases respeta títulos escritos a mano en la edición en blanco", () => {
+  let s = reducer(blankState(), { type: "edit-track", index: 0, patch: { title: "Mi título" } });
+  s = reducer(s, { type: "add-releases", releases: [mbRelease] });
+  eq(s.lookup!.releases.length, 2);
+  eq(s.releaseIndex, 0);
+  eq(s.meta!.tracks[0].title, "Mi título");
+  // Escribir solo artista o álbum no bloquea: es lo que se busca.
+  let t = reducer(blankState(), { type: "edit-meta", patch: { artist: "Os Mutantes" } });
+  t = reducer(t, { type: "add-releases", releases: [mbRelease] });
+  eq(t.releaseIndex, 1);
+});
+
+test("add-releases no duplica: mismo identificador, misma edición", () => {
+  let s = reducer(blankState(), { type: "add-releases", releases: [mbRelease, mbRelease] });
+  eq(s.lookup!.releases.length, 2);
+  const again = reducer(s, { type: "add-releases", releases: [mbRelease] });
+  assert(again === s, "sin novedades no cambia nada");
+  s = reducer(s, { type: "add-releases", releases: [{ ...mbRelease, id: "otro" }] });
+  eq(s.lookup!.releases.length, 3);
+  eq(s.releaseIndex, 1, "ya no está en la en blanco: no salta");
+  // Sin id se distinguen por artista y álbum.
+  const noId = { ...mbRelease, id: undefined };
+  const u = reducer(blankState(), { type: "add-releases", releases: [noId, noId, { ...noId, album: "Otro" }] });
+  eq(u.lookup!.releases.length, 3);
+  eq(reducer(u, { type: "select-release", index: 0 }).meta!.source, "blank");
+});
+
+test("add-releases no hace nada sin disco ni durante un ripeo", () => {
+  eq(reducer(initialState, { type: "add-releases", releases: [mbRelease] }).lookup, null);
+  const ripping = reducer(blankState(), { type: "rip-start", at: 0, testAndCopy: false });
+  const s = reducer(ripping, { type: "add-releases", releases: [mbRelease] });
+  assert(s === ripping);
+  eq(s.meta!.source, "blank");
+});
+
 test("rip-start limpia el progreso y fija la fase", () => {
   let s = readyState();
   s = reducer(s, { type: "rip-start", at: 1000, testAndCopy: false });
