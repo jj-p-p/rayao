@@ -36,8 +36,7 @@
   "bundle": {
     "active": true,
     "targets": [
-      "nsis",
-      "msi"
+      "nsis"
     ],
     "icon": [
       "icons/32x32.png",
@@ -60,12 +59,6 @@
         ],
         "displayLanguageSelector": false,
         "startMenuFolder": "Rayao"
-      },
-      "wix": {
-        "language": "es-ES",
-        "bannerPath": "../branding/installer/wix-banner.bmp",
-        "dialogImagePath": "../branding/installer/wix-dialog.bmp",
-        "upgradeCode": "DFAE2FFE-D06B-5165-813E-AB00AEA95CC0"
       }
     },
     "publisher": "JP",

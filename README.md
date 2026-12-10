@@ -70,7 +70,7 @@ pnpm install          # UI dependencies (policy in pnpm-workspace.yaml)
 pnpm engine           # builds the patched SCSI ripper and the C# engine into engine/bin/Release
 pnpm engine:selftest  # engine self-tests (no drive needed)
 pnpm tauri dev        # UI + shell in development mode
-pnpm tauri build      # NSIS (.exe) and MSI (.msi) installers in src-tauri/target/release/bundle
+pnpm tauri build      # per-user NSIS setup (.exe) in src-tauri/target/release/bundle/nsis
 ```
 
 Other scripts in `package.json`: `pnpm dev` (Vite dev server on port 1430, without the

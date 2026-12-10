@@ -1,6 +1,7 @@
 # ADR-0010: NSIS and MSI installers with their own identity
 
-Status: accepted, 2026-09-30.
+Status: accepted, 2026-09-30. Amended 2026-12-10: only the per-user NSIS installer is shipped;
+the MSI target and its `wix` configuration were removed (the MSI notes below are historical).
 
 ## Context
 
