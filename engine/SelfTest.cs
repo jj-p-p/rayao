@@ -38,7 +38,7 @@ namespace Rayao.Engine
                 });
 
             Check("EscapeTemplate deja rutas simples intactas",
-                () => Commands.EscapeTemplate(@"C:\Users\kakas\Music\") == @"C:\Users\kakas\Music");
+                () => Commands.EscapeTemplate(@"C:\Users\usuario\Music\") == @"C:\Users\usuario\Music");
 
             Check("EscapeTemplate entrecomilla rutas con corchetes",
                 () => Commands.EscapeTemplate(@"D:\Musica [FLAC]") == @"'D:\Musica [FLAC]'");
@@ -576,6 +576,17 @@ namespace Rayao.Engine
             Check("N-03: las consultas reales de CUETools.AccurateRip.dll pasan por el creador https (sin internet)",
                 () => WithAlbum((cue, dir, pcm) =>
                 {
+                    // The DLL keeps DriveOffsets.bin in %APPDATA%\CUE Tools\AccurateRipCache and skips the request
+                    // while it is fresh. The user's cache is set aside for the test (so the offsets request is
+                    // always made and observed) and put back afterwards, untouched.
+                    string cache = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "CUE Tools", "AccurateRipCache", "DriveOffsets.bin");
+                    string parked = cache + ".rayao-selftest";
+                    bool hadCache = File.Exists(cache);
+                    if (hadCache)
+                    {
+                        if (File.Exists(parked)) File.Delete(parked);
+                        File.Move(cache, parked);
+                    }
                     using (var srv = new FakeServer((ctx, s) => { ctx.Response.StatusCode = 404; }))
                     {
                         lock (NetSecurity.Upgraded) NetSecurity.Upgraded.Clear();
@@ -587,10 +598,7 @@ namespace Rayao.Engine
                             CUETools.AccurateRip.AccurateRipVerify.FindDriveReadOffset("ASUS - DRW-24D5MT", out offset);
                             int afterOffsets;
                             lock (NetSecurity.Upgraded) afterOffsets = NetSecurity.Upgraded.Count;
-                            // The DLL keeps DriveOffsets.bin in %APPDATA%\CUE Tools\AccurateRipCache and skips the request while it is fresh: the offsets path is only observable on a machine without that cache.
-                            string cache = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "CUE Tools", "AccurateRipCache", "DriveOffsets.bin");
-                            bool offsetsObservable = !File.Exists(cache);
-                            if (offsetsObservable && afterOffsets < 1) return Fail("FindDriveReadOffset no pasó por el creador");
+                            if (afterOffsets < 1) return Fail("FindDriveReadOffset no pasó por el creador");
 
                             var check = Commands.CheckAccurateRip(cue);
                             Uri[] seen;
@@ -599,10 +607,17 @@ namespace Rayao.Engine
                             if (srv.Requests < seen.Length) return Fail("la respuesta no vino del servidor local");
                             foreach (var u in seen)
                                 if (u.Scheme != "https" || u.Host != "www.accuraterip.com" || u.Port != 443) return Fail("no se mejoró a https: " + u);
-                            return (!offsetsObservable || seen.Any(u => u.AbsolutePath.EndsWith("DriveOffsets.bin"))) && seen.Any(u => u.AbsolutePath.Contains("dBAR-"))
+                            return seen.Any(u => u.AbsolutePath.EndsWith("DriveOffsets.bin")) && seen.Any(u => u.AbsolutePath.Contains("dBAR-"))
                                 && check.state == ArState.NoEntry ? true : Fail("estado " + check.state + ": " + string.Join(" ", seen.Select(u => u.AbsolutePath)));
                         }
-                        finally { NetSecurity.TestRequestFactory = null; }
+                        finally
+                        {
+                            NetSecurity.TestRequestFactory = null;
+                            // Whatever the test left there (the stub answers 404, so normally nothing) is not real
+                            // data: it goes, and the user's own cache comes back.
+                            if (File.Exists(cache)) File.Delete(cache);
+                            if (hadCache) File.Move(parked, cache);
+                        }
                     }
                 }));
 
