@@ -226,6 +226,7 @@ namespace Rayao.Engine
                     && Commands.ExtractPath("sin comillas") == "sin comillas");
 
             RunCueFileChecks();
+            RunCoverFetchChecks();
             RunSplitChecks();
 
             Console.Error.WriteLine("selftest: {0} ok, {1} fallidas", _passed, _failed);
@@ -379,6 +380,230 @@ namespace Rayao.Engine
                     catch (UnsafeCueFileException) { }
                     return Snapshot(root).SequenceEqual(before);
                 }));
+        }
+
+        // ------------------------------------------------------ cover fetch (F-04)
+
+        private sealed class FakeServer : IDisposable
+        {
+            private readonly System.Net.HttpListener _listener = new System.Net.HttpListener();
+            private readonly Thread _thread;
+            public readonly string Root;
+            public long BytesSent;
+            public int Requests;
+
+            public FakeServer(Action<System.Net.HttpListenerContext, FakeServer> handler)
+            {
+                var probe = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+                probe.Start();
+                int port = ((System.Net.IPEndPoint)probe.LocalEndpoint).Port;
+                probe.Stop();
+                Root = "http://127.0.0.1:" + port + "/";
+                _listener.Prefixes.Add(Root);
+                _listener.Start();
+                _thread = new Thread(() =>
+                {
+                    while (_listener.IsListening)
+                    {
+                        System.Net.HttpListenerContext ctx;
+                        try { ctx = _listener.GetContext(); } catch { return; }
+                        Interlocked.Increment(ref Requests);
+                        // One thread per request: a handler that never answers must not block the next.
+                        var worker = new Thread(() =>
+                        {
+                            try { handler(ctx, this); } catch { }
+                            try { ctx.Response.Close(); } catch { }
+                        }) { IsBackground = true };
+                        worker.Start();
+                    }
+                }) { IsBackground = true };
+                _thread.Start();
+            }
+
+            public void Dispose() { try { _listener.Close(); } catch { } }
+        }
+
+        /// <summary>Accepts only the fake server's loopback host: stands in for the allowlist.</summary>
+        private static Uri LoopbackOnly(string url)
+        {
+            var u = new Uri(url);
+            if (u.Host != "127.0.0.1") throw new FetchRefusedException("host fuera de la lista: " + u.Host);
+            return u;
+        }
+
+        private static readonly byte[] JpegBytes = { 0xFF, 0xD8, 0xFF, 0xE0, 0, 0x10, (byte)'J', (byte)'F', (byte)'I', (byte)'F', 0, 1, 2, 3 };
+        private static readonly byte[] WebpBytes = { (byte)'R', (byte)'I', (byte)'F', (byte)'F', 8, 0, 0, 0, (byte)'W', (byte)'E', (byte)'B', (byte)'P', (byte)'V', (byte)'P', (byte)'8', (byte)' ' };
+
+        private static bool Refused(Action action, out string message)
+        {
+            message = null;
+            try { action(); return false; }
+            catch (FetchRefusedException ex) { message = ex.Message; return true; }
+        }
+
+        private static void RunCoverFetchChecks()
+        {
+            Check("F-04: ValidateCoverUrl rechaza file:, link-local, IP literales, localhost, hosts ajenos y trucos de sufijo",
+                () =>
+                {
+                    var bad = new[]
+                    {
+                        @"file:///C:/Windows/win.ini", "file://server/share/x.jpg", "http://169.254.169.254/latest/meta-data/",
+                        "https://169.254.169.254/", "https://evil.example/x.jpg", "https://archive.org.evil.example/x.jpg",
+                        "https://evilarchive.org/x.jpg", "https://coverartarchive.org@evil.example/x.jpg", "https://evil.example/@archive.org",
+                        "https://127.0.0.1/x.jpg", "https://localhost/x.jpg", "https://[::1]/x.jpg", "https://10.0.0.5/x.jpg",
+                        "https://coverartarchive.org:8443/x.jpg", "https://user:pw@archive.org/x.jpg", "ftp://archive.org/x.jpg",
+                        "https://notarchive.org/x.jpg", "https://archive.org./x.jpg", "javascript:alert(1)", "//archive.org/x.jpg",
+                        "", "   ", "no es una url", "/relativa/x.jpg", "https://xn--archive.org.evil.example/",
+                    };
+                    foreach (var url in bad)
+                    {
+                        string why;
+                        if (!Refused(() => CoverFetch.ValidateCoverUrl(url), out why)) return Fail("aceptó " + url);
+                    }
+                    string none;
+                    return Refused(() => CoverFetch.ValidateCoverUrl(null), out none);
+                });
+
+            Check("F-04: ValidateCoverUrl acepta Cover Art Archive y archive.org y siempre devuelve https",
+                () =>
+                {
+                    var good = new Dictionary<string, string>
+                    {
+                        { "https://coverartarchive.org/release/8f4991ca-76e7-480e-ae01-13fc13974b40/front-1200", "https://coverartarchive.org/release/8f4991ca-76e7-480e-ae01-13fc13974b40/front-1200" },
+                        { "http://coverartarchive.org/release/x/front-500", "https://coverartarchive.org/release/x/front-500" },
+                        { "https://archive.org/download/mbid-x/mbid-x-1.jpg", "https://archive.org/download/mbid-x/mbid-x-1.jpg" },
+                        { "https://ia800000.us.archive.org/1/items/mbid-x/mbid-x-1_thumb250.jpg?cnt=0", "https://ia800000.us.archive.org/1/items/mbid-x/mbid-x-1_thumb250.jpg?cnt=0" },
+                        { "HTTPS://CoverArtArchive.org/a", "https://coverartarchive.org/a" },
+                    };
+                    foreach (var kv in good)
+                    {
+                        var u = CoverFetch.ValidateCoverUrl(kv.Key);
+                        if (u.AbsoluteUri != kv.Value) return Fail(kv.Key + " -> " + u.AbsoluteUri);
+                    }
+                    return true;
+                });
+
+            Check("F-04: LooksLikeImage solo admite JPEG, PNG y WebP por sus primeros bytes",
+                () => CoverFetch.LooksLikeImage(JpegBytes) && CoverFetch.LooksLikeImage(CoverBytes) && CoverFetch.LooksLikeImage(WebpBytes)
+                    && !CoverFetch.LooksLikeImage(System.Text.Encoding.ASCII.GetBytes("<html><body>hola</body></html>"))
+                    && !CoverFetch.LooksLikeImage(new byte[0]) && !CoverFetch.LooksLikeImage(null)
+                    && !CoverFetch.LooksLikeImage(new byte[] { (byte)'R', (byte)'I', (byte)'F', (byte)'F', 8, 0, 0, 0, (byte)'W', (byte)'A', (byte)'V', (byte)'E' })
+                    && !CoverFetch.LooksLikeImage(new byte[] { (byte)'G', (byte)'I', (byte)'F', (byte)'8', (byte)'9', (byte)'a' }));
+
+            Check("F-04: Fetch descarga una imagen valida y sigue una redireccion permitida",
+                () =>
+                {
+                    using (var srv = new FakeServer((ctx, s) =>
+                    {
+                        if (ctx.Request.Url.AbsolutePath == "/start") { ctx.Response.StatusCode = 302; ctx.Response.RedirectLocation = "/final.png"; return; }
+                        ctx.Response.ContentType = "image/png";
+                        ctx.Response.OutputStream.Write(CoverBytes, 0, CoverBytes.Length);
+                    }))
+                    {
+                        var got = CoverFetch.Fetch(srv.Root + "start", LoopbackOnly);
+                        return got.SequenceEqual(CoverBytes);
+                    }
+                });
+
+            Check("F-04: Fetch corta una respuesta de mas de 12 MiB sin Content-Length y no la entrega",
+                () =>
+                {
+                    using (var srv = new FakeServer((ctx, s) =>
+                    {
+                        ctx.Response.SendChunked = true;
+                        ctx.Response.ContentType = "image/png";
+                        var block = new byte[1024 * 1024];
+                        Array.Copy(CoverBytes, block, CoverBytes.Length);
+                        for (int i = 0; i < 40; i++)
+                        {
+                            ctx.Response.OutputStream.Write(block, 0, block.Length);
+                            Interlocked.Add(ref s.BytesSent, block.Length);
+                        }
+                    }))
+                    {
+                        string why;
+                        if (!Refused(() => CoverFetch.Fetch(srv.Root + "big.png", LoopbackOnly), out why)) return Fail("entregó la respuesta");
+                        return why.Contains("12");
+                    }
+                });
+
+            Check("F-04: Fetch rechaza antes de leer cuando Content-Length ya supera el limite",
+                () =>
+                {
+                    using (var srv = new FakeServer((ctx, s) =>
+                    {
+                        ctx.Response.ContentType = "image/png";
+                        ctx.Response.ContentLength64 = 64L * 1024 * 1024;
+                        ctx.Response.OutputStream.Write(CoverBytes, 0, CoverBytes.Length);
+                    }))
+                    {
+                        string why;
+                        return Refused(() => CoverFetch.Fetch(srv.Root + "big.png", LoopbackOnly), out why);
+                    }
+                });
+
+            Check("F-04: Fetch rechaza una redireccion a un host fuera de la lista sin pedirlo",
+                () =>
+                {
+                    using (var srv = new FakeServer((ctx, s) =>
+                    {
+                        ctx.Response.StatusCode = 302;
+                        ctx.Response.RedirectLocation = "http://169.254.169.254/latest/meta-data/";
+                    }))
+                    {
+                        string why;
+                        return Refused(() => CoverFetch.Fetch(srv.Root + "r", LoopbackOnly), out why) && why.Contains("169.254.169.254");
+                    }
+                });
+
+            Check("F-04: Fetch corta un bucle de redirecciones",
+                () =>
+                {
+                    using (var srv = new FakeServer((ctx, s) =>
+                    {
+                        ctx.Response.StatusCode = 302;
+                        ctx.Response.RedirectLocation = "/again" + s.Requests;
+                    }))
+                    {
+                        string why;
+                        return Refused(() => CoverFetch.Fetch(srv.Root + "loop", LoopbackOnly), out why) && srv.Requests <= 8;
+                    }
+                });
+
+            Check("F-04: Fetch rechaza un cuerpo que no es imagen aunque diga image/jpeg",
+                () =>
+                {
+                    using (var srv = new FakeServer((ctx, s) =>
+                    {
+                        ctx.Response.ContentType = "image/jpeg";
+                        var body = System.Text.Encoding.ASCII.GetBytes("<html>no soy una imagen</html>");
+                        ctx.Response.OutputStream.Write(body, 0, body.Length);
+                    }))
+                    {
+                        string why;
+                        return Refused(() => CoverFetch.Fetch(srv.Root + "x.jpg", LoopbackOnly), out why);
+                    }
+                });
+
+            Check("F-04: Fetch tiene plazo total: un servidor que gotea bytes no lo retiene",
+                () =>
+                {
+                    using (var srv = new FakeServer((ctx, s) =>
+                    {
+                        ctx.Response.SendChunked = true;
+                        ctx.Response.ContentType = "image/png";
+                        ctx.Response.OutputStream.Write(CoverBytes, 0, CoverBytes.Length);
+                        ctx.Response.OutputStream.Flush();
+                        for (int i = 0; i < 100; i++) { Thread.Sleep(100); ctx.Response.OutputStream.WriteByte(1); ctx.Response.OutputStream.Flush(); }
+                    }))
+                    {
+                        var clock = System.Diagnostics.Stopwatch.StartNew();
+                        string why;
+                        bool refused = Refused(() => CoverFetch.Fetch(srv.Root + "slow.png", LoopbackOnly, deadlineMs: 800), out why);
+                        return refused && clock.ElapsedMilliseconds < 5000;
+                    }
+                });
         }
 
         private static bool MakeJunction(string link, string target)

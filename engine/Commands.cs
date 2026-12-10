@@ -192,14 +192,8 @@ namespace Rayao.Engine
                     Out.Status("Descargando carátula...");
                     try
                     {
-                        using (var ms = new MemoryStream())
-                        {
-                            if (sheet.CTDB.FetchFile(req.meta.coverUrl, ms) && ms.Length > 0)
-                            {
-                                var blob = new TagLib.ByteVector(ms.ToArray());
-                                sheet.AlbumArt.Add(new TagLib.Picture(blob) { Type = TagLib.PictureType.FrontCover });
-                            }
-                        }
+                        var blob = new TagLib.ByteVector(CoverFetch.Fetch(req.meta.coverUrl));
+                        sheet.AlbumArt.Add(new TagLib.Picture(blob) { Type = TagLib.PictureType.FrontCover });
                     }
                     catch (Exception ex) { Out.Status("Sin carátula: " + ex.Message); }
                 }
