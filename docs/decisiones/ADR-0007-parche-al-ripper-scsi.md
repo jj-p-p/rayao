@@ -1,58 +1,58 @@
-# ADR-0007: parche al ripper SCSI de CUETools para tolerar errores duros de lectura
+# ADR-0007: patch to CUETools' SCSI ripper to tolerate hard read errors
 
-Estado: aceptada, 2026-09-29.
+Status: accepted, 2026-09-29.
 
-## Contexto
+## Context
 
-El primer ripeo del disco dañado (First Impressions of Earth, esquina saltada) llegó a la
-pista 11 de 14 y abortó con:
+The first rip of the damaged disc (First Impressions of Earth, chipped corner) reached
+track 11 of 14 and aborted with:
 
 ```
 CUETools.Ripper.SCSI.SCSIException: Error reading CD: medium error: UNRECOVERED READ ERROR
 ```
 
-En `CDDriveReader.FetchSectors` (CUETools 2.2.6) un bloque que el lector rechaza solo se
-reintenta sector a sector cuando el sentido SCSI es ASC 0x64 ("illegal mode for this
-track"); cualquier otro fallo, incluido el error de medio que produce un disco rayado o
-partido, lanza una excepción que sube por `CUESheet.Go()` y termina el ripeo completo.
-Es el caso de uso central de Rayao, así que no es aceptable.
+In `CDDriveReader.FetchSectors` (CUETools 2.2.6) a block that the reader rejects is retried
+sector by sector only when the SCSI sense is ASC 0x64 ("illegal mode for this track"); any
+other failure, including the medium error produced by a scratched or cracked disc, throws an
+exception that goes up through `CUESheet.Go()` and ends the whole rip. This is Rayao's
+central use case, so it is not acceptable.
 
-## Decisión
+## Decision
 
-Compilar nuestra propia build de `CUETools.Ripper.SCSI` a partir de las fuentes del tag
-`v2.2.6` (misma versión que los binarios vendorizados) con un parche mínimo, y reemplazar
-la DLL en `vendor/cuetools/plugins/`. Fuentes y parche en `vendor/cuetools-src/`:
+Compile our own build of `CUETools.Ripper.SCSI` from the sources of the `v2.2.6` tag (the
+same version as the vendored binaries) with a minimal patch, and replace the DLL in
+`vendor/cuetools/plugins/`. Sources and patch in `vendor/cuetools-src/`:
 
-- `CUETools.Ripper.SCSI/SCSIDrive.cs` (parcheado), `Resource1.*` y
-  `Rayao.Ripper.SCSI.csproj` (proyecto SDK que compila contra las DLL vendorizadas).
-- `rayao-ripper.patch`: diff unificado contra el original, para revisión y para rehacer
-  el parche sobre una versión futura.
+- `CUETools.Ripper.SCSI/SCSIDrive.cs` (patched), `Resource1.*` and
+  `Rayao.Ripper.SCSI.csproj` (SDK project that compiles against the vendored DLLs).
+- `rayao-ripper.patch`: unified diff against the original, for review and for redoing the
+  patch on a future version.
 
-Qué hace el parche:
+What the patch does:
 
-1. Cualquier bloque rechazado por el lector se relee sector a sector, no solo ante ASC 0x64.
-2. Un sector que el lector no puede entregar se marca como sospechoso (todos sus bytes con
-   indicador C2), en vez de lanzar. Las pasadas de corrección de CUETools lo reintentan
-   hasta el límite habitual y, si nunca se lee, queda en `FailedSectors` y el resultado lo
-   informa como sector fallido (y CTDB puede repararlo).
-3. Un sector que el lector rechazó dos veces (`HardFailLimit`) no se vuelve a pedir: los
-   reintentos internos del hardware ante un error de medio tardan segundos por sector, y
-   sin este límite un borde dañado podía costar horas. El bloque que lo contiene se lee
-   sector a sector saltando los conocidos.
+1. Any block rejected by the reader is re-read sector by sector, not only on ASC 0x64.
+2. A sector that the reader cannot deliver is marked as suspect (all its bytes with the C2
+   flag), instead of throwing. CUETools' correction passes retry it up to the usual limit
+   and, if it is never read, it ends up in `FailedSectors` and the result reports it as a
+   failed sector (and CTDB can repair it).
+3. A sector that the reader rejected twice (`HardFailLimit`) is not requested again: the
+   hardware's internal retries on a medium error take seconds per sector, and without this
+   limit a damaged edge could cost hours. The block that contains it is read sector by
+   sector skipping the known ones.
 
-## Alternativas descartadas
+## Discarded alternatives
 
-- Envolver `ICDRipper` desde fuera y saltar el bloque completo tras la excepción: pierde
-  hasta 2 400 sectores (32 s de audio) por cada sector malo, sin marcarlos.
-- Reimplementar el ripper en Rust: es el camino a largo plazo, no la respuesta a un disco
-  que hay que ripear esta semana.
+- Wrapping `ICDRipper` from the outside and skipping the whole block after the exception:
+  it loses up to 2,400 sectors (32 s of audio) for each bad sector, without marking them.
+- Reimplementing the ripper in Rust: it is the long-term path, not the answer to a disc that
+  has to be ripped this week.
 
-## Consecuencias
+## Consequences
 
-- Obligaciones GPL cumplidas: la fuente modificada y el parche viajan en el repositorio.
-- La build se hace con `pnpm engine` (compila primero el ripper y luego el motor). El
-  `RestorePackagesWithLockFile` deja constancia de que no se restaura ningún paquete.
-- Verificación: solo con hardware y un disco dañado (`docs/03-verificacion-manual.md`,
-  sección 7). Un ripeo de un disco sano no debe cambiar en nada.
-- Riesgo: si una versión futura de CUETools cambia `FetchSectors`, el parche debe
-  rehacerse a mano; el diff es de 107 líneas.
+- GPL obligations met: the modified source and the patch travel in the repository.
+- The build is done with `pnpm engine` (it compiles the ripper first and then the engine).
+  `RestorePackagesWithLockFile` records that no package is restored.
+- Verification: only with hardware and a damaged disc (`docs/03-verificacion-manual.md`,
+  section 7). A rip of a healthy disc must not change at all.
+- Risk: if a future CUETools version changes `FetchSectors`, the patch must be redone by
+  hand; the diff is 107 lines.

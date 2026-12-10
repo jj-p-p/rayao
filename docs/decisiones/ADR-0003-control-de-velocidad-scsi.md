@@ -1,42 +1,41 @@
-# ADR-0003: control de velocidad de lectura por SCSI
+# ADR-0003: SCSI read speed control
 
-Estado: aceptada. Fecha: 2026-09-28.
+Status: accepted. Date: 2026-09-28.
 
-## Contexto
+## Context
 
-Un CD con una grieta o una esquina saltada puede fragmentarse dentro de la lectora
-al girar a la velocidad máxima (40x o más). Eso destruye el disco y con frecuencia la
-unidad. Un disco muy rayado también lee mejor despacio, porque la corrección de
-errores del hardware tiene más margen.
+A CD with a crack or a chipped corner can shatter inside the drive when spinning at the
+maximum speed (40x or more). That destroys the disc and often the drive. A heavily
+scratched disc also reads better slowly, because the hardware's error correction has more
+margin.
 
-El ripper SCSI de CUETools tiene la llamada `SetCdSpeed` comentada en su código: no
-limita la velocidad, y la aplicación gráfica CUERipper tampoco lo expone.
+CUETools' SCSI ripper has the `SetCdSpeed` call commented out in its code: it does not limit
+the speed, and the CUERipper graphical application does not expose it either.
 
-## Decisión
+## Decision
 
-Rayao envía el comando MMC SET CD SPEED (0xBB) por su cuenta, usando la librería
-`Bwg.Scsi` que viene con CUETools, **antes** de que el ripper abra la unidad. La
-velocidad se expresa en KB/s (1x = 176 KB/s). El valor por defecto es **8x**; la
-interfaz ofrece 4x, 8x, 16x, 24x y máximo.
+Rayao sends the MMC command SET CD SPEED (0xBB) on its own, using the `Bwg.Scsi` library that
+ships with CUETools, **before** the ripper opens the drive. The speed is expressed in KB/s
+(1x = 176 KB/s). The default value is **8x**; the interface offers 4x, 8x, 16x, 24x and
+maximum.
 
-El ajuste persiste en la unidad hasta que se cambia el disco o se reinicia la
-lectora; como el ripper de CUETools no lo modifica, se mantiene durante todo el
-ripeo.
+The setting persists in the drive until the disc is changed or the drive is restarted; since
+CUETools' ripper does not modify it, it holds for the whole rip.
 
-## Razones
+## Reasons
 
-- Es el único punto de control real sobre el riesgo físico; no se puede delegar al
-  usuario apretar un botón a tiempo.
-- El comando es estándar MMC y lo entienden todas las lectoras de las últimas dos
-  décadas. Si una unidad lo rechaza, el evento `speed` lo informa y el ripeo sigue.
-- Con 8x un CD completo tarda alrededor de diez minutos en modo seguro, un costo
-  aceptable frente a perder el disco.
+- It is the only real control point over the physical risk; it cannot be delegated to the
+  user pressing a button in time.
+- The command is standard MMC and every drive of the last two decades understands it. If a
+  drive rejects it, the `speed` event reports it and the rip continues.
+- At 8x a full CD takes around ten minutes in secure mode, an acceptable cost compared with
+  losing the disc.
 
-## Consecuencias
+## Consequences
 
-- El ripeo es más lento que en otras aplicaciones por defecto; la interfaz explica por
-  qué y permite subirlo.
-- Algunas lectoras ignoran la velocidad pedida en CLV y aplican la más cercana que
-  soportan. El evento `read.speed` muestra la velocidad efectiva.
-- La llamada abre y cierra la unidad una vez extra antes del ripeo; el costo es
-  inferior a un segundo.
+- Ripping is slower than in other applications by default; the interface explains why and
+  allows raising it.
+- Some drives ignore the requested speed in CLV and apply the closest one they support. The
+  `read.speed` event shows the effective speed.
+- The call opens and closes the drive one extra time before ripping; the cost is under one
+  second.

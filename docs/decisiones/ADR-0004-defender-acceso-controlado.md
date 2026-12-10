@@ -1,50 +1,49 @@
-# ADR-0004: bloqueo de Defender por acceso controlado a carpetas
+# ADR-0004: Defender block due to controlled folder access
 
-Estado: aceptada. Fecha: 2026-09-28.
+Status: accepted. Date: 2026-09-28.
 
-## Contexto
+## Context
 
-Con el "Acceso controlado a carpetas" de Microsoft Defender activo (protección
-contra ransomware), tanto `RayaoEngine.exe` como el `CUETools.Ripper.Console.exe`
-original fallan al abrir la lectora con `Error querying drive: IoctlFailed`. Esa
-función bloquea a las aplicaciones no confiables el acceso directo a dispositivos de
-disco por IOCTL, que es exactamente lo que necesita el ripeo SCSI. Windows muestra un
-aviso: "Se bloquearon los cambios no autorizados".
+With Microsoft Defender's "Controlled folder access" (ransomware protection) active, both
+`RayaoEngine.exe` and the original `CUETools.Ripper.Console.exe` fail to open the drive with
+`Error querying drive: IoctlFailed`. That feature blocks untrusted applications from direct
+access to disk devices through IOCTL, which is exactly what SCSI ripping needs. Windows
+shows a notice: "Se bloquearon los cambios no autorizados" (Unauthorized changes were
+blocked).
 
-Durante el desarrollo, Claude Code rechazó ejecutar el comando que autoriza el
-ejecutable, por tratarse de un debilitamiento de seguridad. Ese rechazo es correcto:
-la aplicación no debe alterar la configuración de seguridad del sistema por su
-cuenta.
+During development, Claude Code refused to run the command that authorizes the executable,
+because it is a weakening of security. That refusal is correct: the application must not
+alter the system's security configuration on its own.
 
-## Opciones
+## Options
 
-1. **Guiar al usuario.** Detectar el síntoma y mostrar el comando exacto para que lo
-   ejecute en una PowerShell con permisos de administrador:
+1. **Guide the user.** Detect the symptom and show the exact command for them to run in a
+   PowerShell with administrator permissions:
 
    ```powershell
-   Add-MpPreference -ControlledFolderAccessAllowedApplications "C:\ruta\a\RayaoEngine.exe"
+   Add-MpPreference -ControlledFolderAccessAllowedApplications "C:\path\to\RayaoEngine.exe"
    ```
 
-2. **Que el instalador lo haga**, con una casilla opcional, texto explicativo y
-   consentimiento explícito, aprovechando que NSIS ya corre con elevación.
-3. **Pedir elevación desde la app** en el primer arranque. Descartada: una app de
-   ripeo no debe pedir permisos de administrador.
+2. **Have the installer do it**, with an optional checkbox, explanatory text and explicit
+   consent, taking advantage of the fact that NSIS already runs elevated.
+3. **Request elevation from the app** on first start. Discarded: a ripping app must not ask
+   for administrator permissions.
 
-## Decisión
+## Decision
 
-- **Primer arranque con diagnóstico.** Rayao ejecuta `drives`; si el motor responde
-  `IoctlFailed`, muestra una pantalla que explica el bloqueo, ofrece copiar el comando
-  con la ruta real del motor y un botón para reintentar.
-- **El instalador solo lo ofrece.** Paso opcional, desmarcado por defecto, que
-  explica qué hace y por qué. Sin la casilla, no toca Defender.
-- La app nunca desactiva el acceso controlado a carpetas; solo autoriza su propio
-  ejecutable, y solo con la acción del usuario.
+- **First start with diagnosis.** Rayao runs `drives`; if the engine answers `IoctlFailed`,
+  it shows a screen that explains the block, offers to copy the command with the engine's
+  real path and a button to retry.
+- **The installer only offers it.** An optional step, unchecked by default, that explains
+  what it does and why. Without the checkbox, it does not touch Defender.
+- The app never disables controlled folder access; it only authorizes its own executable,
+  and only with the user's action.
 
-## Consecuencias
+## Consequences
 
-- Un usuario con Defender en configuración por defecto (acceso controlado apagado)
-  no ve nada de esto.
-- Cada actualización que cambie la ruta del motor exige repetir la autorización; por
-  eso el motor se instala en una ruta estable dentro de `resources/engine`.
-- La ruta mostrada en la guía debe ser la ruta real del ejecutable en ese equipo
-  (`engine_info.engine_path`), nunca una fija.
+- A user with Defender in its default configuration (controlled access off) sees none of
+  this.
+- Every update that changes the engine's path requires repeating the authorization; that is
+  why the engine is installed in a stable path inside `resources/engine`.
+- The path shown in the guide must be the real path of the executable on that machine
+  (`engine_info.engine_path`), never a fixed one.
