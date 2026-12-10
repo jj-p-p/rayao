@@ -1,10 +1,10 @@
-# Identidad de Rayao
+# Rayao identity
 
-- `rayao-icon.svg`: fuente única del ícono (disco con una raya que se "cura"). Mismo concepto
-  que el logotipo de la interfaz (`Logo` en `src/components/Icon.tsx`).
-- `build-installer-art.ps1`: genera las imágenes de los instaladores en `installer/`.
+- `rayao-icon.svg`: single source of the icon (a disc with a scratch that "heals"). Same
+  concept as the interface's logo (`Logo` in `src/components/Icon.tsx`).
+- `build-installer-art.ps1`: generates the installer images in `installer/`.
 
-Regenerar todo después de cambiar el SVG:
+Regenerate everything after changing the SVG:
 
 ```powershell
 pnpm tauri icon branding/rayao-icon.svg
@@ -12,6 +12,6 @@ Remove-Item -Recurse src-tauri/icons/android, src-tauri/icons/ios
 powershell -NoProfile -ExecutionPolicy Bypass -File branding/build-installer-art.ps1
 ```
 
-Colores: fondo `#2a211c` a `#110d0b`, borde del disco `#fbf5f0` a `#a99d94`, raya `#ff7a45` a
-`#ff4d2e` (acento de la app `#ff5c35`). Decisión completa en
+Colors: background `#2a211c` to `#110d0b`, disc border `#fbf5f0` to `#a99d94`, scratch
+`#ff7a45` to `#ff4d2e` (app accent `#ff5c35`). Full decision in
 `docs/decisiones/ADR-0010-instaladores-e-identidad.md`.
