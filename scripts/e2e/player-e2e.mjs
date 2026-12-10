@@ -145,6 +145,21 @@ class Cdp {
     if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text);
     return r.result.value;
   }
+  // Runs `fn` in the page with `args` passed as values over the protocol: no code is assembled
+  // from strings, so no value can become code.
+  async call(fn, ...args) {
+    const global = await this.send("Runtime.evaluate", { expression: "globalThis" });
+    const r = await this.send("Runtime.callFunctionOn", {
+      functionDeclaration: fn.toString(),
+      objectId: global.result.objectId,
+      arguments: args.map((value) => ({ value })),
+      awaitPromise: true,
+      returnByValue: true,
+    });
+    await this.send("Runtime.releaseObject", { objectId: global.result.objectId });
+    if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text);
+    return r.result.value;
+  }
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -237,7 +252,10 @@ async function main() {
     const geometry = () => cdp.ev(WINDOWS);
     const saved = () => cdp.ev(`JSON.parse(localStorage.getItem("layout"))`);
     const storeWindows = () => cdp.ev(`(async () => { const g = (${HOST}).getStore().getState().windows.genWindows; const out = {}; for (const k of Object.keys(g)) out[k] = { open: g[k].open, shade: g[k].shade, size: g[k].size, position: g[k].position }; return out; })()`);
-    const dispatch = (action) => cdp.ev(`(async () => { (${HOST}).getStore().dispatch(${JSON.stringify(action)}); })()`);
+    const dispatch = (action) =>
+      cdp.call(async (action) => {
+        (await import("/src/player/webampHost.ts")).webampHost.getStore().dispatch(action);
+      }, action);
     const drag = async (from, to) => {
       await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: from.x, y: from.y });
       await cdp.send("Input.dispatchMouseEvent", { type: "mousePressed", x: from.x, y: from.y, button: "left", clickCount: 1 });
@@ -254,7 +272,11 @@ async function main() {
       await cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", clickCount: 1 });
       await sleep(100);
     };
-    const center = (selector) => cdp.ev(`(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+    const center = (selector) =>
+      cdp.call((selector) => {
+        const r = document.querySelector(selector).getBoundingClientRect();
+        return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+      }, selector);
     const openTools = async () => {
       const c = await center(`button[aria-haspopup="menu"]`);
       await clickAt(c.x, c.y);
@@ -262,7 +284,11 @@ async function main() {
     };
     const pickTool = async (label) => {
       await openTools();
-      const pos = await cdp.ev(`(() => { const b = [...document.querySelectorAll(".menu-item")].find((x) => x.textContent.trim().startsWith(${JSON.stringify(label)})); const r = b.getBoundingClientRect(); return { x: r.left + 20, y: r.top + r.height / 2 }; })()`);
+      const pos = await cdp.call((label) => {
+        const b = [...document.querySelectorAll(".menu-item")].find((x) => x.textContent.trim().startsWith(label));
+        const r = b.getBoundingClientRect();
+        return { x: r.left + 20, y: r.top + r.height / 2 };
+      }, label);
       await clickAt(pos.x, pos.y);
       await sleep(150);
     };
@@ -627,7 +653,13 @@ async function main() {
 
     // ---------------------------------------------------------- right click on an album
     await cdp.ev(`document.querySelector(".library-list").scrollTop = 0`);
-    const rowOf = (title) => cdp.ev(`(() => { const row = [...document.querySelectorAll(".album-row")].find((r) => r.textContent.includes(${JSON.stringify(title)})); row.scrollIntoView({ block: "center" }); const r = row.getBoundingClientRect(); return { x: r.left + r.width / 3, y: r.top + r.height / 2 }; })()`);
+    const rowOf = (title) =>
+      cdp.call((title) => {
+        const row = [...document.querySelectorAll(".album-row")].find((r) => r.textContent.includes(title));
+        row.scrollIntoView({ block: "center" });
+        const r = row.getBoundingClientRect();
+        return { x: r.left + r.width / 3, y: r.top + r.height / 2 };
+      }, title);
     const rightClick = async (p) => {
       await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: p.x, y: p.y });
       await cdp.send("Input.dispatchMouseEvent", { type: "mousePressed", x: p.x, y: p.y, button: "right", clickCount: 1 });
@@ -635,12 +667,22 @@ async function main() {
       await sleep(150);
     };
     const pickMenu = async (label) => {
-      const pos = await cdp.ev(`(() => { const b = [...document.querySelectorAll(".menu-item")].find((x) => x.textContent.trim().startsWith(${JSON.stringify(label)})); const r = b.getBoundingClientRect(); return { x: r.left + 20, y: r.top + r.height / 2 }; })()`);
+      const pos = await cdp.call((label) => {
+        const b = [...document.querySelectorAll(".menu-item")].find((x) => x.textContent.trim().startsWith(label));
+        const r = b.getBoundingClientRect();
+        return { x: r.left + 20, y: r.top + r.height / 2 };
+      }, label);
       await clickAt(pos.x, pos.y);
       await sleep(250);
     };
     const clickButton = async (label) => {
-      const pos = await cdp.ev(`(() => { const b = [...document.querySelectorAll(".ae-dialog button")].find((x) => x.textContent.trim().startsWith(${JSON.stringify(label)})); if (!b) return null; b.scrollIntoView({ block: "center" }); const r = b.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+      const pos = await cdp.call((label) => {
+        const b = [...document.querySelectorAll(".ae-dialog button")].find((x) => x.textContent.trim().startsWith(label));
+        if (!b) return null;
+        b.scrollIntoView({ block: "center" });
+        const r = b.getBoundingClientRect();
+        return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+      }, label);
       if (!pos) throw new Error("No está el botón " + label);
       await clickAt(pos.x, pos.y);
       await sleep(250);
@@ -708,7 +750,7 @@ async function main() {
 
     // ---------------------------------------------------------- MusicBrainz on the rip screen
     const session = JSON.parse(await cdp.ev(`localStorage.getItem("settings") ?? "{}"`));
-    await cdp.ev(`localStorage.setItem("settings", ${JSON.stringify(JSON.stringify({ ...session, uiMode: "rip", outDir: "C:\\M" }))})`);
+    await cdp.call((value) => localStorage.setItem("settings", value), JSON.stringify({ ...session, uiMode: "rip", outDir: "C:\\M" }));
     await cdp.send("Page.navigate", { url: `http://localhost:${VITE_PORT}/` });
     await until("la pantalla del disco", () => cdp.ev(`document.querySelector(".disc-lookup button") !== null`));
     check("ripeo: ya no se ofrece la imagen única", !(await cdp.ev(`document.body.textContent.includes("Imagen única")`)));
@@ -723,7 +765,7 @@ async function main() {
     const mbUrl = await cdp.ev(`window.__mbUrls[0]`);
     check("ripeo: consulta por la tabla de contenidos, con el pregap de 150 sectores", mbUrl.includes("toc=1+14+") && mbUrl.includes("+150+"), mbUrl);
     check("ripeo: el disco desconocido toma el artista y los títulos", await cdp.ev(`[...document.querySelectorAll("input")].some((i) => i.value === "Os Mutantes") && [...document.querySelectorAll("input")].some((i) => i.value === "Tema 1")`));
-    await cdp.ev(`localStorage.setItem("settings", ${JSON.stringify(JSON.stringify({ ...session, uiMode: "listen" }))})`);
+    await cdp.call((value) => localStorage.setItem("settings", value), JSON.stringify({ ...session, uiMode: "listen" }));
 
     // ---------------------------------------------------------- errors
     const errors = await cdp.ev(`[...(window.__errors || []), ...(window.__log || [])]`);
