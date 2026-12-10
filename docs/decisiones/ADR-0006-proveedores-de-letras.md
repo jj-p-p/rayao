@@ -1,81 +1,79 @@
-# ADR-0006: proveedores de letras y privacidad
+# ADR-0006: lyrics providers and privacy
 
-Estado: aceptada, 2026-09-29, con Musixmatch fuera de la v1. El vetado confirmó que sus
-términos no comerciales exigen crédito enlazado "powered by Musixmatch" y la inclusión de un
-script o píxel de tracking de terceros con cada letra, incompatible con `script-src 'self'` y
-con el principio local primero; además el plan gratuito parece limitado al 30 % de cada letra
-y sin sincronizadas (no verificado). Orden vigente: letras incrustadas en el FLAC, luego LRCLIB
-(gratuito, abierto, entrega LRC sincronizado, cabecera `Lrclib-Client`, 300 ms entre llamadas,
-respetar `Retry-After`), caché local. Musixmatch solo podría entrar después, desactivado por
-defecto y con la clave del propio usuario, si él acepta esas condiciones.
+Status: accepted, 2026-09-29, with Musixmatch left out of v1. The vetting confirmed that its
+non-commercial terms require a linked "powered by Musixmatch" credit and the inclusion of a
+third-party tracking script or pixel with each lyric, incompatible with `script-src 'self'`
+and with the local-first principle; in addition, the free plan seems limited to 30 % of each
+lyric and without synchronized ones (not verified). Current order: lyrics embedded in the
+FLAC, then LRCLIB (free, open, delivers synchronized LRC, `Lrclib-Client` header, 300 ms
+between calls, respect `Retry-After`), local cache. Musixmatch could only come in later,
+disabled by default and with the user's own key, if they accept those conditions.
 
-## Contexto
+## Context
 
-El usuario pidió un "lector de letras potenciado con Musixmatch". Musixmatch tiene el
-catálogo más grande y letras sincronizadas, pero su API es comercial: el acceso
-depende de términos que pueden restringir el uso en aplicaciones de escritorio, exigir
-atribución o limitar el número de consultas. Además, Rayao es local primero: cualquier
-consulta a un servicio externo debe ser explícita, mínima y desactivable.
+The user asked for a "lyrics reader powered by Musixmatch" (translated from Spanish).
+Musixmatch has the largest catalog and synchronized lyrics, but its API is commercial:
+access depends on terms that may restrict use in desktop applications, require attribution
+or limit the number of queries. In addition, Rayao is local first: any query to an external
+service must be explicit, minimal and disableable.
 
-Fuentes posibles, de la más local a la menos:
+Possible sources, from the most local to the least:
 
-1. **Letras incrustadas** en los tags del FLAC (`LYRICS`, `UNSYNCEDLYRICS`, y `LRC`
-   sincronizado si existe). No sale nada del PC.
-2. **LRCLIB**: base de datos abierta de letras, con versiones sincronizadas en formato
-   LRC, API pública sin clave, pensada para reproductores locales.
-3. **Musixmatch**: API comercial con clave; catálogo amplio y sincronización.
+1. **Embedded lyrics** in the FLAC tags (`LYRICS`, `UNSYNCEDLYRICS`, and synchronized `LRC`
+   if it exists). Nothing leaves the PC.
+2. **LRCLIB**: an open lyrics database, with synchronized versions in LRC format, a public
+   API with no key, designed for local players.
+3. **Musixmatch**: commercial API with a key; wide catalog and synchronization.
 
-## Decisión propuesta
+## Proposed decision
 
-- Orden de resolución: incrustadas, luego LRCLIB, luego Musixmatch. La primera fuente
-  con resultado se usa; el usuario puede forzar otra desde el panel de letras.
-- LRCLIB viene **desactivado por defecto** y se activa con un interruptor que explica
-  qué datos se envían. Musixmatch viene desactivado, requiere la **API key del propio
-  usuario** y muestra el aviso de términos antes de activarse. Rayao no incluye ninguna
-  clave propia.
-- Datos que salen del PC por consulta: artista, título, álbum y duración en segundos.
-  Nunca la ruta del archivo, huellas de audio, identificadores del equipo ni del usuario.
-- Caché local: las letras obtenidas se guardan en `app_local_data/lyrics/<hash>.json`
-  con la fuente y la fecha, para no repetir consultas. Opcionalmente, si el usuario lo
-  activa, se escribe un `.lrc` junto al FLAC con el mismo nombre de la pista.
-- **Nunca se incrustan letras de terceros en el FLAC de forma automática.** Solo con
-  una acción explícita del usuario por pista o por álbum, y siempre dejando constancia
-  de la fuente en un tag (`LYRICS_SOURCE`).
-- Sin red o con el proveedor desactivado, el panel muestra solo las incrustadas o
-  "sin letras", sin errores ruidosos.
+- Resolution order: embedded, then LRCLIB, then Musixmatch. The first source with a result is
+  used; the user can force another one from the lyrics panel.
+- LRCLIB comes **disabled by default** and is enabled with a switch that explains what data
+  is sent. Musixmatch comes disabled, requires the **user's own API key** and shows the terms
+  notice before being enabled. Rayao includes no key of its own.
+- Data that leaves the PC per query: artist, title, album and duration in seconds. Never the
+  file path, audio fingerprints, or machine or user identifiers.
+- Local cache: the lyrics obtained are stored in `app_local_data/lyrics/<hash>.json` with the
+  source and the date, so as not to repeat queries. Optionally, if the user enables it, an
+  `.lrc` is written next to the FLAC with the same name as the track.
+- **Third-party lyrics are never embedded in the FLAC automatically.** Only with an explicit
+  user action per track or per album, and always recording the source in a tag
+  (`LYRICS_SOURCE`).
+- Without network or with the provider disabled, the panel shows only the embedded ones or
+  "sin letras" (no lyrics), with no noisy errors.
 
-## Términos de Musixmatch (pendiente)
+## Musixmatch terms (pending)
 
-Antes de implementar el proveedor se verifica en el vetado:
+Before implementing the provider, the vetting verifies:
 
-- Si la API permite uso no comercial en una aplicación de escritorio con clave
-  personal, y bajo qué plan.
-- Qué atribución exige (texto, enlace) y dónde debe mostrarse.
-- Límites de consultas por día y si las letras pueden almacenarse en caché local.
-- Si las letras completas están disponibles o solo un porcentaje (algunos planes
-  entregan letras truncadas).
+- Whether the API allows non-commercial use in a desktop application with a personal key,
+  and under which plan.
+- What attribution it requires (text, link) and where it must be shown.
+- Query limits per day and whether the lyrics may be stored in a local cache.
+- Whether full lyrics are available or only a percentage (some plans deliver truncated
+  lyrics).
 
-Si los términos no permiten el uso previsto, Musixmatch queda fuera de v1 y se
-documenta aquí; LRCLIB pasa a ser el único proveedor en línea.
+If the terms do not allow the intended use, Musixmatch stays out of v1 and it is documented
+here; LRCLIB becomes the only online provider.
 
-## Alternativas
+## Alternatives
 
-1. **Solo letras incrustadas.** Cero red, pero casi ningún FLAC ripeado las trae.
-2. **Scraping de sitios de letras.** Descartado: frágil, sin licencia, contrario a la
-   postura de seguridad.
-3. **Genius u otras API.** Sin letras sincronizadas o con términos igual de
-   restrictivos; se pueden evaluar después como proveedores adicionales con el mismo
-   contrato `LyricsProvider`.
+1. **Embedded lyrics only.** Zero network, but almost no ripped FLAC carries them.
+2. **Scraping lyrics sites.** Discarded: fragile, unlicensed, contrary to the security
+   posture.
+3. **Genius or other APIs.** No synchronized lyrics or with equally restrictive terms; they
+   can be evaluated later as additional providers with the same `LyricsProvider` contract.
 
-## Consecuencias
+## Consequences
 
-- El módulo Lyrics define un contrato único (`LyricsProvider { id, enabled,
-  needsKey, fetch(query) -> LyricsResult | null }`), así agregar o quitar un proveedor
-  no toca el resto.
-- El shell Rust hace las consultas HTTP (no el webview) para mantener el CSP cerrado
-  y poder registrar exactamente qué se envía.
-- Se agrega una pantalla de ajustes "Letras" con interruptores por proveedor, campo
-  de clave, opciones de caché y de escritura de `.lrc`.
+- The Lyrics module defines a single contract (`LyricsProvider { id, enabled,
+  needsKey, fetch(query) -> LyricsResult | null }`), so adding or removing a provider does
+  not touch the rest.
+- The Rust shell makes the HTTP queries (not the webview) to keep the CSP closed and to be
+  able to log exactly what is sent.
+- A "Letras" (Lyrics) settings screen is added with switches per provider, key field, and
+  cache and `.lrc` writing options.
 
-Referencias: `docs/04-reproductor.md`, ADR-0005, vetado pendiente en
+References: `docs/04-reproductor.md`, ADR-0005, vetting pending in
 `docs/seguridad/vetado-reproductor-2026-09-28.md`.

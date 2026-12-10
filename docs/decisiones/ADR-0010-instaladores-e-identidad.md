@@ -1,45 +1,46 @@
-# ADR-0010: instaladores NSIS y MSI con identidad propia
+# ADR-0010: NSIS and MSI installers with their own identity
 
-Estado: aceptada, 2026-09-30.
+Status: accepted, 2026-09-30.
 
-## Contexto
+## Context
 
-El usuario pidió que Rayao se distribuya en NSIS y en MSI, con instaladores personalizados y
-un logo propio en lugar del ícono por defecto de Tauri.
+The user asked for Rayao to be distributed as NSIS and MSI, with customized installers and a
+logo of its own instead of Tauri's default icon.
 
-## Decisión
+## Decision
 
-**Identidad.** El ícono (`branding/rayao-icon.svg`) retoma la marca que ya usa la interfaz
-(`Logo` en `src/components/Icon.tsx`): un disco cruzado por una raya que se "cura", trazo
-continuo que termina en puntos, en el acento naranja de la app (`#ff5c35`) sobre fondo oscuro.
-Todos los íconos se generan desde ese SVG con `pnpm tauri icon branding/rayao-icon.svg`, y las
-imágenes de los instaladores con `branding/build-installer-art.ps1` (System.Drawing, incluido
-en Windows: sin dependencias nuevas). Se descartan las carpetas `icons/android` e `icons/ios`
-que genera el comando, porque Rayao solo se distribuye para Windows.
+**Identity.** The icon (`branding/rayao-icon.svg`) takes up the brand that the interface
+already uses (`Logo` in `src/components/Icon.tsx`): a disc crossed by a scratch that "heals",
+a continuous stroke ending in dots, in the app's orange accent (`#ff5c35`) on a dark
+background. All the icons are generated from that SVG with
+`pnpm tauri icon branding/rayao-icon.svg`, and the installer images with
+`branding/build-installer-art.ps1` (System.Drawing, included in Windows: no new
+dependencies). The `icons/android` and `icons/ios` folders that the command generates are
+discarded, because Rayao is only distributed for Windows.
 
-**Instaladores** (`bundle` en `src-tauri/tauri.conf.json`):
+**Installers** (`bundle` in `src-tauri/tauri.conf.json`):
 
 | | NSIS (`.exe`) | MSI (`.msi`) |
 |---|---|---|
-| Ámbito | usuario actual, sin permisos de administrador | por máquina (Program Files), pide elevación |
-| Idioma | español | es-ES (3082) |
-| Imágenes | cabecera 150x57 y barra lateral 164x314 | banner 493x58 y fondo 493x312 |
-| Licencia | página con la GPL-3.0 (`LICENSE`) | diálogo de licencia de WiX con la misma |
+| Scope | current user, no administrator permissions | per machine (Program Files), asks for elevation |
+| Language | Spanish | es-ES (3082) |
+| Images | header 150x57 and sidebar 164x314 | banner 493x58 and background 493x312 |
+| License | page with the GPL-3.0 (`LICENSE`) | WiX license dialog with the same |
 
-El MSI lleva un `upgradeCode` fijo, `DFAE2FFE-D06B-5165-813E-AB00AEA95CC0` (UUID v5 derivado
-del identificador de la app). **No se cambia nunca**: es lo que permite que una versión nueva
-del MSI reemplace a la anterior en vez de instalarse al lado.
+The MSI carries a fixed `upgradeCode`, `DFAE2FFE-D06B-5165-813E-AB00AEA95CC0` (UUID v5
+derived from the app identifier). **It is never changed**: it is what lets a new version of
+the MSI replace the previous one instead of installing alongside it.
 
-**Herramientas.** El MSI lo produce WiX 3.14 y el NSIS, makensis; ambos los descarga y verifica
-por hash el propio bundler de Tauri en `%LOCALAPPDATA%\tauri` (ya estaban en caché por OptiToggle).
-No se añade nada al repositorio ni a las dependencias.
+**Tools.** The MSI is produced by WiX 3.14 and the NSIS by makensis; both are downloaded and
+hash-verified by Tauri's own bundler in `%LOCALAPPDATA%\tauri` (they were already cached
+because of OptiToggle). Nothing is added to the repository or to the dependencies.
 
-## Consecuencias
+## Consequences
 
-- `pnpm tauri build` genera los dos: `bundle/nsis/Rayao_<versión>_x64-setup.exe` y
-  `bundle/msi/Rayao_<versión>_x64_es-ES.msi`.
-- Con el MSI el motor queda en `C:\Program Files\Rayao\engine\RayaoEngine.exe`; si Defender
-  tiene activo el acceso controlado a carpetas, esa ruta es la que hay que autorizar (la
-  pantalla de bloqueo muestra la ruta real, ADR-0004).
-- Si el logo cambia: editar el SVG, `pnpm tauri icon branding/rayao-icon.svg`, borrar
-  `icons/android` e `icons/ios`, y ejecutar `branding/build-installer-art.ps1`.
+- `pnpm tauri build` generates both: `bundle/nsis/Rayao_<version>_x64-setup.exe` and
+  `bundle/msi/Rayao_<version>_x64_es-ES.msi`.
+- With the MSI the engine ends up in `C:\Program Files\Rayao\engine\RayaoEngine.exe`; if
+  Defender has controlled folder access active, that path is the one to authorize (the block
+  screen shows the real path, ADR-0004).
+- If the logo changes: edit the SVG, `pnpm tauri icon branding/rayao-icon.svg`, delete
+  `icons/android` and `icons/ios`, and run `branding/build-installer-art.ps1`.

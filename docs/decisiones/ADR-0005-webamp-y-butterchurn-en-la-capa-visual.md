@@ -1,100 +1,96 @@
-# ADR-0005: Webamp y Butterchurn en la capa visual del reproductor
+# ADR-0005: Webamp and Butterchurn in the player's visual layer
 
-Estado: aceptada con condiciones, 2026-09-29, tras el vetado en
-`docs/seguridad/vetado-reproductor-2026-09-28.md`. Condiciones: `webamp` fijado en 2.3.1
-exacto (provenance SLSA, cero dependencias de runtime, sin scripts de instalación), entrada
-`webamp/butterchurn` (Milkdrop y presets incluidos, unos 520 kB gzip) y nunca `webamp/lazy`
-ni el paquete `butterchurn` por separado (su tag `latest` es de 2019 y arrastra un advisory);
-Webamp reproduce el audio en la v1 (no se usa la API inestable `__customMediaClass`); una sola
-instancia montada con `renderInto` porque `dispose()` filtra memoria; CSP con
-`'wasm-unsafe-eval'` solo para Milkdrop. Se acepta el segundo React (19.1.0) aislado en el
-bundle.
+Status: accepted with conditions, 2026-09-29, after the vetting in
+`docs/seguridad/vetado-reproductor-2026-09-28.md`. Conditions: `webamp` pinned to exactly
+2.3.1 (SLSA provenance, zero runtime dependencies, no install scripts), entry
+`webamp/butterchurn` (Milkdrop and presets included, about 520 kB gzip) and never
+`webamp/lazy` nor the `butterchurn` package on its own (its `latest` tag dates from 2019 and
+drags in an advisory); Webamp plays the audio in v1 (the unstable `__customMediaClass` API is
+not used); a single instance mounted with `renderInto` because `dispose()` leaks memory; CSP
+with `'wasm-unsafe-eval'` only for Milkdrop. The second React (19.1.0) isolated in the bundle
+is accepted.
 
-## Contexto
+## Context
 
-El reproductor de Rayao (`docs/04-reproductor.md`) debe cargar skins clásicas de
-Winamp (`.wsz`) y mostrar visualizadores Milkdrop. Ambas cosas son proyectos enteros:
+Rayao's player (`docs/04-reproductor.md`) must load classic Winamp skins (`.wsz`) and show
+Milkdrop visualizers. Both are entire projects:
 
-- Una skin `.wsz` es un zip con decenas de bitmaps y archivos de texto que definen
-  regiones, cursores, colores de la playlist y del visualizador, y el comportamiento
-  de cada botón. Renderizarla fielmente exige reproducir el layout de Winamp 2 píxel
-  a píxel.
-- Milkdrop es un motor de presets con su propio lenguaje de expresiones, shaders y
-  ecuaciones por frame y por vértice. Existen miles de presets que dependen de esa
-  semántica exacta.
+- A `.wsz` skin is a zip with dozens of bitmaps and text files that define regions,
+  cursors, playlist and visualizer colors, and the behavior of each button. Rendering it
+  faithfully requires reproducing Winamp 2's layout pixel by pixel.
+- Milkdrop is a preset engine with its own expression language, shaders and per-frame and
+  per-vertex equations. There are thousands of presets that depend on that exact semantics.
 
-El lineamiento global es "replicar antes que depender", con una excepción prevista:
-cuando replicar sería reinventar algo enorme y crítico, se justifica una dependencia
-en una ADR. En MiniMnst ya se aplicó esa excepción a la capa visual (ADR-0004 de
-MiniMnst, ecosistema pmndrs): el lineamiento protege el núcleo, no la UI.
+The global guideline is "replicate before depending", with a foreseen exception: when
+replicating would mean reinventing something huge and critical, a dependency is justified in
+an ADR. In MiniMnst that exception was already applied to the visual layer (MiniMnst's
+ADR-0004, pmndrs ecosystem): the guideline protects the core, not the UI.
 
-Candidatas:
+Candidates:
 
-- **Webamp**: reimplementación de Winamp 2 en JavaScript. Carga skins `.wsz`
-  originales, expone playlist, ecualizador y una API para integrarla en una app.
-  Licencia MIT.
-- **Butterchurn**: implementación de Milkdrop 2 en WebGL, con un paquete de presets
-  aparte. Webamp la usa como visualizador. Licencia MIT.
+- **Webamp**: a reimplementation of Winamp 2 in JavaScript. It loads original `.wsz` skins,
+  exposes playlist, equalizer and an API to integrate it into an app. MIT license.
+- **Butterchurn**: an implementation of Milkdrop 2 in WebGL, with a separate preset package.
+  Webamp uses it as its visualizer. MIT license.
 
-## Decisión propuesta
+## Proposed decision
 
-Adoptar Webamp para la ventana con skin y Butterchurn para el visualizador, ambas
-solo en la capa de UI del webview, si y solo si pasan el vetado de dependencias.
+Adopt Webamp for the skinned window and Butterchurn for the visualizer, both only in the
+webview's UI layer, if and only if they pass the dependency vetting.
 
-Condiciones de integración, sean cuales sean los resultados del vetado:
+Integration conditions, whatever the vetting results are:
 
-- Las skins se cargan desde archivos que el usuario elige; Rayao no descarga skins
-  ni presets por su cuenta.
-- El audio lo controla el módulo Player de Rayao; Webamp recibe la fuente de audio y
-  los eventos, no al revés, para que la lógica de reproducción no dependa de la skin.
-- Butterchurn se alimenta de un `AnalyserNode` del `AudioContext` de Rayao.
-- Se fija la versión exacta en `package.json` (`save-exact`), bajo el cooldown de 7
-  días, con `allowBuilds` vacío.
+- Skins are loaded from files the user chooses; Rayao does not download skins or presets on
+  its own.
+- Audio is controlled by Rayao's Player module; Webamp receives the audio source and the
+  events, not the other way around, so that the playback logic does not depend on the skin.
+- Butterchurn is fed from an `AnalyserNode` of Rayao's `AudioContext`.
+- The exact version is pinned in `package.json` (`save-exact`), under the 7-day cooldown,
+  with `allowBuilds` empty.
 
-## Alternativas
+## Alternatives
 
-1. **Replicar skins y visualizador.** Fiel al lineamiento, pero son meses de trabajo
-   y el resultado sería una copia peor de dos proyectos MIT maduros. Descartada para
-   v1; queda como opción futura si las librerías dejan de mantenerse.
-2. **Solo visualizador propio con WebGL, sin skins.** Un analizador de espectro y
-   formas propias en un canvas. Cumple "replicar", cuesta días, pero no entrega lo
-   pedido: ni skins reales ni Milkdrop. Es el plan B si el vetado rechaza a Webamp o
-   Butterchurn.
-3. **Winamp original como sidecar.** Descartada: es software propietario para Win32,
-   no integrable en Tauri y contrario a "local primero" en cuanto a control del código.
+1. **Replicate skins and visualizer.** Faithful to the guideline, but it is months of work
+   and the result would be a worse copy of two mature MIT projects. Discarded for v1; it
+   remains a future option if the libraries stop being maintained.
+2. **Own WebGL visualizer only, no skins.** A spectrum analyzer and own shapes in a canvas.
+   It meets "replicate", costs days, but does not deliver what was asked: neither real skins
+   nor Milkdrop. It is plan B if the vetting rejects Webamp or Butterchurn.
+3. **Original Winamp as a sidecar.** Discarded: it is proprietary Win32 software, not
+   integrable into Tauri and contrary to "local first" regarding control of the code.
 
-## Consecuencias
+## Consequences
 
-- Dos dependencias grandes en la UI, con sus transitivas; el vetado debe listar el
-  árbol completo y su tamaño.
-- El bundle del webview crece de forma apreciable; se cargan de manera diferida
-  (import dinámico) solo cuando el usuario abre el reproductor.
-- Si una skin o preset revienta el render, el fallo queda contenido en el webview;
-  el ripeo no se ve afectado.
-- La excepción al lineamiento queda registrada aquí; el núcleo (Rust, C#) sigue sin
-  dependencias nuevas.
+- Two large dependencies in the UI, with their transitive ones; the vetting must list the
+  full tree and its size.
+- The webview bundle grows noticeably; they are loaded lazily (dynamic import) only when the
+  user opens the player.
+- If a skin or preset breaks the render, the failure stays contained in the webview; the
+  ripping is not affected.
+- The exception to the guideline is recorded here; the core (Rust, C#) still has no new
+  dependencies.
 
-## Criterios para aceptar
+## Acceptance criteria
 
-| Criterio | Umbral |
+| Criterion | Threshold |
 |---|---|
-| Licencia | MIT o equivalente permisiva, en el paquete y en sus transitivas. |
-| Scripts de instalación | Ninguno (`preinstall`, `install`, `postinstall`) en el árbol; `allowBuilds` sigue vacío. |
-| Mantenimiento | Actividad en el repositorio en los últimos 12 meses y versiones publicadas con provenance cuando exista. |
-| Tamaño | Justificado en el vetado; carga diferida obligatoria si supera lo razonable para una app liviana. |
-| Cooldown | Versión con al menos 7 días de publicada (`minimumReleaseAge: 10080`). |
-| Seguridad | Sin advisories abiertos; parseo de zip y de imágenes revisado en el vetado. |
-| Aislamiento | Funciona sin acceso a red; ningún fetch a servidores propios de las librerías. |
+| License | MIT or an equivalent permissive one, in the package and in its transitive dependencies. |
+| Install scripts | None (`preinstall`, `install`, `postinstall`) in the tree; `allowBuilds` stays empty. |
+| Maintenance | Repository activity in the last 12 months and published versions with provenance when available. |
+| Size | Justified in the vetting; lazy loading mandatory if it exceeds what is reasonable for a lightweight app. |
+| Cooldown | Version at least 7 days old (`minimumReleaseAge: 10080`). |
+| Security | No open advisories; zip and image parsing reviewed in the vetting. |
+| Isolation | Works without network access; no fetch to the libraries' own servers. |
 
-Referencias: `docs/seguridad/vetado-reproductor-2026-09-28.md` (pendiente),
-`docs/04-reproductor.md`, lineamientos de MiniMnst en el vault.
+References: `docs/seguridad/vetado-reproductor-2026-09-28.md` (pending),
+`docs/04-reproductor.md`, MiniMnst guidelines in the vault.
 
-## Adenda 2026-09-29: `'unsafe-eval'` para Milkdrop
+## Addendum 2026-09-29: `'unsafe-eval'` for Milkdrop
 
-Los presets de Milkdrop que Webamp empaqueta se compilan con `new Function`
-(`loadJSPreset` de Butterchurn), que el CSP bloqueaba. El usuario decidió permitir
-`'unsafe-eval'` en `script-src` para que los visualizadores funcionen. Riesgo acotado y
-documentado: la app no carga scripts remotos (`script-src` sigue limitado a `'self'`), la red
-está restringida a los orígenes listados en `connect-src` y `img-src`, y el único código que
-puede evaluar cadenas es el propio bundle empaquetado. Si más adelante Butterchurn distribuye
-presets precompilados a WebAssembly, se retira este permiso.
+The Milkdrop presets that Webamp bundles are compiled with `new Function` (Butterchurn's
+`loadJSPreset`), which the CSP blocked. The user decided to allow `'unsafe-eval'` in
+`script-src` so that the visualizers work. The risk is bounded and documented: the app does
+not load remote scripts (`script-src` is still limited to `'self'`), the network is
+restricted to the origins listed in `connect-src` and `img-src`, and the only code that can
+evaluate strings is the packaged bundle itself. If Butterchurn later distributes presets
+precompiled to WebAssembly, this permission is withdrawn.

@@ -1,63 +1,62 @@
-# ADR-0008: galería de skins dentro de la app
+# ADR-0008: skin gallery inside the app
 
-Estado: aceptada con condiciones, 2026-09-29, tras el vetado en
+Status: accepted with conditions, 2026-09-29, after the vetting in
 `docs/seguridad/vetado-museo-skins-2026-09-29.md`.
 
-## Contexto
+## Context
 
-La primera versión del reproductor cargaba skins `.wsz` con un diálogo de archivo y
-recordaba las últimas ocho rutas. El usuario no tiene skins en el disco y no quiere
-buscarlas por carpetas: pide un selector dentro de la app, sin atajos. El Winamp Skin
-Museum, del mismo autor de Webamp, expone una API GraphQL pública con búsqueda, capturas
-uniformes y descarga directa de más de 93 000 skins clásicas, con CORS abierto desde el
-origen de Tauri (vetado, sección 2 y 3).
+The first version of the player loaded `.wsz` skins with a file dialog and remembered the
+last eight paths. The user has no skins on disk and does not want to hunt for them through
+folders: they ask for a selector inside the app, no shortcuts. The Winamp Skin Museum, by
+the same author as Webamp, exposes a public GraphQL API with search, uniform screenshots
+and direct download of more than 93,000 classic skins, with CORS open from Tauri's origin
+(vetting, sections 2 and 3).
 
-## Decisión
+## Decision
 
-Una galería de skins en el modo Escuchar, con estas piezas:
+A skin gallery in Listen mode ("Escuchar"), with these pieces:
 
-1. **Galería en línea** (pestaña "Explorar"): búsqueda con `search_skins`, listado
-   inicial con `skins(sort: MUSEUM)`, vista previa con las capturas del museo, paginación
-   de 30, filtro `nsfw` excluido por defecto con interruptor explícito, enlace a la página
-   del museo. Nada sale del PC hasta que el usuario abre la pestaña; la búsqueda envía solo
-   el texto escrito.
-2. **Descarga bajo demanda**: la UI descarga el `.wsz` con `fetch` desde
-   `r2.webampskins.org` y lo entrega al shell, que lo guarda en
-   `<app local data>/skins/<md5>.wsz` junto con un `skins.json` con nombre, md5, origen y
-   fecha. Límite de 20 MB por skin y verificación de que el contenido es un ZIP (firma
-   `PK`) antes de guardar.
-3. **Skins instaladas** (pestaña "Mis skins"): lista con captura local (la primera vez se
-   genera desde la captura del museo o, para importadas, no hay captura), aplicar con un
-   clic, marcar como skin por defecto, e importar un `.wsz` local (copia a la misma
-   carpeta).
-4. **Borrado no destructivo**: quitar una skin la mueve a `<app local data>/skins/.papelera/`
-   con confirmación; vaciar la papelera es una acción aparte, también confirmada.
-5. **Skin por defecto configurable** (ajustes): la clásica de Webamp o una instalada; se
-   aplica al montar el reproductor.
-6. **Sin dependencias nuevas**: el CDN permite CORS en `GET`, así que no se agrega ningún
-   cliente HTTP en Rust; el shell solo guarda, lista, importa y mueve archivos.
+1. **Online gallery** ("Explorar" (Browse) tab): search with `search_skins`, initial listing
+   with `skins(sort: MUSEUM)`, preview with the museum's screenshots, pagination of 30,
+   `nsfw` filter excluded by default with an explicit switch, link to the museum page.
+   Nothing leaves the PC until the user opens the tab; the search sends only the typed text.
+2. **Download on demand**: the UI downloads the `.wsz` with `fetch` from
+   `r2.webampskins.org` and hands it to the shell, which saves it in
+   `<app local data>/skins/<md5>.wsz` together with a `skins.json` with name, md5, origin and
+   date. Limit of 20 MB per skin and verification that the content is a ZIP (`PK` signature)
+   before saving.
+3. **Installed skins** ("Mis skins" (My skins) tab): list with a local screenshot (the first
+   time it is generated from the museum's screenshot or, for imported ones, there is no
+   screenshot), apply with one click, mark as default skin, and import a local `.wsz` (copied
+   to the same folder).
+4. **Non-destructive deletion**: removing a skin moves it to
+   `<app local data>/skins/.papelera/` ("papelera" = trash) with confirmation; emptying the
+   trash is a separate action, also confirmed.
+5. **Configurable default skin** (settings): Webamp's classic one or an installed one; it is
+   applied when the player is mounted.
+6. **No new dependencies**: the CDN allows CORS on `GET`, so no HTTP client is added in Rust;
+   the shell only saves, lists, imports and moves files.
 
-Condiciones del vetado: máximo 50 resultados por consulta, espera de 400 ms tras la última
-tecla, una petición en vuelo, errores de red mostrados y no cacheados, filtro `nsfw` por
-defecto, enlace y mención al museo como fuente. CSP: `connect-src` agrega
-`https://api.webamp.org` y `https://r2.webampskins.org`; `img-src` agrega
-`https://r2.webampskins.org`.
+Vetting conditions: maximum 50 results per query, 400 ms wait after the last keystroke, one
+request in flight, network errors shown and not cached, `nsfw` filter by default, link and
+mention of the museum as the source. CSP: `connect-src` adds `https://api.webamp.org` and
+`https://r2.webampskins.org`; `img-src` adds `https://r2.webampskins.org`.
 
-## Alternativas descartadas
+## Discarded alternatives
 
-- **Carpeta vigilada** (lo que había): obliga al usuario a conseguir skins fuera de la app y
-  no da vista previa.
-- **Skins empaquetadas con Rayao**: son obras de terceros sin licencia declarada; empaquetar
-  es redistribuir. Además de peso en el instalador.
-- **Cliente HTTP en Rust (`tauri-plugin-http`)**: innecesario mientras el CDN mantenga CORS;
-  se reconsidera solo si eso cambia.
+- **Watched folder** (what existed): forces the user to get skins outside the app and gives
+  no preview.
+- **Skins bundled with Rayao**: they are third-party works without a declared license;
+  bundling is redistributing. Plus weight in the installer.
+- **HTTP client in Rust (`tauri-plugin-http`)**: unnecessary while the CDN keeps CORS; it is
+  reconsidered only if that changes.
 
-## Consecuencias
+## Consequences
 
-- Dos pestañas nuevas en el panel del reproductor y comandos Rust `skins_list`,
-  `skins_save`, `skins_import`, `skins_trash`, `skins_restore`, `skins_empty_trash`.
-- La caché de capturas vive en memoria durante la sesión; no se guardan capturas del museo
-  en disco salvo la de las skins instaladas.
-- Registro en `docs/01-arquitectura.md` de las dos aperturas de CSP.
-- Riesgo asumido: el museo es un proyecto personal sin SLA; si desaparece, la galería en
-  línea deja de funcionar y las skins instaladas siguen disponibles.
+- Two new tabs in the player panel and Rust commands `skins_list`, `skins_save`,
+  `skins_import`, `skins_trash`, `skins_restore`, `skins_empty_trash`.
+- The screenshot cache lives in memory during the session; no museum screenshots are saved to
+  disk except those of installed skins.
+- Record in `docs/01-arquitectura.md` of the two CSP openings.
+- Accepted risk: the museum is a personal project without an SLA; if it disappears, the
+  online gallery stops working and the installed skins remain available.
