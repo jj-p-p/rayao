@@ -49,7 +49,7 @@ export function Menu({ at, label, items, onClose, anchor, align = "start" }: Pro
   useEffect(() => {
     const first = nextEnabledIndex(disabled, -1, 1);
     if (first >= 0) ref.current?.querySelectorAll<HTMLElement>("[role^=menuitem]")[first]?.focus();
-    // Solo al abrir.
+    // Only on open.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 

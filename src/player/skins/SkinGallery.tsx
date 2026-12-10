@@ -99,7 +99,7 @@ export function SkinGallery({ open: isOpen, onClose, onApply, onApplyDefault, de
     if (!museumOpened) return;
     const handle = window.setTimeout(() => void runQuery(query, 0, false), SEARCH_DEBOUNCE_MS);
     return () => window.clearTimeout(handle);
-    // Solo cuando cambia el texto.
+    // Only when the text changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [query]);
 

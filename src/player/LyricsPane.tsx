@@ -68,7 +68,7 @@ export function LyricsPane({ track, resolver, useLrclib, getPosition, active: pa
     setResult(null);
     setDoc(null);
     if (track) load(false);
-    // Solo cuando cambia la pista.
+    // Only when the track changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [track?.path]);
 

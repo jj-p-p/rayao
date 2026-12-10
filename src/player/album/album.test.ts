@@ -1,10 +1,10 @@
-// Pruebas de la edición de discos: modelo editable y diff, parser .cue, diagnóstico
-// de imágenes, MusicBrainz y la URL versionada de portadas.
+// Tests for disc editing: editable model and diff, .cue parser, image diagnosis,
+// MusicBrainz and the versioned cover URL.
 //
-// Sin dependencias: mini runner propio. Ejecutar desde la raíz del repo con
+// No dependencies: own mini runner. Run from the repo root with
 //   node src/player/album/album.test.ts
 
-// @ts-ignore: sin @types/node en el proyecto; solo se usa para leer la CSP.
+// @ts-ignore: no @types/node in the project; only used to read the CSP.
 import { readFileSync } from "node:fs";
 import { addTrackTags, applyInfo, buildEdit, baseName, draftFromAlbum, durationsByNumber, editHasChanges, normalizeTrackNumber, parseFileName, proposeFromFileNames, rebaseDraft, searchDefaults, setAlbumField, setLockedPaths, setTrackField, summarizeEdit, validateDraft } from "./edit.ts";
 import { cueToInfo, msfToSeconds, parseCue } from "./cue.ts";
@@ -217,7 +217,7 @@ const docToc = (): Pick<TocDto, "tracks"> => ({
   }),
 });
 
-// ---------------------------------------------------------------- edit: nombres de archivo y números
+// ---------------------------------------------------------------- edit: file names and numbers
 
 test("parseFileName entiende las tres formas pedidas y otras comunes", () => {
   eq(parseFileName("01. Título.flac"), { number: 1, title: "Título", loose: false });
@@ -259,7 +259,7 @@ test("sin ediciones el diff está vacío y Guardar queda deshabilitado", () => {
 });
 
 test("un DATE con mes y día no se toca si nadie editó el año", () => {
-  // La biblioteca recorta DATE=2011-03-14 a 2011: el borrador muestra 2011.
+  // The library trims DATE=2011-03-14 to 2011: the draft shows 2011.
   const d = setTrackField(draftFromAlbum(twoTracks()), "C:\\M\\Disco\\01. Uno.flac", "title", "Uno bis");
   const edit = buildEdit(d, null, false);
   eq(edit.tracks, [{ path: "C:\\M\\Disco\\01. Uno.flac", set: { TITLE: "Uno bis" }, remove: [] }]);
@@ -466,7 +466,7 @@ test("rebaseDraft conserva lo no escrito y adopta lo que llegó al disco", () =>
   const p2 = "C:\\M\\Disco\\02. Dos.flac";
   let d = setTrackField(setTrackField(draftFromAlbum(twoTracks()), p1, "title", "Uno bis"), p2, "title", "Dos bis");
   d = setAlbumField(d, "album", "Nuevo");
-  // El guardado escribió p1 y falló p2.
+  // The save wrote p1 and p2 failed.
   const after = album([track({ path: p1, title: "Uno bis", album: "Nuevo", trackNumber: 1 }), track({ path: p2, title: "Dos", trackNumber: 2 })], { title: "Nuevo" });
   const edit = buildEdit(rebaseDraft(d, after), null, false);
   eq(edit.tracks, [{ path: p2, set: { TITLE: "Dos bis", ALBUM: "Nuevo" }, remove: [] }]);
@@ -666,14 +666,14 @@ test("la tolerancia de fin: 1 s es normal, más que eso es un corte", () => {
 });
 
 test("un fin que no alcanza la última pista es truncado aunque coincida con lo declarado", () => {
-  // La pista 21 empieza en 72:17:64 (4337.85 s); 4300 s caen dentro de la 20.
+  // Track 21 starts at 72:17:64 (4337.85 s); 4300 s fall inside track 20.
   const r = assess(remAlbum(), remInspection({ declaredSeconds: 4300, audioEndSeconds: 4300 }));
   eq(r.image?.kind, "truncated");
   if (r.image?.kind !== "truncated") return;
   eq(r.image.completeTracks.length, 19);
   eq(r.image.partial?.number, 20);
   ok(describeTruncated(r.image).startsWith("El audio de la imagen termina en 71:40, antes de la última pista"));
-  // Sin medir, lo declarado es lo único que hay y tampoco alcanza.
+  // Without measuring, the declared value is all there is, and it is not enough either.
   eq(assess(remAlbum(), remInspection({ declaredSeconds: 4300, audioEndSeconds: null })).image?.kind, "truncated");
 });
 
@@ -1096,9 +1096,9 @@ test("cover rechaza lo que supera el máximo, anunciado o real", async () => {
   eq((await fakeClient([{ bytes: exact.buffer }]).client.cover(MUTANTES_ID)).bytes.byteLength, MAX_COVER_BYTES);
 });
 
-// ---------------------------------------------------------------- portadas y menú
+// ---------------------------------------------------------------- covers and menu
 
-// Tal como lo escribe un ripeo por pistas con los silencios al final de la anterior.
+// As a per-track rip writes it, with the silences at the end of the previous one.
 const GAPS_APPENDED_CUE = `PERFORMER "R.E.M."
 TITLE "Part Lies"
 FILE "01. Gardening at Night.flac" WAVE
@@ -1172,7 +1172,7 @@ test("assess no promete nada de una imagen con STREAMINFO sin terminar", () => {
   const r = assess(remAlbum(), remInspection({ declaredSeconds: 0, md5Unset: true }));
   eq(r.image?.kind, "unverified");
   eq(r.lockedPaths.length, 1);
-  // Sin largo declarado pero con MD5, el motor puede comprobarla.
+  // Without a declared length but with MD5, the engine can check it.
   eq(assess(remAlbum(), remInspection({ declaredSeconds: 0, md5Unset: false })).image?.kind, "separable");
 });
 

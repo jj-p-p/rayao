@@ -566,7 +566,7 @@ fn sanitize_title(title: &str) -> String {
     clean.trim_end_matches(['.', ' ']).to_string()
 }
 
-/// `NN. Título.flac`, from the TRACKNUMBER and TITLE of the tags to write.
+/// `NN. Title.flac`, from the TRACKNUMBER and TITLE of the tags to write.
 fn track_file_name(set: &BTreeMap<String, String>) -> Result<String, String> {
     let number = library::parse_number(tag_value(set, "TRACKNUMBER"))
         .ok_or_else(|| "Falta el número de pista (TRACKNUMBER).".to_string())?;

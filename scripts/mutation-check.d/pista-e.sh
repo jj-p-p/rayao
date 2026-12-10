@@ -1,4 +1,4 @@
-# Fase 7, pista E: botones en la miniatura de la barra de tareas (ADR-0015).
+# Phase 7, track E: buttons on the taskbar thumbnail (ADR-0015).
 # Sourced by scripts/mutation-check.sh; uses its run_mutation and $RUST.
 
 echo "== Rust: taskbar.rs"

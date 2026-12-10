@@ -29,7 +29,7 @@ export function LibraryPane(props: Props) {
   const groups = useMemo(() => groupByArtist(albums), [albums]);
   const listRef = useRef<HTMLDivElement>(null);
 
-  // "Ir al álbum" and playing from elsewhere bring the album into view, inside this list only.
+  // "Ir al álbum" (Go to album) and playing from elsewhere bring the album into view, inside this list only.
   useEffect(() => {
     const list = listRef.current;
     const row = list?.querySelector<HTMLElement>(".album-row.selected");

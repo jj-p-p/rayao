@@ -1,8 +1,8 @@
-// Pruebas del reducer, los selectores y la vista previa de plantillas.
+// Tests for the reducer, the selectors and the template preview.
 //
-// Sin dependencias: mini runner propio. Ejecutar desde la raíz del repo con
+// No dependencies: own mini runner. Run from the repo root with
 //   node src/state.test.ts
-// (Node 24 quita los tipos por sí solo; en Node 22 usar --experimental-strip-types).
+// (Node 24 strips the types on its own; on Node 22 use --experimental-strip-types).
 
 import {
   reducer,
@@ -21,7 +21,7 @@ import { renderTemplate, cleanseFileName } from "./template.ts";
 import { mergeSettings, DEFAULT_SETTINGS } from "./settings.ts";
 import type { LookupResult, ReleaseDto, RipDone } from "./engine.ts";
 
-// Sin @types/node: solo necesitamos exit() para el código de salida.
+// No @types/node: we only need exit() for the exit code.
 declare const process: { exit(code: number): never };
 
 let passed = 0;
@@ -140,7 +140,7 @@ test("edit-meta del artista propaga a las pistas si no es varios artistas", () =
   let s = readyState();
   s = reducer(s, { type: "edit-meta", patch: { artist: "Strokes" } });
   eq(s.meta!.tracks.map((t) => t.artist), ["Strokes", "Strokes", "Strokes"]);
-  // Los datos originales del lookup no se tocan.
+  // The original lookup data is not touched.
   eq(lookupSample.releases[0].tracks[0].artist, "The Strokes");
 });
 
@@ -213,7 +213,7 @@ test("add-releases agrega y selecciona si la edición actual es la en blanco", (
   eq(s.meta!.coverUrl, mbRelease.coverUrl);
   assert(s.meta !== mbRelease, "debe ser una copia");
   eq(s.variousArtists, true, "recalcula varios artistas");
-  // El menú sigue pudiendo volver a la edición en blanco.
+  // The menu can still go back to the blank edition.
   eq(reducer(s, { type: "select-release", index: 0 }).meta!.source, "blank");
 });
 
@@ -233,7 +233,7 @@ test("add-releases respeta títulos escritos a mano en la edición en blanco", (
   eq(s.lookup!.releases.length, 2);
   eq(s.releaseIndex, 0);
   eq(s.meta!.tracks[0].title, "Mi título");
-  // Escribir solo artista o álbum no bloquea: es lo que se busca.
+  // Typing only artist or album does not block: that is what is searched for.
   let t = reducer(blankState(), { type: "edit-meta", patch: { artist: "Os Mutantes" } });
   t = addReleases(t, [mbRelease]);
   eq(t.releaseIndex, 1);
@@ -247,7 +247,7 @@ test("add-releases no duplica: mismo identificador, misma edición", () => {
   s = addReleases(s, [{ ...mbRelease, id: "otro" }]);
   eq(s.lookup!.releases.length, 3);
   eq(s.releaseIndex, 1, "ya no está en la en blanco: no salta");
-  // Sin id se distinguen por artista y álbum.
+  // Without an id they are told apart by artist and album.
   const noId = { ...mbRelease, id: undefined };
   const u = addReleases(blankState(), [noId, noId, { ...noId, album: "Otro" }]);
   eq(u.lookup!.releases.length, 3);
@@ -412,7 +412,7 @@ test("el log se recorta a MAX_LOG_LINES", () => {
   for (let i = 0; i < 400; i++) s = reducer(s, { type: "engine", at: i, event: { ev: "status", text: "l" + i } });
   eq(s.log.length, 400);
   eq(s.log[0].text, "l0");
-  // Exactamente en el borde: la línea 401 expulsa a la primera; el máximo nunca se supera.
+  // Exactly at the edge: line 401 evicts the first one; the maximum is never exceeded.
   s = reducer(s, { type: "engine", at: 400, event: { ev: "status", text: "l400" } });
   eq(s.log.length, 400);
   eq(s.log[0].text, "l1");
@@ -424,11 +424,11 @@ test("el log se recorta a MAX_LOG_LINES", () => {
 // ---------------------------------------------------------------- selectores
 
 test("readProgress: mitad de la primera pasada en modo seguro", () => {
-  // quality 1 => dos pasadas; pass 0 a mitad => 25% del rango.
+  // quality 1 => two passes; pass 0 halfway => 25% of the range.
   close(readProgress({ ev: "read", action: "", position: 500, passStart: 0, passEnd: 1000, pass: 0, errors: 0, speed: 0, total: 1000, quality: 1, track: 1 }), 0.25);
   // pass 1 completa => 100%.
   close(readProgress({ ev: "read", action: "", position: 1000, passStart: 0, passEnd: 1000, pass: 1, errors: 0, speed: 0, total: 1000, quality: 1, track: 1 }), 1);
-  // los reintentos por encima de quality no retroceden el progreso.
+  // retries above quality do not move progress backwards.
   close(readProgress({ ev: "read", action: "", position: 0, passStart: 0, passEnd: 1000, pass: 5, errors: 0, speed: 0, total: 1000, quality: 1, track: 1 }), 0.5);
 });
 
@@ -458,7 +458,7 @@ test("etaSeconds proyecta a partir del ritmo", () => {
     at: 1,
     event: { ev: "read", action: "", position: 1000, passStart: 0, passEnd: 4000, pass: 0, errors: 0, speed: 0, total: 4000, quality: 0, track: 1 },
   });
-  // 25% en 10 s => faltan 30 s.
+  // 25% in 10 s => 30 s remaining.
   close(etaSeconds(s, 10_000)!, 30, 1e-6);
 });
 
@@ -482,22 +482,22 @@ test("verdict cubre los cinco casos y ambas bases", () => {
   eq(verdict(base, dbs), "exact");
   eq(verdict({ ...base, repaired: true }, dbs), "repaired");
   eq(verdict({ ...base, accurate: false, failedSectors: 3 }, dbs), "errors");
-  // Un solo sector malo ya invalida la copia, aunque AccurateRip diga que coincide.
+  // A single bad sector already invalidates the copy, even if AccurateRip says it matches.
   eq(verdict({ ...base, accurate: false, failedSectors: 1 }, dbs), "errors");
   eq(verdict({ ...base, accurate: true, failedSectors: 1 }, dbs), "errors");
   const none = { ...dbs, accurateRip: { found: false, total: 0, status: "" }, ctdb: { found: false, total: 0, status: "" } };
   eq(verdict({ ...base, accurate: false }, none), "unverified");
   eq(verdict({ ...base, accurate: false }, dbs), "mismatch");
-  // Solo CUETools DB conoce el disco y confirma: es una copia verificada, no un "mismatch".
+  // Only CUETools DB knows the disc and confirms: it is a verified copy, not a "mismatch".
   const ctdbOnly = { ...dbs, accurateRip: { found: false, total: 0, status: "no encontrado" } };
   eq(verdict({ ...base, accurate: false, ctdbAccurate: true }, ctdbOnly), "exact");
   eq(verifiedBy({ ...base, accurate: false, ctdbAccurate: true }), "ctdb");
   eq(verifiedBy({ ...base, accurate: true, ctdbAccurate: true }), "both");
   eq(verifiedBy(base), "ar");
-  // AccurateRip conoce el disco y no coincide; CTDB no lo conoce: mismatch.
+  // AccurateRip knows the disc and does not match; CTDB does not know it: mismatch.
   const arOnly = { ...dbs, ctdb: { found: false, total: 0, status: "no encontrado" } };
   eq(verdict({ ...base, accurate: false, ctdbAccurate: false }, arOnly), "mismatch");
-  // Sin `databases` (resultado cargado sin contexto) se infiere de las pistas.
+  // Without `databases` (a result loaded without context) it is inferred from the tracks.
   eq(verdict({ ...base, accurate: false, tracks: [{ number: 1, title: "t", arConfidence: 0, arTotal: 3, arCrc: "AA", ctdbConfidence: 0, ctdbTotal: 0, failedSectors: 0 }] }, null), "mismatch");
   eq(verdict({ ...base, accurate: false }, null), "unverified");
 });

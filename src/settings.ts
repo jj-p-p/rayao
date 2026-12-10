@@ -111,8 +111,8 @@ export const TEMPLATE_VARS = [
 ];
 
 /**
- * Claves con dominio cerrado: un valor fuera de rango (archivo editado a mano,
- * versión vieja) vuelve al valor por defecto en vez de colarse en la UI.
+ * Keys with a closed domain: an out-of-range value (hand-edited file,
+ * old version) goes back to the default value instead of leaking into the UI.
  */
 const VALIDATORS: Partial<Record<keyof Settings, (v: unknown) => boolean>> = {
   mode: (v) => v === 0 || v === 1 || v === 2,

@@ -109,7 +109,7 @@ export function AlbumEditor({ album: initialAlbum, start, currentPath, onBeforeS
     if (start === "cover") coverButtonRef.current?.focus();
     else dialogRef.current?.querySelector<HTMLElement>("input")?.focus();
     return () => previous?.focus?.();
-    // Solo al abrir.
+    // Only on open.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -286,7 +286,7 @@ export function AlbumEditor({ album: initialAlbum, start, currentPath, onBeforeS
     setSearchAlbum(d.album);
   }
 
-  // "Buscar en internet" from the menu is the user's explicit request to search.
+  // "Buscar en internet" (Search the internet) from the menu is the user's explicit request to search.
   useEffect(() => {
     if (start !== "search" || autoSearched.current || !inspection) return;
     autoSearched.current = true;
@@ -294,7 +294,7 @@ export function AlbumEditor({ album: initialAlbum, start, currentPath, onBeforeS
     setSearchArtist(d.artist);
     setSearchAlbum(d.album);
     if (d.artist || d.album) void runSearch(d.artist, d.album);
-    // Solo la primera vez que hay diagnóstico.
+    // Only the first time there is a diagnosis.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [start, inspection]);
 
@@ -364,7 +364,7 @@ export function AlbumEditor({ album: initialAlbum, start, currentPath, onBeforeS
     });
   }
 
-  // ------------------------------------------------------------ acciones sobre archivos
+  // ------------------------------------------------------------ file actions
 
   function requestSplit(cuePath: string) {
     setConfirm({

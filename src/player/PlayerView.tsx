@@ -72,7 +72,7 @@ export function PlayerView({ visible, settings, pendingFolder, onPendingHandled,
         realClock,
         { useLrclib: settings.useLrclib },
       ),
-    // Una sola instancia; el flag se actualiza abajo.
+    // A single instance; the flag is updated below.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [],
   );
@@ -113,7 +113,7 @@ export function PlayerView({ visible, settings, pendingFolder, onPendingHandled,
     return () => {
       cancelled = true;
     };
-    // Solo al montar.
+    // Only on mount.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -168,7 +168,7 @@ export function PlayerView({ visible, settings, pendingFolder, onPendingHandled,
     return () => {
       cancelled = true;
     };
-    // Se monta una sola vez, cuando la vista se muestra por primera vez.
+    // Mounted only once, when the view is shown for the first time.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible]);
 
@@ -358,7 +358,7 @@ export function PlayerView({ visible, settings, pendingFolder, onPendingHandled,
     webampHost.appendTracks(toWebampTracks(sortTracks(album.tracks), convertFileSrc, album.coverPath, album.coverVersion));
   }, []);
 
-  // "Escuchar ahora" desde el resultado del ripeo.
+  // "Escuchar ahora" (Listen now) from the rip result.
   useEffect(() => {
     if (!pendingFolder || !mounted) return;
     let cancelled = false;
@@ -422,7 +422,7 @@ export function PlayerView({ visible, settings, pendingFolder, onPendingHandled,
       // Only now: saving earlier would overwrite what was just about to come back.
       setSessionReady(true);
     })();
-    // Una sola vez por montaje.
+    // Only once per mount.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mounted, index]);
 

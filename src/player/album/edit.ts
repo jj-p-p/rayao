@@ -94,7 +94,7 @@ export interface ParsedFileName {
   loose: boolean;
 }
 
-/** `01. Título.flac`, `01 - Título.flac`, `01 Título.flac` to number and title. */
+/** `01. Title.flac`, `01 - Title.flac`, `01 Title.flac` to number and title. */
 export function parseFileName(path: string): ParsedFileName | null {
   const m = /^(\d{1,3})(\s*[.\-–—_)]\s*|\s+)(\S.*)$/.exec(stem(baseName(path)).trim());
   if (!m) return null;

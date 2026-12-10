@@ -1,4 +1,4 @@
-// Iconografía SVG propia. Trazo con currentColor para heredar el color del texto.
+// Own SVG iconography. Stroke with currentColor to inherit the text color.
 
 export type IconName =
   | "disc"
@@ -305,7 +305,7 @@ export function Icon({ name, size = 18, title, className }: Props) {
   );
 }
 
-/** Logotipo: un disco con una raya que se cierra (se "cura"). */
+/** Logo: a disc with a scratch that closes (it "heals"). */
 export function Logo({ size = 28 }: { size?: number }) {
   return (
     <svg className="logo" width={size} height={size} viewBox="0 0 32 32" fill="none" aria-hidden="true">

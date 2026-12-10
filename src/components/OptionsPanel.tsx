@@ -23,7 +23,7 @@ export function OptionsPanel({ settings, lookup, canRip, onChange, onRip }: Prop
       const chosen = await open({ directory: true, multiple: false, defaultPath: settings.outDir || undefined, title: "Carpeta de destino" });
       if (typeof chosen === "string" && chosen) onChange({ outDir: chosen });
     } catch {
-      // El diálogo se canceló o no está disponible; el campo editable sigue funcionando.
+      // The dialog was canceled or is not available; the editable field keeps working.
     }
   }
 

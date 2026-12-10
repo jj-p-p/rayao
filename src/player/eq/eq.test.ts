@@ -1,6 +1,6 @@
-// Pruebas del modelo de ecualización (sin dependencias):
+// Tests for the equalization model (no dependencies):
 //   node src/player/eq/eq.test.ts
-// Se validan por mutación con scripts/mutation-check.sh (sección eq).
+// They are validated by mutation with scripts/mutation-check.sh (eq section).
 
 import {
   albumIdForTrack,
@@ -188,7 +188,7 @@ it("graphicEqDb interpola en escala logarítmica y es plana fuera de los puntos"
   eq(graphicEqDb([], 500), 0);
 });
 
-// ---------------------------------------------------------------- importación y exportación
+// ---------------------------------------------------------------- import and export
 
 it("fromApoConfig aproxima un PK en 1 kHz: la banda de 1k baja más que las vecinas", () => {
   const { profile, report } = fromApoConfig("Preamp: -2 dB\nFilter 1: ON PK Fc 1000 Hz Gain -6 dB Q 1.41");
@@ -229,7 +229,7 @@ it("toApoConfig exporta preamp y GraphicEQ, y volver a importarlo reproduce el p
   eq(back.report.maxDeviationDb, 0);
 });
 
-// ---------------------------------------------------------------- perfiles y álbumes
+// ---------------------------------------------------------------- profiles and albums
 
 it("normalizeProfiles descarta claves vacías, nombra presets por su clave y acota", () => {
   const n = normalizeProfiles({
@@ -255,7 +255,7 @@ it("albumIdForTrack encuentra el álbum por la ruta de la pista", () => {
   eq(albumIdForTrack(albums, null), null);
 });
 
-// ---------------------------------------------------------------- puente con Webamp
+// ---------------------------------------------------------------- bridge with Webamp
 
 it("dbToSlider y sliderToDb: 0 dB es 50, +12 es 100, -12 es 0, e invierten", () => {
   eq(dbToSlider(0), 50);

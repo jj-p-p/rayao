@@ -1,8 +1,8 @@
-// Pruebas de la lógica pura del reproductor: parser LRC, cursor de línea,
-// caché y política de reintentos de letras, agrupación de biblioteca y
-// conversión a pistas de Webamp.
+// Tests for the player's pure logic: LRC parser, line cursor,
+// lyrics cache and retry policy, library grouping and
+// conversion to Webamp tracks.
 //
-// Sin dependencias: mini runner propio. Ejecutar desde la raíz del repo con
+// No dependencies: own mini runner. Run from the repo root with
 //   node src/player/player.test.ts
 
 import { activeLineIndex, formatLrc, parseLrc, centeredScrollTop } from "./lrc.ts";
@@ -100,7 +100,7 @@ it("parseLrc lee marcas múltiples, metadatos y centésimas o milésimas", () =>
 });
 
 it("parseLrc aplica [offset:] (positivo adelanta la letra) y ordena por tiempo", () => {
-  // Convención LRCLIB/MiniLyrics: tiempo efectivo = marca - offset.
+  // LRCLIB/MiniLyrics convention: effective time = mark - offset.
   const doc = parseLrc("[offset:+500]\n[00:05.00]B\n[00:02.00]A");
   eq(
     doc.lines.map((l) => [l.time, l.text]),
@@ -285,7 +285,7 @@ it("LyricsResolver no confunde un fallo de red con un 'no encontrado'", async ()
   eq(entry.notFound, false, "nunca se cachea como no encontrado");
   eq(entry.source, "error");
   eq(entry.ttl, ERROR_TTL_MS);
-  // Dentro del TTL corto se responde desde caché sin llamar; pasado, se reintenta solo.
+  // Within the short TTL it answers from cache without calling; after it, it retries only then.
   eq(w.calls.length, 1);
   const again = await r.resolve(track());
   eq(again.source, "error");
@@ -431,7 +431,7 @@ it("mergeSettings valida los ajustes del reproductor", () => {
   if (failed > 0) process.exit(1);
 })();
 
-// ---------------------------------------------------------------- ventana de Webamp
+// ---------------------------------------------------------------- Webamp window
 
 // The arrangement from the user's report: 2x, shaded equalizer, large Milkdrop. In Webamp's
 // units; on screen the group measures 1150 x 492 and starts at (20, 34).
@@ -619,7 +619,7 @@ it("parseLayout convierte una disposición de la primera versión para que se ve
   eq(windowPixelSize("playlist", now.windows.playlist, 2), { width: 550, height: 232 });
   eq(now.windows.milkdrop.size, [1, 4], "575 x 464: el paso más cercano");
   eq(now.windows.milkdrop.x, 285);
-  // A 1x nada cambiaba de tamaño: queda tal cual.
+  // At 1x nothing changed size: it stays as is.
   const single = parseLayout({ ...old, scale: 1 })!;
   eq(single.version, 2);
   eq(single.windows.playlist, old.windows.playlist);
@@ -846,7 +846,7 @@ it("formatFormat describe la resolución del archivo", () => {
   eq(formatFormat(track({ sampleRate: 0, bitsPerSample: 0, channels: 6 })), "6 canales");
 });
 
-// ---------------------------------------------------------------- museo de skins
+// ---------------------------------------------------------------- skin museum
 
 function museumSkin(over: Partial<MuseumSkin> = {}): MuseumSkin {
   return {
@@ -1029,13 +1029,13 @@ it("wheelStep sube con la rueda hacia arriba, baja hacia abajo y no se sale", ()
   eq(wheelStep(50, -3, 5, 100), 55, "un paso igual en mouse y en panel táctil");
 });
 
-// ---------------------------------------------------------------- ritmo de Milkdrop
+// ---------------------------------------------------------------- Milkdrop rhythm
 
 const QUIET = { bass: 1e-3, mid: 1e-3, treble: 1e-3 };
 const HIT = { bass: 1, mid: 1, treble: 1 };
 const half = () => 0.5;
 
-/** Avanza `seconds` con el mismo sonido y devuelve lo que pasó, con su segundo. */
+/** Advances `seconds` with the same sound and returns what happened, with its second. */
 function hear(start: RhythmState, seconds: number, bands = QUIET, random = half) {
   let state = start;
   const changes: Array<{ at: number; change: string }> = [];
@@ -1052,7 +1052,7 @@ it("el ritmo mezcla a intervalos de 16 a 26 segundos", () => {
   eq(hear(createRhythm(() => 0), 16.1).changes.map((c) => c.change), ["blend"]);
   eq(hear(createRhythm(() => 0.999), 25.9).changes, [], "lo más largo");
   eq(hear(createRhythm(() => 0.999), 26.1).changes.length, 1);
-  // Cada intervalo se sortea de nuevo: no es un reloj.
+  // Each interval is drawn again: it is not a clock.
   const values = [0, 0.9, 0.1];
   let n = 0;
   const seq = () => values[n++ % values.length];
@@ -1076,11 +1076,11 @@ it("el ritmo no corta dos veces seguidas y un golpe sube la vara", () => {
   const first = stepRhythm(ready, 0.05, HIT, () => 0.999);
   eq(first.change, "cut");
   eq(first.state.bar, RHYTHM.bandRatioCap, "la vara queda en lo que causó el corte");
-  // Justo antes de la pausa mínima no corta.
+  // Just before the minimum pause it does not cut.
   const soon = hear(first.state, RHYTHM.minHardCutGapSeconds - 0.2, QUIET, () => 0.999);
   eq(soon.changes, []);
   eq(stepRhythm(soon.state, 0.05, HIT, () => 0.999).change, null, "demasiado pronto");
-  // Pasada la pausa, la vara sigue alta: un golpe igual de fuerte no alcanza a superarla.
+  // After the pause, the bar is still high: an equally strong hit does not manage to exceed it.
   const later = hear(soon.state, 1, QUIET, () => 0.999).state;
   eq(later.bar > RHYTHM.hardCutRatio + 2, true, "la vara baja de a poco");
   eq(stepRhythm(later, 0.05, { bass: later.average!.bass * 5, mid: later.average!.mid * 5, treble: later.average!.treble * 5 }, () => 0.999).change, null, "cinco veces no alcanza todavía");
@@ -1127,7 +1127,7 @@ it("bandEnergies reparte el espectro en graves, medios y agudos", () => {
   eq(b.bass, 1);
   eq(Math.abs(b.mid - 0.1) < 1e-6, true, String(b.mid));
   eq(Math.abs(b.treble - 0.01) < 1e-6, true, String(b.treble));
-  // Límites exactos a 1 Hz por bin.
+  // Exact limits at 1 Hz per bin.
   const edge = new Float32Array(9000).fill(-Infinity);
   edge[250] = 0;
   edge[251] = 0;
@@ -1152,17 +1152,17 @@ it("pickPreset no repite lo reciente y respeta el orden si no es aleatorio", () 
   for (let r = 0; r < 1; r += 0.01) seen.add(pickPreset(50, 24, history, true, () => r)!);
   eq(Math.min(...seen), 25, "solo las que no salieron hace poco");
   eq(Math.max(...seen), 49);
-  // Lo reciente son los últimos 24; lo anterior vuelve a contar.
+  // The recent ones are the last 24; anything older counts again.
   const older = [0, ...history.map((i) => i + 1)];
   eq(pickPreset(50, 25, older, true, () => 0), 0);
-  // Con pocos presets se evita la mitad, y siempre queda alguno por salir.
+  // With few presets half are avoided, and there is always one left to come up.
   const few = Array.from({ length: 22 }, (_, i) => i);
   const open = new Set<number>();
   for (let r = 0; r < 1; r += 0.01) open.add(pickPreset(22, 21, few, true, () => r)!);
   eq([...open].sort((a, b) => a - b), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
 });
 
-// ---------------------------------------------------------------- director de Milkdrop
+// ---------------------------------------------------------------- Milkdrop director
 
 function director(over: { allowedPresets?: string[]; playing?: boolean; open?: boolean; randomize?: boolean } = {}) {
   const log: Array<Record<string, unknown>> = [];
@@ -1250,7 +1250,7 @@ it("el director espera si nada suena o si Milkdrop está cerrado", () => {
   const closed = director({ open: false });
   closed.run(40);
   eq(closed.selects(), [], "cerrado");
-  // La pausa detiene su reloj: al volver no cambia de golpe.
+  // Pausing stops its clock: on return it does not change abruptly.
   const t = director({ playing: false });
   t.run(100);
   t.state.media.status = "PLAYING";

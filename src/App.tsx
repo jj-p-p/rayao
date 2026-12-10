@@ -13,7 +13,7 @@ import { Icon } from "./components/Icon.tsx";
 import { PlayerView } from "./player/PlayerView.tsx";
 import { ErrorBoundary } from "./components/ErrorBoundary.tsx";
 
-/** Color de texto legible sobre el acento (negro o blanco según luminancia). */
+/** Readable text color on top of the accent (black or white depending on luminance). */
 function inkFor(hex: string): string {
   const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim());
   if (!m) return "#14100e";
@@ -105,13 +105,13 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-    // Solo al montar.
+    // Only on mount.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
-    // `listen()` resuelve de forma asíncrona: si la limpieza corre antes (StrictMode
-    // monta, limpia y remonta), hay que desuscribirse en cuanto llegue el unlisten.
+    // `listen()` resolves asynchronously: if the cleanup runs first (StrictMode
+    // mounts, cleans up and remounts), it must unsubscribe as soon as the unlisten arrives.
     let cancelled = false;
     const unlisteners: Array<() => void> = [];
     const track = (p: Promise<() => void>) =>
@@ -136,7 +136,7 @@ export default function App() {
     if (saveTimer.current) window.clearTimeout(saveTimer.current);
     saveTimer.current = window.setTimeout(() => {
       api.saveSettings(next).catch(() => {
-        // Sin persistencia no se bloquea la app; el ajuste sigue vivo en memoria.
+        // Without persistence the app is not blocked; the setting stays alive in memory.
       });
     }, 400);
   }, []);

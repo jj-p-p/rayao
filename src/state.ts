@@ -1,5 +1,5 @@
-// Estado global de la UI: un reducer puro (sin React, sin Tauri) más los
-// selectores que las vistas necesitan. Se prueba con src/state.test.ts.
+// Global UI state: a pure reducer (no React, no Tauri) plus the
+// selectors the views need. It is tested with src/state.test.ts.
 
 import type {
   DbStatusDto,
@@ -28,7 +28,7 @@ export interface LogLine {
 
 export interface State {
   phase: Phase;
-  /** Fase en la que estábamos cuando apareció un error, para volver a ella. */
+  /** Phase we were in when an error appeared, to go back to it. */
   phaseBeforeError: Phase;
   info: EngineInfo | null;
   settings: Settings;
@@ -37,16 +37,16 @@ export interface State {
   selectedDrive: string | null;
   lookup: LookupResult | null;
   releaseIndex: number;
-  /** Copia editable de la edición elegida; es lo que se envía al motor. */
+  /** Editable copy of the chosen edition; this is what is sent to the engine. */
   meta: ReleaseDto | null;
   variousArtists: boolean;
-  /** Ripeo en curso. */
+  /** Rip in progress. */
   read: ReadEvent | null;
   progress: ProgressEvent | null;
   log: LogLine[];
   ripStartedAt: number | null;
   ripTestAndCopy: boolean;
-  /** Vuelta de lectura actual: con Test & Copy el disco se lee dos veces. */
+  /** Current read lap: with Test & Copy the disc is read twice. */
   lap: number;
   maxPositionSeen: number;
   paused: boolean;
@@ -122,7 +122,7 @@ function releaseKey(r: ReleaseDto): string {
   return r.source + "|" + (r.id ?? `${r.artist}|${r.album}`);
 }
 
-/** Títulos de "Track 01" tal como los deja el motor: nadie escribió nada en ellos. */
+/** "Track 01" titles as the engine leaves them: nobody wrote anything in them. */
 function titlesUntouched(meta: ReleaseDto, release: ReleaseDto): boolean {
   return meta.tracks.every((t, i) => t.title === release.tracks[i]?.title);
 }
@@ -141,9 +141,9 @@ function pickDrive(drives: DriveDto[], current: string | null): string | null {
 }
 
 /**
- * Aplica el resultado de una reparación independiente sobre el resultado previo.
- * Si no hay previo (reparación lanzada sobre un rip de otra sesión) se construye
- * un RipDone mínimo coherente a partir de lo que trae el evento.
+ * Applies the result of a standalone repair on top of the previous result.
+ * If there is no previous one (repair launched on a rip from another session) a
+ * minimal, coherent RipDone is built from what the event carries.
  */
 function applyRepairDone(previous: RipDone | null, e: RepairDone): RipDone {
   const base: RipDone = previous ?? {
@@ -249,7 +249,7 @@ export function reducer(state: State, action: Action): State {
     }
 
     case "add-releases": {
-      // Durante el ripeo la edición ya se envió al motor: no se cambia nada.
+      // During the rip the edition was already sent to the engine: nothing is changed.
       if (!state.lookup || state.phase !== "ready") return state;
       // A search outlives a change of disc: its results belong to the disc it asked about.
       if (action.tocId !== state.lookup.drive.toc?.tocId) return state;
@@ -263,7 +263,7 @@ export function reducer(state: State, action: Action): State {
       if (fresh.length === 0) return state;
       const lookup = { ...state.lookup, releases: [...state.lookup.releases, ...fresh] };
       const current = state.lookup.releases[state.releaseIndex];
-      // Solo reemplaza la edición en blanco, y sin perder títulos escritos a mano.
+      // It only replaces the blank edition, and without losing hand-written titles.
       if (current?.source !== "blank" || !state.meta || !titlesUntouched(state.meta, current)) return { ...state, lookup };
       const meta = cloneRelease(fresh[0]);
       return {
@@ -278,7 +278,7 @@ export function reducer(state: State, action: Action): State {
     case "edit-meta": {
       if (!state.meta) return state;
       const meta = { ...state.meta, ...action.patch, tracks: state.meta.tracks };
-      // Si cambia el artista del álbum y no es "varios", las pistas lo siguen.
+      // If the album artist changes and it is not "various", the tracks follow it.
       if (action.patch.artist !== undefined && !state.variousArtists) {
         meta.tracks = meta.tracks.map((t) => ({ ...t, artist: action.patch.artist ?? "" }));
       }
@@ -341,7 +341,7 @@ export function reducer(state: State, action: Action): State {
     case "engine-exit": {
       if (state.phase !== "ripping" && state.phase !== "repairing") return state;
       if (action.code === 0) {
-        // Salida limpia sin "done": lo tratamos como detenido por el usuario.
+        // Clean exit without "done": we treat it as stopped by the user.
         return {
           ...state,
           phase: state.done ? "done" : "ready",
@@ -440,8 +440,8 @@ function applyEngineEvent(state: State, e: EngineEvent, at: number): State {
 
     case "read": {
       let lap = state.lap;
-      // Con Test & Copy, cuando la posición vuelve al inicio tras haber cubierto
-      // casi todo el disco, empezó la segunda vuelta.
+      // With Test & Copy, when the position returns to the start after having covered
+      // almost the whole disc, the second lap has begun.
       if (state.ripTestAndCopy && e.position < state.maxPositionSeen * 0.5 && state.maxPositionSeen > e.total * 0.9 && lap === 0) {
         lap = 1;
       }
@@ -516,7 +516,7 @@ function applyEngineEvent(state: State, e: EngineEvent, at: number): State {
 
 // ---------------------------------------------------------------- selectores
 
-/** Avance 0..1 de la lectura del disco a partir del último evento `read`. */
+/** Progress 0..1 of the disc read from the last `read` event. */
 export function readProgress(read: ReadEvent | null): number {
   if (!read || read.total <= 0) return 0;
   const quality = Math.max(0, read.quality);
@@ -527,7 +527,7 @@ export function readProgress(read: ReadEvent | null): number {
   return Math.min(1, Math.max(0, value / read.total));
 }
 
-/** Avance total 0..1 del trabajo en curso (lectura, con Test & Copy dos vueltas, o reparación). */
+/** Total progress 0..1 of the work in progress (read, two laps with Test & Copy, or repair). */
 export function overallProgress(state: State): number {
   if (state.phase === "repairing") return Math.min(1, Math.max(0, (state.progress?.percent ?? 0) / 100));
   if (state.phase === "done") return 1;
@@ -553,7 +553,7 @@ export function elapsedSeconds(state: State, now: number): number {
   return Math.max(0, (now - state.ripStartedAt) / 1000);
 }
 
-/** Estimación de segundos restantes a partir del ritmo observado; null si aún no hay datos. */
+/** Estimate of remaining seconds from the observed pace; null if there is no data yet. */
 export function etaSeconds(state: State, now: number): number | null {
   const p = overallProgress(state);
   const elapsed = elapsedSeconds(state, now);
@@ -585,7 +585,7 @@ export function passLabel(read: ReadEvent | null): string {
 
 export type Verdict = "exact" | "repaired" | "errors" | "unverified" | "mismatch";
 
-/** Veredicto honesto del resultado, en orden de prioridad. */
+/** Honest verdict of the result, in priority order. */
 export function verdict(done: RipDone, databases: State["databases"]): Verdict {
   if (done.repaired) return "repaired";
   if (done.failedSectors > 0) return "errors";
@@ -598,7 +598,7 @@ export function verdict(done: RipDone, databases: State["databases"]): Verdict {
 
 export type VerifiedBy = "ar" | "ctdb" | "both" | "none";
 
-/** Qué base confirmó la copia; solo tiene sentido con veredicto "exact". */
+/** Which database confirmed the copy; only meaningful with verdict "exact". */
 export function verifiedBy(done: RipDone): VerifiedBy {
   if (done.accurate && done.ctdbAccurate) return "both";
   if (done.accurate) return "ar";

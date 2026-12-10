@@ -72,7 +72,7 @@ export function ResultView({ state, done, showAdvanced, onRepair, onAnother, onL
       try {
         await revealItemInDir(done.outDir);
       } catch {
-        // Sin explorador disponible; la ruta se muestra en pantalla igual.
+        // No file explorer available; the path is shown on screen anyway.
       }
     }
   }

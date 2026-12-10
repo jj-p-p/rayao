@@ -1,6 +1,6 @@
-/* Rayao: estilos propios, sin frameworks. Tema oscuro por defecto; el claro
-   se activa con data-theme="light" en <html>. El acento lo fija App.tsx en
-   --accent a partir de los ajustes; --accent-ink es el color de texto encima. */
+/* Rayao: own styles, no frameworks. Dark theme by default; the light one
+   is enabled with data-theme="light" on <html>. App.tsx sets the accent in
+   --accent from the settings; --accent-ink is the text color on top of it. */
 
 :root {
   --accent: #ff5c35;
@@ -562,7 +562,7 @@ textarea.input {
   background: var(--ok-soft);
 }
 
-/* ------------------------------------------------------------ vacío */
+/* ------------------------------------------------------------ empty state */
 
 .empty {
   display: flex;
@@ -1287,7 +1287,7 @@ details.adv summary {
   background:
     radial-gradient(ellipse at 30% 20%, color-mix(in srgb, var(--accent) 12%, transparent), transparent 55%),
     var(--bg-2);
-  /* clip y no hidden: una ventana enfocada fuera del área no puede desplazar el escenario. */
+  /* clip and not hidden: a window focused outside the area cannot scroll the stage. */
   overflow: clip;
 }
 
@@ -1356,7 +1356,7 @@ details.adv summary {
   }
 }
 
-/* Límite de error: una sección rota se muestra, no tumba la ventana. */
+/* Error boundary: a broken section is shown, it does not take down the window. */
 .error-boundary {
   margin: 1rem;
   border-color: var(--err);
@@ -1379,9 +1379,9 @@ details.adv summary {
   border-radius: 8px;
 }
 
-/* Modo Escuchar: la ventana no hace scroll; cada panel lo hace por dentro. */
-/* clip y no hidden: lo oculto con hidden sigue siendo desplazable por código, y un
-   foco o un scroll de otro componente podría correr la página y cortar el encabezado. */
+/* Listen mode ("Escuchar"): the window does not scroll; each panel scrolls inside. */
+/* clip and not hidden: what is hidden with hidden can still be scrolled by code, and a
+   focus or a scroll from another component could shift the page and cut off the header. */
 html:has(.main-player) {
   overflow: hidden;
 }
@@ -1430,7 +1430,7 @@ body:has(.main-player),
   accent-color: var(--accent);
 }
 
-/* Ecualizador por álbum (ADR-0009) */
+/* Per-album equalizer (ADR-0009) */
 .eq-panel {
   display: flex;
   flex-direction: column;
@@ -1706,7 +1706,7 @@ body:has(.main-player),
   margin-right: 0.3em;
 }
 
-/* Galería de skins (ADR-0008) */
+/* Skin gallery (ADR-0008) */
 .skin-gallery header .tabs {
   display: inline-flex;
   gap: 0.25rem;
@@ -1812,9 +1812,9 @@ button.link {
   margin-left: 0.35rem;
 }
 
-/* Nodo exclusivo de Webamp dentro del escenario (ver PlayerView). Mide mucho más
-   que el escenario a propósito: Webamp resetea los tamaños de sus ventanas si cree
-   que no caben, y Rayao se encarga de mantenerlas a la vista (ADR-0011). */
+/* Webamp-only node inside the stage (see PlayerView). It is much larger than the
+   stage on purpose: Webamp resets the sizes of its windows if it thinks they do
+   not fit, and Rayao takes care of keeping them in view (ADR-0011). */
 .webamp-host {
   position: absolute;
   left: 0;
@@ -1823,8 +1823,8 @@ button.link {
   height: 8192px;
 }
 
-/* Barras de desplazamiento discretas: sin riel, sin flechas, solo el detalle gris.
-   Por eso no se usa scrollbar-color: en Chromium anula estos estilos. */
+/* Discreet scrollbars: no track, no arrows, only the gray thumb.
+   That is why scrollbar-color is not used: in Chromium it overrides these styles. */
 ::-webkit-scrollbar {
   width: 8px;
   height: 8px;
@@ -1844,7 +1844,7 @@ button.link {
   background: var(--ink-3);
 }
 
-/* Menú emergente: tuerca del reproductor y clic derecho en la biblioteca. */
+/* Popup menu: the player's gear and right click in the library. */
 .menu {
   position: fixed;
   z-index: 40;
@@ -1897,8 +1897,8 @@ button.link {
   color: var(--ink-2);
 }
 
-/* La columna central se desplaza por dentro: con el ecualizador abierto, o en una
-   pantalla chica, el escenario no cabe y debe seguir al alcance. */
+/* The central column scrolls inside: with the equalizer open, or on a small
+   screen, the stage does not fit and must stay within reach. */
 .stage-wrap {
   min-height: 0;
   overflow-y: auto;
