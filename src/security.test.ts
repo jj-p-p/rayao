@@ -86,7 +86,9 @@ test("every URL the frontend opens is on the opener allowlist", () => {
   assert.ok(calls > 0, "the scan found no openUrl calls: the pattern is stale");
   // The museum entries must be exactly the https skins.webamp.org prefix.
   assert.ok(patterns.includes("https://skins.webamp.org/*"));
-  assert.ok(!patterns.some((p) => p.startsWith("http://skins.webamp.org")));
+  // ...and no other scheme for that host (parsed, not compared as text).
+  const museumHosts = patterns.map((p) => new URL(p.replace(/\*$/, ""))).filter((u) => u.hostname === "skins.webamp.org");
+  assert.ok(museumHosts.length > 0 && museumHosts.every((u) => u.protocol === "https:"));
 });
 
 test("the IPC bridges never let the webview name a path to read or write", () => {
