@@ -587,7 +587,10 @@ namespace Rayao.Engine
                             CUETools.AccurateRip.AccurateRipVerify.FindDriveReadOffset("ASUS - DRW-24D5MT", out offset);
                             int afterOffsets;
                             lock (NetSecurity.Upgraded) afterOffsets = NetSecurity.Upgraded.Count;
-                            if (afterOffsets < 1) return Fail("FindDriveReadOffset no pasó por el creador");
+                            // The DLL keeps DriveOffsets.bin in %APPDATA%\CUE Tools\AccurateRipCache and skips the request while it is fresh: the offsets path is only observable on a machine without that cache.
+                            string cache = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "CUE Tools", "AccurateRipCache", "DriveOffsets.bin");
+                            bool offsetsObservable = !File.Exists(cache);
+                            if (offsetsObservable && afterOffsets < 1) return Fail("FindDriveReadOffset no pasó por el creador");
 
                             var check = Commands.CheckAccurateRip(cue);
                             Uri[] seen;
@@ -596,7 +599,7 @@ namespace Rayao.Engine
                             if (srv.Requests < seen.Length) return Fail("la respuesta no vino del servidor local");
                             foreach (var u in seen)
                                 if (u.Scheme != "https" || u.Host != "www.accuraterip.com" || u.Port != 443) return Fail("no se mejoró a https: " + u);
-                            return seen.Any(u => u.AbsolutePath.EndsWith("DriveOffsets.bin")) && seen.Any(u => u.AbsolutePath.Contains("dBAR-"))
+                            return (!offsetsObservable || seen.Any(u => u.AbsolutePath.EndsWith("DriveOffsets.bin"))) && seen.Any(u => u.AbsolutePath.Contains("dBAR-"))
                                 && check.state == ArState.NoEntry ? true : Fail("estado " + check.state + ": " + string.Join(" ", seen.Select(u => u.AbsolutePath)));
                         }
                         finally { NetSecurity.TestRequestFactory = null; }
