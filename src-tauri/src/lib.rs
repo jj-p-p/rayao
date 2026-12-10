@@ -10,8 +10,8 @@ pub mod album;
 pub mod eq_profiles;
 pub mod flac;
 pub mod library;
-pub mod md5;
 pub mod lyrics_cache;
+pub mod md5;
 pub mod playlists;
 pub mod skins;
 pub mod taskbar;
@@ -301,6 +301,37 @@ mod tests {
     }
 
     #[test]
+    fn log_entries_are_capped_on_a_char_boundary() {
+        let exact = "a".repeat(FRONTEND_LOG_ENTRY_MAX);
+        assert_eq!(cap_log_entry(&exact), exact, "at the cap nothing is cut");
+        let over = "a".repeat(FRONTEND_LOG_ENTRY_MAX * 3);
+        let capped = cap_log_entry(&over);
+        assert!(capped.len() < over.len());
+        assert!(
+            capped.len() <= FRONTEND_LOG_ENTRY_MAX + 64,
+            "{}",
+            capped.len()
+        );
+        assert!(capped.ends_with("[truncated]"));
+        // A multi-byte character straddling the limit must not be split.
+        let wide = "é".repeat(FRONTEND_LOG_ENTRY_MAX);
+        let capped = cap_log_entry(&wide);
+        assert!(capped.len() <= FRONTEND_LOG_ENTRY_MAX + 64);
+        assert!(capped.starts_with('é'));
+    }
+
+    #[test]
+    fn settings_over_one_mebibyte_are_refused() {
+        let small = serde_json::json!({ "outDir": "C:\\Music" });
+        assert!(settings_text(&small).is_ok());
+        let filler = |n: usize| serde_json::json!({ "x": "a".repeat(n) });
+        // The pretty-printed wrapper adds a few bytes: probe both sides of the limit.
+        assert!(settings_text(&filler(SETTINGS_MAX_BYTES - 64)).is_ok());
+        let err = settings_text(&filler(SETTINGS_MAX_BYTES)).unwrap_err();
+        assert!(err.to_string().contains("demasiado grande"), "{err}");
+    }
+
+    #[test]
     fn event_line_wraps_non_json() {
         let v = parse_event_line("  Progress 12%  ").unwrap();
         assert_eq!(v["ev"], "raw");
@@ -386,9 +417,39 @@ fn frontend_log(app: AppHandle, entry: String) -> Result<()> {
         .create(true)
         .append(true)
         .open(&path)?;
-    file.write_all(entry.as_bytes())?;
+    file.write_all(cap_log_entry(&entry).as_bytes())?;
     file.write_all(b"\n")?;
     Ok(())
+}
+
+/// Longest diagnostics entry kept; a longer one is cut and marked.
+const FRONTEND_LOG_ENTRY_MAX: usize = 16 * 1024;
+
+/// The entry as it is written: at most `FRONTEND_LOG_ENTRY_MAX` bytes, cut on a
+/// character boundary, with a marker when something was dropped.
+fn cap_log_entry(entry: &str) -> String {
+    if entry.len() <= FRONTEND_LOG_ENTRY_MAX {
+        return entry.to_string();
+    }
+    let mut end = FRONTEND_LOG_ENTRY_MAX;
+    while !entry.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{} ...[truncated]", &entry[..end])
+}
+
+/// Largest settings document the shell will write.
+const SETTINGS_MAX_BYTES: usize = 1024 * 1024;
+
+/// Serializes the settings for disk, refusing a document over the cap.
+fn settings_text(settings: &serde_json::Value) -> Result<String> {
+    let text = serde_json::to_string_pretty(settings)?;
+    if text.len() > SETTINGS_MAX_BYTES {
+        return Err(AppError::Msg(
+            "La configuración es demasiado grande para guardarla.".into(),
+        ));
+    }
+    Ok(text)
 }
 
 /// Keeps the newest half of a log, cutting at a line boundary so no entry is torn.
@@ -464,10 +525,7 @@ fn save_settings(state: State<AppState>, settings: serde_json::Value) -> Result<
     if let Some(dir) = state.settings_path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    std::fs::write(
-        &state.settings_path,
-        serde_json::to_string_pretty(&settings)?,
-    )?;
+    std::fs::write(&state.settings_path, settings_text(&settings)?)?;
     Ok(())
 }
 
@@ -601,7 +659,8 @@ fn lyrics_cache_set(
         .lyrics
         .lock()
         .unwrap()
-        .set(key, value, lyrics_cache::MAX_BYTES);
+        .try_set(key, value)
+        .map_err(AppError::Msg)?;
     schedule_lyrics_save(app);
     Ok(())
 }

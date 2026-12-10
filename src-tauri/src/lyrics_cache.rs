@@ -15,6 +15,12 @@ use std::path::Path;
 /// Upper bound for the serialized cache; old entries are evicted past it.
 pub const MAX_BYTES: usize = 5 * 1024 * 1024;
 
+/// Largest lyrics text one entry may hold (a synchronized lyric is a few KiB).
+pub const MAX_VALUE_BYTES: usize = 256 * 1024;
+
+/// Longest key accepted (keys are short track fingerprints).
+pub const MAX_KEY_BYTES: usize = 1024;
+
 /// Fixed per-entry overhead assumed on top of key + value lengths.
 const ENTRY_OVERHEAD: usize = 32;
 
@@ -99,6 +105,22 @@ impl LyricsCache {
     /// Approximate serialized size, as tracked incrementally.
     pub fn approx_bytes(&self) -> usize {
         self.total_bytes
+    }
+
+    /// `set` for values that come from the webview: an entry over the size caps is
+    /// refused and the cache is left untouched.
+    pub fn try_set(&mut self, key: String, value: String) -> Result<(), String> {
+        if key.is_empty() || key.len() > MAX_KEY_BYTES {
+            return Err("La clave de la letra no es válida.".to_string());
+        }
+        if value.len() > MAX_VALUE_BYTES {
+            return Err(format!(
+                "La letra es demasiado grande para guardarla (máximo {} KB).",
+                MAX_VALUE_BYTES / 1024
+            ));
+        }
+        self.set(key, value, MAX_BYTES);
+        Ok(())
     }
 
     /// Inserts or replaces a value, then evicts the oldest entries until the
@@ -189,6 +211,29 @@ mod tests {
         assert_eq!(c.get("1"), None);
         assert!(c.get("0").is_some());
         assert!(c.get("3").is_some());
+    }
+
+    #[test]
+    fn try_set_refuses_entries_over_the_caps_and_keeps_the_cache_intact() {
+        let mut c = LyricsCache::default();
+        c.try_set("ok".into(), "x".repeat(MAX_VALUE_BYTES)).unwrap();
+        let before = c.approx_bytes();
+        let err = c
+            .try_set("big".into(), "x".repeat(MAX_VALUE_BYTES + 1))
+            .unwrap_err();
+        assert!(err.contains("demasiado grande"), "{err}");
+        assert!(c.get("big").is_none());
+        assert_eq!(c.approx_bytes(), before);
+        // Replacing an existing key with an oversized value must not drop the old one.
+        assert!(c
+            .try_set("ok".into(), "y".repeat(MAX_VALUE_BYTES + 1))
+            .is_err());
+        assert_eq!(c.get("ok").map(str::len), Some(MAX_VALUE_BYTES));
+        c.try_set("k".repeat(MAX_KEY_BYTES), "v".into()).unwrap();
+        assert!(c
+            .try_set("k".repeat(MAX_KEY_BYTES + 1), "v".into())
+            .is_err());
+        assert!(c.try_set(String::new(), "v".into()).is_err());
     }
 
     #[test]

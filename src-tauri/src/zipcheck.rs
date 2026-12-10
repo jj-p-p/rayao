@@ -168,7 +168,10 @@ fn check_name(name: &[u8]) -> Result<(), String> {
     if name[0] == b'/' || name[0] == b'\\' {
         return bad();
     }
-    if name.split(|&c| c == b'/' || c == b'\\').any(|part| part == b"..") {
+    if name
+        .split(|&c| c == b'/' || c == b'\\')
+        .any(|part| part == b"..")
+    {
         return bad();
     }
     Ok(())
@@ -385,12 +388,14 @@ impl Inflater<'_> {
                 256 => return Ok(()),
                 257..=285 => {
                     let i = sym - 257;
-                    let len = usize::from(LENGTH_BASE[i]) + self.bits(u32::from(LENGTH_EXTRA[i]))? as usize;
+                    let len = usize::from(LENGTH_BASE[i])
+                        + self.bits(u32::from(LENGTH_EXTRA[i]))? as usize;
                     let d = self.decode(distcode)? as usize;
                     if d >= DIST_BASE.len() {
                         return Err(());
                     }
-                    let dist = usize::from(DIST_BASE[d]) + self.bits(u32::from(DIST_EXTRA[d]))? as usize;
+                    let dist =
+                        usize::from(DIST_BASE[d]) + self.bits(u32::from(DIST_EXTRA[d]))? as usize;
                     if dist as u64 > self.total || dist > WINDOW {
                         return Err(());
                     }
@@ -466,8 +471,7 @@ impl Inflater<'_> {
             return Err(());
         }
         let (lencode, left) = Huffman::new(&lens[..nlen]);
-        if left < 0 || (left > 0 && nlen != lencode.count[0] as usize + lencode.count[1] as usize)
-        {
+        if left < 0 || (left > 0 && nlen != lencode.count[0] as usize + lencode.count[1] as usize) {
             return Err(());
         }
         let (distcode, left) = Huffman::new(&lens[nlen..nlen + ndist]);
@@ -619,7 +623,10 @@ pub(crate) mod fixtures {
     /// One literal 0, then matches of length 258 at distance 1 (fixed code: symbol 285
     /// is the 8-bit code 0xC5, distance code 0 is five zero bits).
     pub fn deflate_zeros(count: u32) -> Vec<u8> {
-        assert!(count >= 1 && (count - 1) % 258 == 0, "count must be 1 + 258k");
+        assert!(
+            count >= 1 && (count - 1) % 258 == 0,
+            "count must be 1 + 258k"
+        );
         let mut bits = start_fixed_block();
         bits.literal(0);
         for _ in 0..(count - 1) / 258 {
@@ -823,7 +830,11 @@ mod tests {
                 "{name} was accepted"
             );
         }
-        validate(&build(&[stored("Skin/main.bmp", b"x"), stored("a..b.txt", b"x")])).unwrap();
+        validate(&build(&[
+            stored("Skin/main.bmp", b"x"),
+            stored("a..b.txt", b"x"),
+        ]))
+        .unwrap();
     }
 
     #[test]
@@ -857,7 +868,10 @@ mod tests {
         assert!(validate(&broken).is_err());
         // A local header offset that points at nothing.
         let mut bad_offset = small_skin();
-        let cd = bad_offset.windows(4).position(|w| w == b"PK\x01\x02").unwrap();
+        let cd = bad_offset
+            .windows(4)
+            .position(|w| w == b"PK\x01\x02")
+            .unwrap();
         bad_offset[cd + 42..cd + 46].copy_from_slice(&5u32.to_le_bytes());
         assert!(validate(&bad_offset).is_err());
     }

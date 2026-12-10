@@ -277,7 +277,9 @@ impl SkinStore {
         validate_bytes(bytes)?;
         if let Some(expected) = md5 {
             if !is_md5(expected) {
-                return Err(SkinError::Invalid("La huella de la skin no es válida.".into()));
+                return Err(SkinError::Invalid(
+                    "La huella de la skin no es válida.".into(),
+                ));
             }
             if !crate::md5::md5_hex(bytes).eq_ignore_ascii_case(expected) {
                 return Err(SkinError::Invalid(
