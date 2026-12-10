@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { api, type RipDone } from "../engine.ts";
-import { formatDuration, verdict, verifiedBy, type State, type Verdict } from "../state.ts";
+import { formatDuration, verdict, type State, type Verdict } from "../state.ts";
 import { Icon, type IconName } from "./Icon.tsx";
 import { Console } from "./Console.tsx";
 
@@ -14,44 +14,68 @@ interface Props {
   onListen?: (folder: string) => void;
 }
 
+const UNAUTHENTICATED =
+  "CUETools DB responde sin cifrado (http), así que su respuesta no se puede autenticar.";
+
 const copy: Record<Verdict, { icon: IconName; title: string; text: (d: RipDone) => string }> = {
-  exact: {
+  verified: {
     icon: "check",
-    title: "Copia exacta verificada",
-    text: (d) => {
-      const by = verifiedBy(d);
-      const source =
-        by === "both" ? "AccurateRip y CUETools DB" : by === "ctdb" ? "CUETools DB" : "AccurateRip";
-      return `Cada pista coincide bit a bit con las copias de otros usuarios en ${source}. No hay nada que reparar.`;
-    },
+    title: "Copia verificada con AccurateRip",
+    text: () => "Cada pista coincide bit a bit con las copias de otros usuarios en AccurateRip. No hay nada que reparar.",
   },
-  repaired: {
-    icon: "repair",
-    title: "Reparada con CUETools DB",
-    text: (d) =>
-      "El disco tenía sectores ilegibles; se reconstruyeron con los datos de paridad de la comunidad y la copia final verifica. Los archivos originales con errores quedaron en la subcarpeta \"original (con errores)\"." +
-      (d.repairStatus ? " " + d.repairStatus : ""),
-  },
-  errors: {
-    icon: "alert",
-    title: "",
-    text: (d) =>
-      d.canRepair
-        ? "Hay sectores que la lectora no pudo leer, pero CUETools DB tiene una referencia que puede reconstruirlos."
-        : "Hay sectores que la lectora no pudo leer y ninguna referencia en CUETools DB permite reconstruirlos. Puedes reintentar con modo Paranoico, limpiando el disco o con otra lectora." +
-          (d.repairStatus ? " " + d.repairStatus : ""),
+  "ctdb-only": {
+    icon: "info",
+    title: "Coincide solo con CUETools DB",
+    text: () =>
+      `AccurateRip no tiene este disco o no coincide. CUETools DB sí coincide, pero ${UNAUTHENTICATED} La copia no está confirmada de forma independiente: no la des por verificada.`,
   },
   unverified: {
     icon: "info",
-    title: "Sin referencia en las bases",
+    title: "Sin verificar",
     text: () =>
-      "Ni AccurateRip ni CUETools DB conocían este disco. La copia se leyó en modo seguro con reintentos y sin sectores con error, y tus sumas se enviaron a CUETools DB para que el siguiente usuario sí tenga contra qué comparar.",
+      "Ninguna base confirma esta copia. Se leyó en modo seguro con reintentos y sin sectores con error, pero no hay con qué compararla.",
   },
   mismatch: {
     icon: "alert",
     title: "No coincide con las referencias",
     text: () =>
       "La lectura no tuvo errores, pero las sumas no coinciden con las de otros usuarios. Suele ser una edición distinta del disco o un offset de lectora incorrecto. Revisa el log.",
+  },
+  errors: {
+    icon: "alert",
+    title: "",
+    text: (d) =>
+      d.canRepair
+        ? "Hay sectores que la lectora no pudo leer, pero CUETools DB tiene una referencia que puede reconstruirlos. La reparación usa datos que no se pueden autenticar; después se vuelve a comparar con AccurateRip."
+        : "Hay sectores que la lectora no pudo leer y ninguna referencia en CUETools DB permite reconstruirlos. Puedes reintentar con modo Paranoico, limpiando el disco o con otra lectora." +
+          (d.repairStatus ? " " + d.repairStatus : ""),
+  },
+  repaired: {
+    icon: "repair",
+    title: "Reparada y verificada",
+    text: (d) =>
+      "El disco tenía sectores ilegibles; se reconstruyeron con los datos de paridad de CUETools DB y los archivos reparados, leídos de nuevo desde el disco, coinciden con AccurateRip. Los archivos originales con errores quedaron en la subcarpeta \"original (con errores)\"." +
+      (d.repairStatus ? " " + d.repairStatus : ""),
+  },
+  "repaired-ctdb-only": {
+    icon: "alert",
+    title: "Reparada, confirmada solo por CUETools DB",
+    text: () =>
+      `Los sectores ilegibles se reconstruyeron con datos de CUETools DB y AccurateRip no tiene este disco, así que solo CUETools DB respalda el resultado. ${UNAUTHENTICATED} No la des por verificada. Los originales con errores quedaron en "original (con errores)".`,
+  },
+  "repaired-unconfirmed": {
+    icon: "alert",
+    title: "Reparada, sin confirmar",
+    text: () =>
+      'Se reparó con datos de CUETools DB, pero AccurateRip conoce el disco y el resultado no coincide (o no se pudo consultar). No la des por buena. Los originales con errores quedaron en "original (con errores)".',
+  },
+  "not-repaired": {
+    icon: "alert",
+    title: "No se reparó nada",
+    text: (d) =>
+      "La reparación no cambió ningún archivo." +
+      (d.failedSectors > 0 ? " Siguen los sectores que la lectora no pudo leer." : "") +
+      (d.repairStatus ? " " + d.repairStatus : ""),
   },
 };
 

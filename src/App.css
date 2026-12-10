@@ -954,19 +954,23 @@ textarea.input {
   flex: none;
 }
 
-.verdict.exact .mark,
+.verdict.verified .mark,
 .verdict.repaired .mark {
   background: var(--ok-soft);
   color: var(--ok);
 }
 
 .verdict.errors .mark,
-.verdict.mismatch .mark {
+.verdict.mismatch .mark,
+.verdict.repaired-unconfirmed .mark {
   background: var(--err-soft);
   color: var(--err);
 }
 
-.verdict.unverified .mark {
+.verdict.unverified .mark,
+.verdict.ctdb-only .mark,
+.verdict.repaired-ctdb-only .mark,
+.verdict.not-repaired .mark {
   background: var(--warn-soft);
   color: var(--warn);
 }

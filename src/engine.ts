@@ -98,6 +98,20 @@ export interface TrackResultDto {
   failedSectors: number;
 }
 
+/**
+ * Which source vouches for a copy (docs/01-arquitectura.md, "Verification state"). CUETools DB
+ * answers over plain http, so a value that rests on it alone is never shown as verified.
+ */
+export type Verification =
+  | "accuraterip"
+  | "ctdb-only"
+  | "unverified"
+  | "failed-sectors"
+  | "repaired-accuraterip"
+  | "repaired-ctdb-only"
+  | "repaired-unconfirmed"
+  | "not-repaired";
+
 export interface RipDone {
   ev: "done";
   status: string;
@@ -106,6 +120,8 @@ export interface RipDone {
   logPath?: string;
   logText?: string;
   failedSectors: number;
+  /** Absent from an older engine: readers fall back to `accurate`, conservatively. */
+  verification?: Verification;
   /** AccurateRip found the disc and every track matched. */
   accurate: boolean;
   /** CUETools DB found the disc and every track matched (independent of AccurateRip). */
@@ -148,6 +164,8 @@ export interface RepairDone {
   repaired: boolean;
   /** CUETools verification status after the attempt. */
   status: string;
+  /** Which source vouches for the result; absent from an older engine. */
+  verification?: Verification;
   /** Reason when nothing was repaired. */
   repairStatus?: string;
   cuePath: string;

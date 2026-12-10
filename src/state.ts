@@ -12,6 +12,7 @@ import type {
   RepairDone,
   RipDone,
   TrackResultDto,
+  Verification,
 } from "./engine.ts";
 import { DEFAULT_SETTINGS, type Settings } from "./settings.ts";
 
@@ -162,6 +163,9 @@ function applyRepairDone(previous: RipDone | null, e: RepairDone): RipDone {
   const merged: RipDone = {
     ...base,
     repaired: e.repaired,
+    // The repair's own verification replaces the rip's: it is about the files now on disk.
+    verification: e.verification,
+    accurate: e.verification ? e.verification === "repaired-accuraterip" : base.accurate,
     status: e.status,
     repairStatus: e.repairStatus,
     cuePath: e.cuePath || base.cuePath,
@@ -583,27 +587,71 @@ export function passLabel(read: ReadEvent | null): string {
   return "Lectura";
 }
 
-export type Verdict = "exact" | "repaired" | "errors" | "unverified" | "mismatch";
+export type Verdict =
+  | "verified"
+  | "ctdb-only"
+  | "unverified"
+  | "mismatch"
+  | "errors"
+  | "repaired"
+  | "repaired-ctdb-only"
+  | "repaired-unconfirmed"
+  | "not-repaired";
 
-/** Honest verdict of the result, in priority order. */
-export function verdict(done: RipDone, databases: State["databases"]): Verdict {
-  if (done.repaired) return "repaired";
-  if (done.failedSectors > 0) return "errors";
-  if (done.accurate || done.ctdbAccurate) return "exact";
-  const arFound = databases?.accurateRip.found ?? done.tracks.some((t) => t.arTotal > 0);
-  const ctdbFound = databases?.ctdb.found ?? done.tracks.some((t) => t.ctdbTotal > 0);
-  if (!arFound && !ctdbFound) return "unverified";
-  return "mismatch";
+const VERIFICATIONS: readonly Verification[] = [
+  "accuraterip",
+  "ctdb-only",
+  "unverified",
+  "failed-sectors",
+  "repaired-accuraterip",
+  "repaired-ctdb-only",
+  "repaired-unconfirmed",
+  "not-repaired",
+];
+
+/**
+ * The engine's `verification`, or, for an engine that does not send it, the most
+ * conservative reading of the old flags: only `accurate` (AccurateRip) counts as proof;
+ * `ctdbAccurate` never does.
+ */
+export function verificationOf(done: RipDone): Verification {
+  if (done.verification && VERIFICATIONS.includes(done.verification)) return done.verification;
+  if (done.repaired) return done.accurate ? "repaired-accuraterip" : "repaired-unconfirmed";
+  if (done.failedSectors > 0) return "failed-sectors";
+  return done.accurate ? "accuraterip" : "unverified";
 }
 
-export type VerifiedBy = "ar" | "ctdb" | "both" | "none";
+/** Honest verdict of the result: what the copy rests on, never CTDB alone as "verified". */
+export function verdict(done: RipDone, databases: State["databases"]): Verdict {
+  switch (verificationOf(done)) {
+    case "accuraterip":
+      return "verified";
+    case "ctdb-only":
+      return "ctdb-only";
+    case "failed-sectors":
+      return "errors";
+    case "repaired-accuraterip":
+      return "repaired";
+    case "repaired-ctdb-only":
+      return "repaired-ctdb-only";
+    case "repaired-unconfirmed":
+      return "repaired-unconfirmed";
+    case "not-repaired":
+      return "not-repaired";
+    case "unverified": {
+      const arFound = databases?.accurateRip.found ?? done.tracks.some((t) => t.arTotal > 0);
+      const ctdbFound = databases?.ctdb.found ?? done.tracks.some((t) => t.ctdbTotal > 0);
+      return arFound || ctdbFound ? "mismatch" : "unverified";
+    }
+  }
+}
 
-/** Which database confirmed the copy; only meaningful with verdict "exact". */
+export type VerifiedBy = "ar" | "none";
+
+/** The only source that proves a copy is AccurateRip (https); CTDB alone proves nothing. */
 export function verifiedBy(done: RipDone): VerifiedBy {
-  if (done.accurate && done.ctdbAccurate) return "both";
-  if (done.accurate) return "ar";
-  if (done.ctdbAccurate) return "ctdb";
-  return "none";
+  const v = verificationOf(done);
+  return v === "accuraterip" || v === "repaired-accuraterip" ? "ar" : "none";
 }
 
 export function formatDuration(seconds: number): string {

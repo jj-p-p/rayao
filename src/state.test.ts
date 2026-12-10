@@ -324,7 +324,7 @@ test("repair-done exitoso se fusiona con el resultado previo", () => {
   s = reducer(s, {
     type: "engine",
     at: 3,
-    event: { ev: "repair-done", repaired: true, status: "AR: rip accurate (40/40)", cuePath: "C:\\M\\a.cue", canRepair: false, tracks: [] },
+    event: { ev: "repair-done", repaired: true, status: "AR: rip accurate (40/40)", verification: "repaired-accuraterip", cuePath: "C:\\M\\a.cue", canRepair: false, tracks: [] },
   });
   eq(s.phase, "done");
   eq(s.done?.repaired, true);
@@ -352,7 +352,7 @@ test("repair-done fallido conserva errores, apaga canRepair y guarda el motivo",
   eq(s.done?.repairStatus, "sin paridad suficiente");
   eq(s.done?.failedSectors, 12, "los sectores con error siguen ahí");
   eq(s.done?.tracks[0].failedSectors, 12);
-  eq(verdict(s.done!, s.databases), "errors");
+  eq(verdict(s.done!, s.databases), "errors", "sin `verification` (motor antiguo) los sectores con error siguen mandando");
   assert(s.log.some((l) => l.text.includes("sin paridad suficiente")), "el motivo va al log");
 });
 
@@ -366,6 +366,7 @@ test("repair-done sin resultado previo construye un RipDone coherente", () => {
       ev: "repair-done",
       repaired: true,
       status: "AR: rip accurate (5/5)",
+      verification: "repaired-accuraterip",
       cuePath: "D:\\rips\\x\\x.cue",
       canRepair: false,
       tracks: [{ number: 1, title: "t", arConfidence: 5, arTotal: 5, arCrc: "AA", ctdbConfidence: 0, ctdbTotal: 0, failedSectors: 0 }],
@@ -474,32 +475,65 @@ test("trackStatuses marca hecha, leyendo y pendiente", () => {
   eq(trackStatuses(s, 3), ["done", "reading", "pending"]);
 });
 
-test("verdict cubre los cinco casos y ambas bases", () => {
+test("verdict sale de `verification`: cada valor tiene su estado", () => {
   const base: RipDone = {
-    ev: "done", status: "", cuePath: "", outDir: "", failedSectors: 0, accurate: true, ctdbAccurate: false, canRepair: false, repaired: false, elapsedSeconds: 0, tracks: [],
+    ev: "done", status: "", cuePath: "", outDir: "", failedSectors: 0, accurate: false, ctdbAccurate: false, canRepair: false, repaired: false, elapsedSeconds: 0, tracks: [],
   };
-  const dbs = { accurateRip: { found: true, total: 1, status: "" }, ctdb: { found: true, total: 1, status: "" }, offset: 0, offsetKnown: true };
-  eq(verdict(base, dbs), "exact");
-  eq(verdict({ ...base, repaired: true }, dbs), "repaired");
-  eq(verdict({ ...base, accurate: false, failedSectors: 3 }, dbs), "errors");
-  // A single bad sector already invalidates the copy, even if AccurateRip says it matches.
-  eq(verdict({ ...base, accurate: false, failedSectors: 1 }, dbs), "errors");
-  eq(verdict({ ...base, accurate: true, failedSectors: 1 }, dbs), "errors");
-  const none = { ...dbs, accurateRip: { found: false, total: 0, status: "" }, ctdb: { found: false, total: 0, status: "" } };
-  eq(verdict({ ...base, accurate: false }, none), "unverified");
-  eq(verdict({ ...base, accurate: false }, dbs), "mismatch");
-  // Only CUETools DB knows the disc and confirms: it is a verified copy, not a "mismatch".
-  const ctdbOnly = { ...dbs, accurateRip: { found: false, total: 0, status: "no encontrado" } };
-  eq(verdict({ ...base, accurate: false, ctdbAccurate: true }, ctdbOnly), "exact");
-  eq(verifiedBy({ ...base, accurate: false, ctdbAccurate: true }), "ctdb");
-  eq(verifiedBy({ ...base, accurate: true, ctdbAccurate: true }), "both");
-  eq(verifiedBy(base), "ar");
-  // AccurateRip knows the disc and does not match; CTDB does not know it: mismatch.
-  const arOnly = { ...dbs, ctdb: { found: false, total: 0, status: "no encontrado" } };
-  eq(verdict({ ...base, accurate: false, ctdbAccurate: false }, arOnly), "mismatch");
-  // Without `databases` (a result loaded without context) it is inferred from the tracks.
-  eq(verdict({ ...base, accurate: false, tracks: [{ number: 1, title: "t", arConfidence: 0, arTotal: 3, arCrc: "AA", ctdbConfidence: 0, ctdbTotal: 0, failedSectors: 0 }] }, null), "mismatch");
-  eq(verdict({ ...base, accurate: false }, null), "unverified");
+  const known = { accurateRip: { found: true, total: 1, status: "" }, ctdb: { found: true, total: 1, status: "" }, offset: 0, offsetKnown: true };
+  const none = { ...known, accurateRip: { found: false, total: 0, status: "" }, ctdb: { found: false, total: 0, status: "" } };
+  const v = (verification: RipDone["verification"], extra: Partial<RipDone> = {}, dbs: typeof known | null = known) => verdict({ ...base, verification, ...extra }, dbs);
+  eq(v("accuraterip", { accurate: true }), "verified");
+  eq(v("ctdb-only", { ctdbAccurate: true }), "ctdb-only");
+  eq(v("unverified", {}, none), "unverified");
+  eq(v("unverified"), "mismatch", "una base conoce el disco y no coincide");
+  eq(v("failed-sectors", { failedSectors: 3 }), "errors");
+  eq(v("repaired-accuraterip", { repaired: true, accurate: true }), "repaired");
+  eq(v("repaired-ctdb-only", { repaired: true }), "repaired-ctdb-only");
+  eq(v("repaired-unconfirmed", { repaired: true }), "repaired-unconfirmed");
+  eq(v("not-repaired", { failedSectors: 4 }), "not-repaired");
+  // CTDB alone never reads as verified, whatever the flags say.
+  eq(v("ctdb-only", { ctdbAccurate: true, accurate: false }, none) === "verified", false);
+  eq(v("repaired-ctdb-only", { repaired: true, ctdbAccurate: true }) === "repaired", false);
+  eq(v("repaired-unconfirmed", { repaired: true, ctdbAccurate: true }) === "repaired", false);
+  // The verification wins over loose flags: failed-sectors is never exact.
+  eq(v("failed-sectors", { failedSectors: 1, accurate: true }), "errors");
+  eq(verifiedBy({ ...base, verification: "accuraterip", accurate: true }), "ar");
+  eq(verifiedBy({ ...base, verification: "ctdb-only", ctdbAccurate: true }), "none", "CTDB solo no verifica");
+  eq(verifiedBy({ ...base, verification: "repaired-ctdb-only", ctdbAccurate: true }), "none");
+  eq(verifiedBy({ ...base, verification: "repaired-accuraterip", accurate: true }), "ar");
+});
+
+test("verdict sin `verification` (motor antiguo) es conservador: CTDB solo no cuenta", () => {
+  const base: RipDone = {
+    ev: "done", status: "", cuePath: "", outDir: "", failedSectors: 0, accurate: false, ctdbAccurate: false, canRepair: false, repaired: false, elapsedSeconds: 0, tracks: [],
+  };
+  const known = { accurateRip: { found: true, total: 1, status: "" }, ctdb: { found: true, total: 1, status: "" }, offset: 0, offsetKnown: true };
+  const none = { ...known, accurateRip: { found: false, total: 0, status: "" }, ctdb: { found: false, total: 0, status: "" } };
+  eq(verdict({ ...base, accurate: true }, known), "verified");
+  eq(verdict({ ...base, accurate: false, ctdbAccurate: true }, known), "mismatch", "solo CTDB: no es verificado");
+  eq(verdict({ ...base, ctdbAccurate: true }, none), "unverified");
+  eq(verdict({ ...base, failedSectors: 2, accurate: true }, known), "errors");
+  eq(verdict({ ...base, repaired: true, accurate: true }, known), "repaired");
+  eq(verdict({ ...base, repaired: true, ctdbAccurate: true }, known), "repaired-unconfirmed");
+  eq(verdict({ ...base }, null), "unverified");
+  eq(verdict({ ...base, tracks: [{ number: 1, title: "t", arConfidence: 0, arTotal: 3, arCrc: "AA", ctdbConfidence: 0, ctdbTotal: 0, failedSectors: 0 }] }, null), "mismatch");
+  eq(verifiedBy({ ...base, ctdbAccurate: true }), "none");
+  eq(verdict({ ...base, verification: "something-new" as RipDone["verification"], ctdbAccurate: true }, none), "unverified", "valor desconocido: conservador");
+});
+
+test("repair-done toma `verification` del motor y no hereda el del rip", () => {
+  let s = readyState();
+  s = reducer(s, { type: "rip-start", at: 0, testAndCopy: false });
+  s = reducer(s, { type: "engine", at: 1, event: { ...doneWithErrors, verification: "failed-sectors" } });
+  s = reducer(s, { type: "repair-start", at: 2, cuePath: doneWithErrors.cuePath });
+  s = reducer(s, {
+    type: "engine",
+    at: 3,
+    event: { ev: "repair-done", repaired: true, status: "CTDB: ok", verification: "repaired-ctdb-only", cuePath: "C:\\M\\a.cue", canRepair: false, tracks: [] },
+  });
+  eq(s.done?.verification, "repaired-ctdb-only");
+  eq(s.done?.accurate, false);
+  eq(verdict(s.done!, s.databases), "repaired-ctdb-only");
 });
 
 test("formatDuration y dirname", () => {
