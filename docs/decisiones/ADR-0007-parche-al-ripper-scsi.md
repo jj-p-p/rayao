@@ -53,6 +53,6 @@ What the patch does:
 - The build is done with `pnpm engine` (it compiles the ripper first and then the engine).
   `RestorePackagesWithLockFile` records that no package is restored.
 - Verification: only with hardware and a damaged disc (`docs/03-verificacion-manual.md`,
-  section 7). A rip of a healthy disc must not change at all.
+  section 8). A rip of a healthy disc must not change at all.
 - Risk: if a future CUETools version changes `FetchSectors`, the patch must be redone by
   hand; the diff is 107 lines.

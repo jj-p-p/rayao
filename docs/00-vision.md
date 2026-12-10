@@ -49,7 +49,9 @@ a chipped corner after a fall (First Impressions of Earth, The Strokes).
 
 ## What Rayao is not
 
-- It is not a music player.
+- It is not a general-purpose music player. Its Listen mode plays the FLAC files it rips
+  (see [`04-reproductor.md`](04-reproductor.md)), but it does not try to replace a full
+  media player.
 - It is not a general format converter or a library manager.
 - It does not replace the drive: a disc whose crack reaches the data area may be
   unrecoverable, and spinning it at high speed is dangerous. Rayao lowers the speed and

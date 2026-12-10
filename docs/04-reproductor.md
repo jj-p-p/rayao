@@ -1,8 +1,8 @@
 # Rayao: player
 
-Status: design proposal (2026-09-28). There is no code yet. No dependency is installed
-until the vetting (`docs/seguridad/vetado-reproductor-2026-09-28.md`, pending) is done and
-ADR-0005 and ADR-0006 are accepted.
+Status: implemented as the Listen mode. This document started as the design proposal of
+2026-09-28; the vetting (`docs/seguridad/vetado-reproductor-2026-09-28.md`) was completed and
+ADR-0005 and ADR-0006 were accepted on 2026-09-29 before any dependency was installed.
 
 ## What it is
 
