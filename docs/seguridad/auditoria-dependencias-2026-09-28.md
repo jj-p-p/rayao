@@ -1,218 +1,219 @@
-# Auditoría de dependencias a posteriori — 2026-09-28
+# After-the-fact dependency audit — 2026-09-28
 
-Alcance: todo lo descargado el 2026-09-28 para Rayao sin vetado previo (ver ADR-0002):
-paquetes npm (`pnpm-lock.yaml`), crates (`src-tauri/Cargo.lock`), restauración NuGet
-(`engine/obj/project.assets.json`) y binarios vendorizados (`vendor/cuetools`).
-Fecha de referencia para el cooldown: 2026-09-28. Auditor: revisión asistida, comandos
-de solo lectura; no se instaló ni actualizó nada.
+Scope: everything downloaded on 2026-09-28 for Rayao without prior vetting (see ADR-0002):
+npm packages (`pnpm-lock.yaml`), crates (`src-tauri/Cargo.lock`), NuGet restore
+(`engine/obj/project.assets.json`) and vendored binaries (`vendor/cuetools`).
+Reference date for the cooldown: 2026-09-28. Auditor: assisted review, read-only commands;
+nothing was installed or updated.
 
-## 1. Resumen y veredicto
+## 1. Summary and verdict
 
-| Ítem | Veredicto | Motivo |
+| Item | Verdict | Reason |
 |---|---|---|
-| Node (67 entradas de lock, 63 paquetes) | **Aceptar con cambios** | Todos legítimos, sin advisories, sin scripts de instalación ejecutados. 31 entradas (vite, rolldown, @tauri-apps/*) violan el cooldown de 7 días porque `pnpm-workspace.yaml` se creó después del `pnpm install`. `allowBuilds: esbuild` sobra: esbuild no está en el árbol. |
-| Rust (483 crates) | **Aceptar con cambios** | Todos de crates.io, propietarios esperados, sin `build.rs` con acceso a red, `cargo audit` sin vulnerabilidades. 17 crates (familia tauri 2.12 / plugins, tao, serde_with, brotli-decompressor, window-vibrancy) tienen menos de 7 días. `dirs` está duplicado (6.0.0 y 7.0.0). |
-| .NET | **Aceptar** | NuGet no restauró ningún paquete (`libraries: {}`). `Microsoft.NETFramework.ReferenceAssemblies` no se descargó; las referencias salen del targeting pack instalado en la máquina. Nada que vetar. |
-| Binarios vendorizados (CUETools 2.2.6) | **Aceptar con cambios** | Release oficial del repo `gchudov/cuetools.net`, licencia GPL-2.0-or-later (no "GPL v3" como dice ADR-0001). Trae 6 DLL nativas y 20 plugins de los que Rayao usa 5; incluye `Unrar.dll 6.11` y `SharpZipLib 0.85` con CVE conocidos. Se recomienda recortar el vendor a lo que se usa. |
+| Node (67 lock entries, 63 packages) | **Accept with changes** | All legitimate, no advisories, no install scripts executed. 31 entries (vite, rolldown, @tauri-apps/*) violate the 7-day cooldown because `pnpm-workspace.yaml` was created after the `pnpm install`. `allowBuilds: esbuild` is superfluous: esbuild is not in the tree. |
+| Rust (483 crates) | **Accept with changes** | All from crates.io, expected owners, no `build.rs` with network access, `cargo audit` with no vulnerabilities. 17 crates (tauri 2.12 family / plugins, tao, serde_with, brotli-decompressor, window-vibrancy) are less than 7 days old. `dirs` is duplicated (6.0.0 and 7.0.0). |
+| .NET | **Accept** | NuGet restored no packages (`libraries: {}`). `Microsoft.NETFramework.ReferenceAssemblies` was not downloaded; the references come from the targeting pack installed on the machine. Nothing to vet. |
+| Vendored binaries (CUETools 2.2.6) | **Accept with changes** | Official release of the `gchudov/cuetools.net` repo, license GPL-2.0-or-later (not "GPL v3" as ADR-0001 says). It ships 6 native DLLs and 20 plugins of which Rayao uses 5; it includes `Unrar.dll 6.11` and `SharpZipLib 0.85` with known CVEs. It is recommended to trim the vendor to what is used. |
 
-Decisiones que requieren al dueño: (a) regenerar lockfiles con cooldown o aceptar
-explícitamente las versiones recientes; (b) qué encoder FLAC conservar (solo Flake,
-administrado, o Flake + libFLAC nativo); (c) corregir la licencia declarada en ADR-0001
-y definir bajo qué licencia se distribuye Rayao.
+Decisions that require the owner: (a) regenerate lockfiles with cooldown or explicitly
+accept the recent versions; (b) which FLAC encoder to keep (only Flake, managed, or Flake +
+native libFLAC); (c) correct the license declared in ADR-0001 and define under which license
+Rayao is distributed.
 
-## 2. Inventario Node
+## 2. Node inventory
 
-Gestor: pnpm 11.7.0, Node 24.14.1. Lockfile v9.0, 67 entradas (63 paquetes únicos, 38
-opcionales por plataforma). `pnpm audit --json`: 0 advisories. OSV (ecosistema npm) sobre
-las 63 versiones: 0 advisories. Ninguna versión deprecada.
+Manager: pnpm 11.7.0, Node 24.14.1. Lockfile v9.0, 67 entries (63 unique packages, 38
+platform-optional). `pnpm audit --json`: 0 advisories. OSV (npm ecosystem) over the 63
+versions: 0 advisories. No deprecated version.
 
-Momento real de instalación: `pnpm-lock.yaml` y `node_modules/.modules.yaml` fechados
-2026-09-28 22:17 (UTC-3) = 2026-09-29T01:17Z. `pnpm-workspace.yaml` fechado 22:29, es decir
-**12 minutos después**: el cooldown de 10080 min no regía. Sí regía el default de pnpm 11
-(`minimumReleaseAge` = 1440 min), que todas las versiones cumplen. Umbral de 7 días
-respecto al instante de instalación: 2026-09-22T01:17Z.
+Actual installation moment: `pnpm-lock.yaml` and `node_modules/.modules.yaml` dated
+2026-09-28 22:17 (UTC-3) = 2026-09-29T01:17Z. `pnpm-workspace.yaml` dated 22:29, that is,
+**12 minutes later**: the 10080 min cooldown was not in force. The pnpm 11 default
+(`minimumReleaseAge` = 1440 min) was, and all versions meet it. 7-day threshold relative to
+the installation instant: 2026-09-22T01:17Z.
 
-### 2.1 Paquetes, publicador y fecha (registro npm)
+### 2.1 Packages, publisher and date (npm registry)
 
-| Paquete | Versión | Publicado (UTC) | Publica | Provenance | Cooldown 7d |
+| Package | Version | Published (UTC) | Published by | Provenance | 7d cooldown |
 |---|---|---|---|---|---|
-| @tauri-apps/api | 2.12.0 | 2026-09-26 16:05 | GitHub Actions (tauri-apps) | sí | **viola** (2 días) |
-| @tauri-apps/cli (+11 binarios `cli-*`) | 2.12.0 | 2026-09-26 17:08–17:11 | GitHub Actions (tauri-apps) | sí | **viola** |
-| @tauri-apps/plugin-dialog | 2.8.0 | 2026-09-26 22:55 | GitHub Actions (tauri-apps) | sí | **viola** |
-| @tauri-apps/plugin-opener | 2.6.0 | 2026-09-26 22:59 | GitHub Actions (tauri-apps) | sí | **viola** |
-| vite | 8.3.1 | 2026-09-24 12:26 | GitHub Actions (vitejs) | sí | **viola** (4 días) |
-| rolldown (+15 binarios `@rolldown/binding-*`) | 1.2.11 | 2026-09-24 13:54–14:30 | GitHub Actions (rolldown) | sí | **viola** |
-| @oxc-project/types | 0.151.0 | 2026-09-21 12:25 | GitHub Actions (oxc-project) | sí | cumple por 13 h |
-| @rolldown/pluginutils | 1.0.1 | 2026-05-13 | GitHub Actions | sí | cumple |
-| react, react-dom, scheduler | 19.3.0 / 19.3.0 / 0.28.0 | 2026-09-09 | GitHub Actions (fb, react-bot) | sí | cumple |
-| @types/react, @types/react-dom | 19.3.0 | 2026-09-09 | `types` (DefinitelyTyped) | no | cumple |
-| @vitejs/plugin-react | 6.1.1 | 2026-08-28 | GitHub Actions (vitejs) | sí | cumple |
-| typescript | 6.0.3 | 2026-04-16 | typescript-bot (Microsoft) | no | cumple |
-| lightningcss (+11 binarios) | 1.33.0 | 2026-07-20 | devongovett (Parcel) | no | cumple |
-| postcss | 8.5.28 | 2026-09-03 | GitHub Actions (postcss) | sí | cumple |
-| nanoid | 3.3.19 | 2026-09-10 | GitHub Actions (ai) | sí | cumple |
-| picomatch | 4.0.7 | 2026-08-24 | doowb (micromatch) | no | cumple |
-| tinyglobby | 0.2.17 | 2026-05-30 | GitHub Actions (SuperchupuDev) | sí | cumple |
-| fdir | 6.5.0 | 2025-08-14 | thecodrr | no | cumple |
-| detect-libc | 2.1.2 | 2025-10-05 | GitHub Actions (lovell) | sí | cumple |
-| csstype | 3.2.3 | 2025-11-17 | faddee | no | cumple |
-| picocolors | 1.1.1 | 2024-10-16 | alexeyraspopov | no | cumple |
-| source-map-js | 1.2.1 | 2024-09-08 | 7rulnik | no | cumple |
-| fsevents | 2.3.3 | 2023-08-21 | pipobscure | no | cumple (solo darwin, no instalado) |
+| @tauri-apps/api | 2.12.0 | 2026-09-26 16:05 | GitHub Actions (tauri-apps) | yes | **violates** (2 days) |
+| @tauri-apps/cli (+11 `cli-*` binaries) | 2.12.0 | 2026-09-26 17:08–17:11 | GitHub Actions (tauri-apps) | yes | **violates** |
+| @tauri-apps/plugin-dialog | 2.8.0 | 2026-09-26 22:55 | GitHub Actions (tauri-apps) | yes | **violates** |
+| @tauri-apps/plugin-opener | 2.6.0 | 2026-09-26 22:59 | GitHub Actions (tauri-apps) | yes | **violates** |
+| vite | 8.3.1 | 2026-09-24 12:26 | GitHub Actions (vitejs) | yes | **violates** (4 days) |
+| rolldown (+15 `@rolldown/binding-*` binaries) | 1.2.11 | 2026-09-24 13:54–14:30 | GitHub Actions (rolldown) | yes | **violates** |
+| @oxc-project/types | 0.151.0 | 2026-09-21 12:25 | GitHub Actions (oxc-project) | yes | meets by 13 h |
+| @rolldown/pluginutils | 1.0.1 | 2026-05-13 | GitHub Actions | yes | meets |
+| react, react-dom, scheduler | 19.3.0 / 19.3.0 / 0.28.0 | 2026-09-09 | GitHub Actions (fb, react-bot) | yes | meets |
+| @types/react, @types/react-dom | 19.3.0 | 2026-09-09 | `types` (DefinitelyTyped) | no | meets |
+| @vitejs/plugin-react | 6.1.1 | 2026-08-28 | GitHub Actions (vitejs) | yes | meets |
+| typescript | 6.0.3 | 2026-04-16 | typescript-bot (Microsoft) | no | meets |
+| lightningcss (+11 binaries) | 1.33.0 | 2026-07-20 | devongovett (Parcel) | no | meets |
+| postcss | 8.5.28 | 2026-09-03 | GitHub Actions (postcss) | yes | meets |
+| nanoid | 3.3.19 | 2026-09-10 | GitHub Actions (ai) | yes | meets |
+| picomatch | 4.0.7 | 2026-08-24 | doowb (micromatch) | no | meets |
+| tinyglobby | 0.2.17 | 2026-05-30 | GitHub Actions (SuperchupuDev) | yes | meets |
+| fdir | 6.5.0 | 2025-08-14 | thecodrr | no | meets |
+| detect-libc | 2.1.2 | 2025-10-05 | GitHub Actions (lovell) | yes | meets |
+| csstype | 3.2.3 | 2025-11-17 | faddee | no | meets |
+| picocolors | 1.1.1 | 2024-10-16 | alexeyraspopov | no | meets |
+| source-map-js | 1.2.1 | 2024-09-08 | 7rulnik | no | meets |
+| fsevents | 2.3.3 | 2023-08-21 | pipobscure | no | meets (darwin only, not installed) |
 
-Legitimidad: los 63 nombres coinciden letra por letra con los paquetes canónicos y sus
-`repository` apuntan a los repos oficiales (tauri-apps/tauri, tauri-apps/plugins-workspace,
-vitejs/vite, rolldown/rolldown, oxc-project/oxc, facebook react, microsoft/TypeScript,
-parcel-bundler/lightningcss, postcss/postcss, ai/nanoid, micromatch/picomatch, etc.).
-Los mantenedores listados en el registro son los históricos de cada proyecto. No hay
-typosquats ni paquetes de publicadores desconocidos. `nanoid` queda en la rama 3.x
-porque `postcss` exige `^3.3.11`; 3.3.19 es una publicación de mantenimiento del mismo
-autor con provenance.
+Legitimacy: the 63 names match the canonical packages letter by letter and their
+`repository` fields point to the official repos (tauri-apps/tauri,
+tauri-apps/plugins-workspace, vitejs/vite, rolldown/rolldown, oxc-project/oxc, facebook
+react, microsoft/TypeScript, parcel-bundler/lightningcss, postcss/postcss, ai/nanoid,
+micromatch/picomatch, etc.). The maintainers listed in the registry are the historical ones
+of each project. There are no typosquats or packages from unknown publishers. `nanoid`
+stays on the 3.x branch because `postcss` requires `^3.3.11`; 3.3.19 is a maintenance
+release by the same author with provenance.
 
-Versión más nueva que sí cumpliría el cooldown (para regenerar el lock): vite 8.3.0
+Newest version that would meet the cooldown (to regenerate the lock): vite 8.3.0
 (2026-09-10), rolldown 1.2.9 (2026-09-16), @tauri-apps/api 2.11.1 (2026-06-17),
-@tauri-apps/cli 2.11.5 (2026-09-20), plugin-dialog 2.7.3 y plugin-opener 2.5.5 (2026-08-31).
-Salvo vite/rolldown, son exactamente las versiones del lock ya aceptado de OptiToggle.
+@tauri-apps/cli 2.11.5 (2026-09-20), plugin-dialog 2.7.3 and plugin-opener 2.5.5
+(2026-08-31). Except for vite/rolldown, they are exactly the versions of the already accepted
+OptiToggle lock.
 
-### 2.2 Scripts de instalación
+### 2.2 Install scripts
 
-Se leyeron los `package.json` instalados en `node_modules/.pnpm` y los metadatos del
-registro de las 63 versiones:
+The installed `package.json` files in `node_modules/.pnpm` and the registry metadata of the
+63 versions were read:
 
-- Ningún paquete instalado declara `preinstall`, `install` ni `postinstall`.
-- `lightningcss@1.33.0` declara `prepare: patch-package`; pnpm no ejecuta `prepare` en
-  dependencias de registro (solo en dependencias git). No corrió.
-- `fsevents@2.3.3` declara `install: node-gyp rebuild`; es `os: [darwin]`, optativo, y
-  figura en `.modules.yaml` como omitido en Windows. No se descargó ni corrió.
-- `.modules.yaml` no registra ningún build ejecutado ni ignorado. Consistente con pnpm 11,
-  que bloquea builds no listados en `allowBuilds` (`strictDepBuilds` por defecto).
-- **esbuild no está en el árbol.** Vite 8 usa rolldown (binario napi, sin postinstall) y
-  declara esbuild solo como peer opcional. La entrada `allowBuilds: { esbuild: true }` no
-  autoriza nada hoy; si en el futuro algo arrastra esbuild, quedaría preaprobado sin
-  revisión. Conviene quitarla.
+- No installed package declares `preinstall`, `install` or `postinstall`.
+- `lightningcss@1.33.0` declares `prepare: patch-package`; pnpm does not run `prepare` in
+  registry dependencies (only in git dependencies). It did not run.
+- `fsevents@2.3.3` declares `install: node-gyp rebuild`; it is `os: [darwin]`, optional, and
+  appears in `.modules.yaml` as skipped on Windows. It was neither downloaded nor run.
+- `.modules.yaml` records no build executed or ignored. Consistent with pnpm 11, which
+  blocks builds not listed in `allowBuilds` (`strictDepBuilds` by default).
+- **esbuild is not in the tree.** Vite 8 uses rolldown (napi binary, no postinstall) and
+  declares esbuild only as an optional peer. The `allowBuilds: { esbuild: true }` entry
+  authorizes nothing today; if something pulls in esbuild in the future, it would be
+  pre-approved without review. It should be removed.
 
-### 2.3 Comparación con OptiToggle (lock aceptado)
+### 2.3 Comparison with OptiToggle (accepted lock)
 
-Idéntico en 48 entradas (react 19.3.0, vite 8.3.1, rolldown 1.2.11 y bindings,
+Identical in 48 entries (react 19.3.0, vite 8.3.1, rolldown 1.2.11 and bindings,
 lightningcss 1.33.0, typescript 6.0.3, postcss 8.5.28, @vitejs/plugin-react 6.1.1, etc.).
-Diferencias:
+Differences:
 
-- Nuevo en Rayao (solo cambios de versión, mismos publicadores): @tauri-apps/api
-  2.11.1 → 2.12.0, @tauri-apps/cli 2.11.5 → 2.12.0 (y sus 11 binarios), plugin-dialog
-  2.7.3 → 2.8.0, plugin-opener 2.5.5 → 2.6.0.
-- Ausente en Rayao: toda la cadena de pruebas de OptiToggle (vitest 5.0.1, chai,
-  @vitest/*, @jridgewell/*, magic-string, tinybench, etc.). Rayao no tiene tests JS aún.
-- Nota colateral: `OptiToggle/pnpm-workspace.yaml` usa `onlyBuiltDependencies`, clave
-  eliminada en pnpm 11 (reemplazada por `allowBuilds`). Con pnpm 11.7 esa allowlist ya no
-  tiene efecto allí.
+- New in Rayao (only version changes, same publishers): @tauri-apps/api 2.11.1 → 2.12.0,
+  @tauri-apps/cli 2.11.5 → 2.12.0 (and its 11 binaries), plugin-dialog 2.7.3 → 2.8.0,
+  plugin-opener 2.5.5 → 2.6.0.
+- Absent in Rayao: OptiToggle's whole test chain (vitest 5.0.1, chai, @vitest/*,
+  @jridgewell/*, magic-string, tinybench, etc.). Rayao has no JS tests yet.
+- Side note: `OptiToggle/pnpm-workspace.yaml` uses `onlyBuiltDependencies`, a key removed in
+  pnpm 11 (replaced by `allowBuilds`). With pnpm 11.7 that allowlist has no effect there.
 
-## 3. Inventario Rust
+## 3. Rust inventory
 
-`Cargo.lock` con 483 crates + `rayao`, todos con `source = registry+https://github.com/rust-lang/crates.io-index`
-(ninguna dependencia git ni path externa). Toolchain: cargo/rustc 1.96.0. Fecha del lock:
-2026-09-28 22:26 (UTC-3) = 2026-09-29T01:26Z; umbral de 7 días: 2026-09-22T01:26Z.
+`Cargo.lock` with 483 crates + `rayao`, all with
+`source = registry+https://github.com/rust-lang/crates.io-index` (no git dependency or
+external path). Toolchain: cargo/rustc 1.96.0. Lock date: 2026-09-28 22:26 (UTC-3) =
+2026-09-29T01:26Z; 7-day threshold: 2026-09-22T01:26Z.
 
-Herramientas: `cargo audit` 0.22.2 (ya instalado; base RustSec de 1273 advisories
-actualizada 2026-09-28) y consulta OSV por lote de las 483 versiones.
+Tools: `cargo audit` 0.22.2 (already installed; RustSec database of 1273 advisories updated
+2026-09-28) and a batch OSV query of the 483 versions.
 
-- Vulnerabilidades: **0**.
-- Avisos: RUSTSEC-2024-0370 `proc-macro-error 1.0.4` (sin mantenimiento) y RUSTSEC-2024-0429
-  `glib 0.18.5` (unsoundness). Ambos están solo en el subárbol GTK de Linux:
-  `cargo tree -i` para el target Windows no los encuentra ("nothing to print"). No se
-  compilan en el binario de Rayao. Ambos existen también en el lock de OptiToggle.
+- Vulnerabilities: **0**.
+- Warnings: RUSTSEC-2024-0370 `proc-macro-error 1.0.4` (unmaintained) and RUSTSEC-2024-0429
+  `glib 0.18.5` (unsoundness). Both are only in the Linux GTK subtree: `cargo tree -i` for
+  the Windows target does not find them ("nothing to print"). They are not compiled into
+  Rayao's binary. Both also exist in OptiToggle's lock.
 
-### 3.1 Los 46 crates nuevos o actualizados respecto a OptiToggle
+### 3.1 The 46 crates new or updated relative to OptiToggle
 
-Fuente: `https://crates.io/api/v1/crates/<name>` y `/owners`. Ninguno yanked. Columna
-`build.rs` según el código descargado en `~/.cargo/registry/src`.
+Source: `https://crates.io/api/v1/crates/<name>` and `/owners`. None yanked. `build.rs`
+column according to the code downloaded in `~/.cargo/registry/src`.
 
-| Crate | Versión | Publicado | Publica / propietarios | Repositorio | build.rs | Cooldown 7d |
+| Crate | Version | Published | Published by / owners | Repository | build.rs | 7d cooldown |
 |---|---|---|---|---|---|---|
-| tauri | 2.12.0 | 2026-09-26 | tauri-bot | tauri-apps/tauri | sí (cfg, Android; sin red) | **viola** |
-| tauri-build | 2.7.0 | 2026-09-26 | tauri-bot | tauri-apps/tauri | no | **viola** |
-| tauri-codegen | 2.7.0 | 2026-09-26 | tauri-bot | tauri-apps/tauri | no | **viola** |
-| tauri-macros | 2.7.0 | 2026-09-26 | tauri-bot | tauri-apps/tauri | no | **viola** |
-| tauri-plugin | 2.7.0 | 2026-09-26 | tauri-bot | tauri-apps/tauri | no | **viola** |
-| tauri-runtime | 2.12.0 | 2026-09-26 | tauri-bot | tauri-apps/tauri | sí (cfg) | **viola** |
-| tauri-runtime-wry | 2.12.0 | 2026-09-26 | tauri-bot | tauri-apps/tauri | sí (cfg) | **viola** |
-| tauri-utils | 2.10.0 | 2026-09-26 | tauri-bot, nothingismagick | tauri-apps/tauri | no | **viola** |
-| tauri-plugin-dialog | 2.8.0 | 2026-09-26 | tauri-bot | tauri-apps/plugins-workspace | sí (permisos) | **viola** |
-| tauri-plugin-fs | 2.6.0 | 2026-09-26 | tauri-bot | tauri-apps/plugins-workspace | sí (permisos) | **viola** |
-| tauri-plugin-opener | 2.6.0 | 2026-09-26 | tauri-bot | tauri-apps/plugins-workspace | sí (permisos) | **viola** |
-| tauri-plugin-single-instance | 2.5.0 | 2026-09-26 | tauri-bot | tauri-apps/plugins-workspace | no | **viola** |
-| tao | 0.37.1 | 2026-09-26 | tauri-bot | tauri-apps/tao | no | **viola** |
-| serde_with | 3.24.0 | 2026-09-26 | trusted publishing GitHub `jonasbb/serde_with` (run 36256488764) | jonasbb/serde_with | no | **viola** |
-| serde_with_macros | 3.24.0 | 2026-09-26 | ídem | jonasbb/serde_with | no | **viola** |
-| brotli-decompressor | 6.0.1 | 2026-09-24 | danielrh (Dropbox) | dropbox/rust-brotli-decompressor | no | **viola** |
-| window-vibrancy | 0.8.1 | 2026-09-22 17:05 | tauri-bot | tauri-apps/tauri-plugin-vibrancy | no | **viola** (6 d 8 h) |
-| tray-icon | 0.25.1 | 2026-09-16 | tauri-bot | tauri-apps/tray-icon | sí (cfg) | cumple |
-| muda | 0.20.0 | 2026-09-11 | tauri-bot | tauri-apps/muda | sí (cfg) | cumple |
-| wry | 0.57.0 | 2026-09-08 | tauri-bot, wusyong | tauri-apps/wry | sí (cfg; Kotlin solo Android) | cumple |
-| cssparser-macros | 0.7.1 | 2026-09-07 | SimonSapin, servo:cargo-publish | servo/rust-cssparser | no | cumple |
-| dirs | 7.0.0 | 2026-09-05 | soc | codeberg.org/dirs/dirs-rs | no | cumple |
-| brotli | 9.0.0 | 2026-09-02 | danielrh; SimonSapin, servo | dropbox/rust-brotli | no | cumple |
-| cargo_toml | 1.0.1 | 2026-09-01 | kornelski | gitlab.com/lib.rs/cargo_toml | no | cumple |
-| ctor | 1.0.13 | 2026-08-09 | mmastrac | mmastrac/linktime | no | cumple |
-| infer | 0.22.0 | 2026-07-15 | bojand | bojand/infer | no | cumple |
-| alloc-no-stdlib | 3.0.0 | 2026-06-14 | danielrh | dropbox/rust-alloc-no-stdlib | no | cumple |
-| alloc-stdlib | 0.3.0 | 2026-06-14 | danielrh | dropbox/rust-alloc-no-stdlib | no | cumple |
-| dom_query | 0.28.0 | 2026-05-18 | niklak | niklak/dom_query | no | cumple |
-| selectors | 0.38.0 | 2026-05-06 | mrobinson; servo | servo/stylo | sí (genera tabla de atributos; sin red) | cumple |
-| json-patch | 4.2.0 | 2026-04-30 | idubrov | idubrov/json-patch | no | cumple |
-| cssparser | 0.37.0 | 2026-03-17 | emilio; servo | servo/rust-cssparser | no | cumple |
-| html5ever | 0.39.0 | 2026-03-13 | jdm; servo | servo/html5ever | no | cumple |
-| markup5ever | 0.39.0 | 2026-03-13 | jdm; servo | servo/html5ever | no | cumple |
-| webview2-com | 0.39.1 | 2026-03-11 | wravery | wravery/webview2-rs | no | cumple |
-| webview2-com-sys | 0.39.1 | 2026-03-11 | wravery | wravery/webview2-rs | sí (copia el SDK WebView2 incluido en el crate; sin red) | cumple |
-| cfb | 0.14.0 | 2026-02-13 | mdsteele | mdsteele/rust-cfb | no | cumple |
-| urlpattern | 0.6.0 | 2026-02-12 | trusted publishing GitHub `denoland/rust-urlpattern` | denoland/rust-urlpattern | no | cumple |
-| windows | 0.62.2 | 2025-10-06 | kennykerr (Microsoft) | microsoft/windows-rs | no | cumple |
-| windows-collections | 0.3.2 | 2025-10-06 | kennykerr | microsoft/windows-rs | no | cumple |
-| windows-future | 0.3.2 | 2025-10-06 | kennykerr | microsoft/windows-rs | no | cumple |
-| windows-numerics | 0.3.1 | 2025-10-06 | kennykerr | microsoft/windows-rs | no | cumple |
-| windows-threading | 0.2.1 | 2025-10-06 | kennykerr | microsoft/windows-rs | no | cumple |
-| keyboard-types | 0.8.3 | 2025-10-02 | madsmtm; rust-windowing | rust-windowing/keyboard-types | no | cumple |
-| jsonptr | 0.7.1 | 2025-02-16 | chanced | chanced/jsonptr | no | cumple |
-| ndk-context | 0.1.1 | 2022-04-19 | francesca64; rust-windowing, rust-mobile | rust-windowing/android-ndk-rs | — (solo Android; ni siquiera se descargó) | cumple |
+| tauri | 2.12.0 | 2026-09-26 | tauri-bot | tauri-apps/tauri | yes (cfg, Android; no network) | **violates** |
+| tauri-build | 2.7.0 | 2026-09-26 | tauri-bot | tauri-apps/tauri | no | **violates** |
+| tauri-codegen | 2.7.0 | 2026-09-26 | tauri-bot | tauri-apps/tauri | no | **violates** |
+| tauri-macros | 2.7.0 | 2026-09-26 | tauri-bot | tauri-apps/tauri | no | **violates** |
+| tauri-plugin | 2.7.0 | 2026-09-26 | tauri-bot | tauri-apps/tauri | no | **violates** |
+| tauri-runtime | 2.12.0 | 2026-09-26 | tauri-bot | tauri-apps/tauri | yes (cfg) | **violates** |
+| tauri-runtime-wry | 2.12.0 | 2026-09-26 | tauri-bot | tauri-apps/tauri | yes (cfg) | **violates** |
+| tauri-utils | 2.10.0 | 2026-09-26 | tauri-bot, nothingismagick | tauri-apps/tauri | no | **violates** |
+| tauri-plugin-dialog | 2.8.0 | 2026-09-26 | tauri-bot | tauri-apps/plugins-workspace | yes (permissions) | **violates** |
+| tauri-plugin-fs | 2.6.0 | 2026-09-26 | tauri-bot | tauri-apps/plugins-workspace | yes (permissions) | **violates** |
+| tauri-plugin-opener | 2.6.0 | 2026-09-26 | tauri-bot | tauri-apps/plugins-workspace | yes (permissions) | **violates** |
+| tauri-plugin-single-instance | 2.5.0 | 2026-09-26 | tauri-bot | tauri-apps/plugins-workspace | no | **violates** |
+| tao | 0.37.1 | 2026-09-26 | tauri-bot | tauri-apps/tao | no | **violates** |
+| serde_with | 3.24.0 | 2026-09-26 | GitHub trusted publishing `jonasbb/serde_with` (run 36256488764) | jonasbb/serde_with | no | **violates** |
+| serde_with_macros | 3.24.0 | 2026-09-26 | idem | jonasbb/serde_with | no | **violates** |
+| brotli-decompressor | 6.0.1 | 2026-09-24 | danielrh (Dropbox) | dropbox/rust-brotli-decompressor | no | **violates** |
+| window-vibrancy | 0.8.1 | 2026-09-22 17:05 | tauri-bot | tauri-apps/tauri-plugin-vibrancy | no | **violates** (6 d 8 h) |
+| tray-icon | 0.25.1 | 2026-09-16 | tauri-bot | tauri-apps/tray-icon | yes (cfg) | meets |
+| muda | 0.20.0 | 2026-09-11 | tauri-bot | tauri-apps/muda | yes (cfg) | meets |
+| wry | 0.57.0 | 2026-09-08 | tauri-bot, wusyong | tauri-apps/wry | yes (cfg; Kotlin only Android) | meets |
+| cssparser-macros | 0.7.1 | 2026-09-07 | SimonSapin, servo:cargo-publish | servo/rust-cssparser | no | meets |
+| dirs | 7.0.0 | 2026-09-05 | soc | codeberg.org/dirs/dirs-rs | no | meets |
+| brotli | 9.0.0 | 2026-09-02 | danielrh; SimonSapin, servo | dropbox/rust-brotli | no | meets |
+| cargo_toml | 1.0.1 | 2026-09-01 | kornelski | gitlab.com/lib.rs/cargo_toml | no | meets |
+| ctor | 1.0.13 | 2026-08-09 | mmastrac | mmastrac/linktime | no | meets |
+| infer | 0.22.0 | 2026-07-15 | bojand | bojand/infer | no | meets |
+| alloc-no-stdlib | 3.0.0 | 2026-06-14 | danielrh | dropbox/rust-alloc-no-stdlib | no | meets |
+| alloc-stdlib | 0.3.0 | 2026-06-14 | danielrh | dropbox/rust-alloc-no-stdlib | no | meets |
+| dom_query | 0.28.0 | 2026-05-18 | niklak | niklak/dom_query | no | meets |
+| selectors | 0.38.0 | 2026-05-06 | mrobinson; servo | servo/stylo | yes (generates attribute table; no network) | meets |
+| json-patch | 4.2.0 | 2026-04-30 | idubrov | idubrov/json-patch | no | meets |
+| cssparser | 0.37.0 | 2026-03-17 | emilio; servo | servo/rust-cssparser | no | meets |
+| html5ever | 0.39.0 | 2026-03-13 | jdm; servo | servo/html5ever | no | meets |
+| markup5ever | 0.39.0 | 2026-03-13 | jdm; servo | servo/html5ever | no | meets |
+| webview2-com | 0.39.1 | 2026-03-11 | wravery | wravery/webview2-rs | no | meets |
+| webview2-com-sys | 0.39.1 | 2026-03-11 | wravery | wravery/webview2-rs | yes (copies the WebView2 SDK included in the crate; no network) | meets |
+| cfb | 0.14.0 | 2026-02-13 | mdsteele | mdsteele/rust-cfb | no | meets |
+| urlpattern | 0.6.0 | 2026-02-12 | GitHub trusted publishing `denoland/rust-urlpattern` | denoland/rust-urlpattern | no | meets |
+| windows | 0.62.2 | 2025-10-06 | kennykerr (Microsoft) | microsoft/windows-rs | no | meets |
+| windows-collections | 0.3.2 | 2025-10-06 | kennykerr | microsoft/windows-rs | no | meets |
+| windows-future | 0.3.2 | 2025-10-06 | kennykerr | microsoft/windows-rs | no | meets |
+| windows-numerics | 0.3.1 | 2025-10-06 | kennykerr | microsoft/windows-rs | no | meets |
+| windows-threading | 0.2.1 | 2025-10-06 | kennykerr | microsoft/windows-rs | no | meets |
+| keyboard-types | 0.8.3 | 2025-10-02 | madsmtm; rust-windowing | rust-windowing/keyboard-types | no | meets |
+| jsonptr | 0.7.1 | 2025-02-16 | chanced | chanced/jsonptr | no | meets |
+| ndk-context | 0.1.1 | 2022-04-19 | francesca64; rust-windowing, rust-mobile | rust-windowing/android-ndk-rs | — (Android only; not even downloaded) | meets |
 
-Observaciones:
+Observations:
 
-- Todos los propietarios son los esperados para cada proyecto (organización tauri-apps
-  vía `tauri-bot`, Servo, Dropbox, Microsoft, Deno, rust-windowing, y autores individuales
-  de larga trayectoria). `dirs` se movió de GitHub a Codeberg por decisión de su autor
-  (`soc`); es el mismo crate y propietario.
-- `build.rs`: 11 de los 46 tienen script de build. Ninguno abre conexiones ni ejecuta
-  descargas: emiten `cargo:rustc-cfg`, leen variables `CARGO_CFG_*`, generan esquemas de
-  permisos (plugins) o copian archivos incluidos en el propio `.crate`.
-- `dirs 7.0.0` entra porque `tauri 2.12.0` y `tauri-build 2.7.0` declaran `dirs = "7"`;
-  Rayao declara `dirs = "6"`, así que el lock contiene **dos copias** (6.0.0 y 7.0.0).
-- Con `cargo tree -i` se confirmó que brotli, cfb/infer, dom_query, cargo_toml, etc. son
-  transitivas de `tauri-utils`, `tauri-codegen` y `tauri-build` (procesado de
-  `tauri.conf.json`, HTML e íconos en tiempo de compilación), no de código de Rayao.
+- All owners are the expected ones for each project (the tauri-apps organization via
+  `tauri-bot`, Servo, Dropbox, Microsoft, Deno, rust-windowing, and long-standing individual
+  authors). `dirs` moved from GitHub to Codeberg by decision of its author (`soc`); it is the
+  same crate and owner.
+- `build.rs`: 11 of the 46 have a build script. None opens connections or runs downloads:
+  they emit `cargo:rustc-cfg`, read `CARGO_CFG_*` variables, generate permission schemas
+  (plugins) or copy files included in the `.crate` itself.
+- `dirs 7.0.0` comes in because `tauri 2.12.0` and `tauri-build 2.7.0` declare `dirs = "7"`;
+  Rayao declares `dirs = "6"`, so the lock contains **two copies** (6.0.0 and 7.0.0).
+- With `cargo tree -i` it was confirmed that brotli, cfb/infer, dom_query, cargo_toml, etc.
+  are transitive dependencies of `tauri-utils`, `tauri-codegen` and `tauri-build`
+  (compile-time processing of `tauri.conf.json`, HTML and icons), not of Rayao's code.
 
-Versión más nueva que cumpliría el cooldown para los 17 que lo violan: tauri 2.11.6
+Newest version that would meet the cooldown for the 17 that violate it: tauri 2.11.6
 (2026-09-19), tauri-build/codegen/macros/plugin 2.6.3, tauri-runtime 2.11.3,
 tauri-runtime-wry 2.11.4, tauri-utils 2.9.3, plugin-dialog 2.7.3, plugin-fs 2.5.2,
 plugin-opener 2.5.5, plugin-single-instance 2.4.5, tao 0.37.0, serde_with 3.23.0,
-brotli-decompressor 6.0.0, window-vibrancy 0.8.0. Coinciden con el lock de OptiToggle
-(salvo tao y window-vibrancy, cuya versión la fija tauri-runtime-wry).
+brotli-decompressor 6.0.0, window-vibrancy 0.8.0. They match OptiToggle's lock (except tao
+and window-vibrancy, whose version is pinned by tauri-runtime-wry).
 
-### 3.2 Cooldown equivalente en Rust
+### 3.2 Equivalent cooldown in Rust
 
-Cargo no tiene `minimumReleaseAge`. Opciones, en orden de esfuerzo:
+Cargo has no `minimumReleaseAge`. Options, in order of effort:
 
-1. **Política de lockfile (ya aplicable).** `Cargo.lock` está versionado; cada cambio de
-   dependencias se hace con `cargo update -p <crate> --precise <ver>` y se revisa el diff
-   del lock antes de commitear. Nunca `cargo update` a ciegas.
-2. **Verificador de antigüedad (script propio, sin instalar nada).** Un script que lea
-   `Cargo.lock`, consulte `https://crates.io/api/v1/crates/<name>/versions` y falle si
-   alguna versión tiene menos de N días. Esbozo (Python 3, ya disponible en la máquina):
+1. **Lockfile policy (already applicable).** `Cargo.lock` is versioned; every dependency
+   change is made with `cargo update -p <crate> --precise <ver>` and the lock diff is
+   reviewed before committing. Never a blind `cargo update`.
+2. **Age checker (own script, nothing to install).** A script that reads `Cargo.lock`,
+   queries `https://crates.io/api/v1/crates/<name>/versions` and fails if any version is
+   younger than N days. Sketch (Python 3, already available on the machine):
 
    ```python
-   # scripts/cargo-cooldown.py  --  falla si un crate del lock tiene < 7 dias
+   # scripts/cargo-cooldown.py  --  fails if a crate in the lock is < 7 days old
    import re, json, sys, time, urllib.request
    from datetime import datetime, timezone, timedelta
-   MIN = timedelta(days=7); HDR = {"User-Agent": "rayao-cooldown (juanpbarrigaq@gmail.com)"}
+   MIN = timedelta(days=7); HDR = {"User-Agent": "rayao-cooldown (contact@example.com)"}
    lock = open("src-tauri/Cargo.lock", encoding="utf-8").read()
    pairs = re.findall(r'name = "([^"]+)"\nversion = "([^"]+)"\nsource = "registry', lock)
    bad = []
@@ -222,195 +223,197 @@ Cargo no tiene `minimumReleaseAge`. Opciones, en orden de esfuerzo:
        ts = next(v["created_at"] for v in d["versions"] if v["num"] == ver)
        age = datetime.now(timezone.utc) - datetime.fromisoformat(ts.replace("Z", "+00:00"))
        if age < MIN: bad.append(f"{name}@{ver} ({age.days} d)")
-       time.sleep(1)  # limite de crates.io: 1 req/s
+       time.sleep(1)  # crates.io limit: 1 req/s
    print("\n".join(bad) or "OK"); sys.exit(1 if bad else 0)
    ```
 
-3. **`cargo audit` en cada cambio.** Ya está instalado (0.22.2). Ejecutar
-   `cargo audit` y adjuntar la salida al PR/commit que toque `Cargo.lock`.
-4. **`cargo deny` (futuro, requiere vetar e instalar la herramienta).** Cubre advisories,
-   licencias, fuentes permitidas (`sources.allow-registry`) y bans de crates. No tiene
-   cooldown, pero permite prohibir versiones concretas hasta que cumplan la edad.
-5. **Pin exacto opcional.** `tauri = "=2.11.6"` en `Cargo.toml` tras vetado. Da control
-   total pero obliga a editar `Cargo.toml` en cada actualización; el lock ya cumple ese
-   papel si se respeta el punto 1.
+3. **`cargo audit` on every change.** Already installed (0.22.2). Run `cargo audit` and
+   attach the output to the PR/commit that touches `Cargo.lock`.
+4. **`cargo deny` (future, requires vetting and installing the tool).** It covers advisories,
+   licenses, allowed sources (`sources.allow-registry`) and crate bans. It has no cooldown,
+   but it allows banning specific versions until they reach the required age.
+5. **Optional exact pin.** `tauri = "=2.11.6"` in `Cargo.toml` after vetting. It gives total
+   control but forces editing `Cargo.toml` on every update; the lock already plays that role
+   if point 1 is respected.
 
 ## 4. .NET
 
-Proyecto: `engine/RayaoEngine.csproj`, `net472`, SDK 10.0.201, `PlatformTarget x64`.
+Project: `engine/RayaoEngine.csproj`, `net472`, SDK 10.0.201, `PlatformTarget x64`.
 
-- `engine/obj/project.assets.json`: `"libraries": {}` y
-  `"projectFileDependencyGroups": { ".NETFramework,Version=v4.7.2": [] }`. **NuGet no
-  restauró ningún paquete.** No hay `PackageReference` en el csproj.
-- `Microsoft.NETFramework.ReferenceAssemblies` **no** fue descargado: no existe en
-  `%USERPROFILE%\.nuget\packages`. El SDK lo agrega implícitamente solo cuando falta el
-  targeting pack; aquí las referencias se resolvieron desde
+- `engine/obj/project.assets.json`: `"libraries": {}` and
+  `"projectFileDependencyGroups": { ".NETFramework,Version=v4.7.2": [] }`. **NuGet restored
+  no packages.** There is no `PackageReference` in the csproj.
+- `Microsoft.NETFramework.ReferenceAssemblies` was **not** downloaded: it does not exist in
+  `%USERPROFILE%\.nuget\packages`. The SDK adds it implicitly only when the targeting pack is
+  missing; here the references were resolved from
   `C:\Program Files (x86)\Reference Assemblies\Microsoft\Framework\.NETFramework\v4.7.2`
-  (instalado con Visual Studio / Build Tools).
-- Fuentes de restauración configuradas: `https://api.nuget.org/v3/index.json` y la carpeta
-  local `C:\Program Files (x86)\Microsoft SDKs\NuGetPackages\` (offline de Visual Studio).
-- Si en otra máquina falta el targeting pack, el SDK restaurará
-  `Microsoft.NETFramework.ReferenceAssemblies.net472` (autor Microsoft, licencia MIT,
-  repo `dotnet/reference-assemblies`, nuget.org). En ese caso hay que vetarlo y registrar
-  la versión en este documento antes de aceptar el lock.
-- Referencias privadas: todas apuntan a `vendor/cuetools` (`Private=false`); ver sección 5.
+  (installed with Visual Studio / Build Tools).
+- Configured restore sources: `https://api.nuget.org/v3/index.json` and the local folder
+  `C:\Program Files (x86)\Microsoft SDKs\NuGetPackages\` (Visual Studio offline).
+- If the targeting pack is missing on another machine, the SDK will restore
+  `Microsoft.NETFramework.ReferenceAssemblies.net472` (author Microsoft, MIT license, repo
+  `dotnet/reference-assemblies`, nuget.org). In that case it must be vetted and the version
+  recorded in this document before accepting the lock.
+- Private references: all point to `vendor/cuetools` (`Private=false`); see section 5.
 
-Recomendación: activar `<RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>`
-para que aparezca `engine/packages.lock.json` y cualquier paquete futuro quede fijado y
-visible en el diff.
+Recommendation: enable `<RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>` so
+that `engine/packages.lock.json` appears and any future package is pinned and visible in the
+diff.
 
-## 5. Binarios vendorizados: `vendor/cuetools` (CUETools 2.2.6)
+## 5. Vendored binaries: `vendor/cuetools` (CUETools 2.2.6)
 
-- **Origen.** Release `v2.2.6` del repo `gchudov/cuetools.net`, publicado 2024-06-28T20:47Z.
-  Assets según la API de GitHub: `CUETools_2.2.6.zip` (4 129 596 bytes, 127 424 descargas)
-  y `CUETools_2.2.6.zip.sha256` (85 bytes), ambos subidos por `c72578` (colaborador del
-  repo que mantiene los releases). El SHA-256
-  `103b209502935c911f2162a5babfb21550476413aee13d88187e39783a2a2e32` fue verificado por el
-  dueño contra el `.sha256` publicado; en esta auditoría no se recalculó porque el zip ya no
-  está en disco. Las DLL administradas llevan `ProductVersion 2.2.6.0+4ddf769c…`
-  (commit de build) y `CompanyName "Grigory Chudov"`.
-- **Autor y licencia.** CUETools: Copyright 2006-2008 Moitah, 2008-2024 Gregory S. Chudov.
-  `License.txt` dice "GNU General Public License … either version 2 of the License, or
-  (at your option) any later version", es decir **GPL-2.0-or-later**, no GPL v3 en
-  exclusiva. ADR-0001 debe corregirse. El mismo archivo agrega licencias de componentes:
-  hdcd.dll (Christopher Key, permisiva), unrar.dll (freeware de A. Roshal, no libre),
-  ALACDotNet, libFLAC (BSD-3), MAC_SDK (licencia propia de Monkey's Audio, no OSI, con
-  obligación de contribuir cambios), libwavpack (BSD-3), FFmpeg.AutoGen (LGPL).
-- **Tamaño.** 9,8 MB en total; `plugins/` 5,8 MB, `interop/` 856 KB, ejecutables 1,2 MB.
+- **Origin.** Release `v2.2.6` of the `gchudov/cuetools.net` repo, published
+  2024-06-28T20:47Z. Assets according to the GitHub API: `CUETools_2.2.6.zip` (4,129,596
+  bytes, 127,424 downloads) and `CUETools_2.2.6.zip.sha256` (85 bytes), both uploaded by
+  `c72578` (repo collaborator who maintains the releases). The SHA-256
+  `103b209502935c911f2162a5babfb21550476413aee13d88187e39783a2a2e32` was verified by the
+  owner against the published `.sha256`; it was not recomputed in this audit because the zip
+  is no longer on disk. The managed DLLs carry `ProductVersion 2.2.6.0+4ddf769c…` (build
+  commit) and `CompanyName "Grigory Chudov"`.
+- **Author and license.** CUETools: Copyright 2006-2008 Moitah, 2008-2024 Gregory S. Chudov.
+  `License.txt` says "GNU General Public License … either version 2 of the License, or (at
+  your option) any later version", that is **GPL-2.0-or-later**, not exclusively GPL v3.
+  ADR-0001 must be corrected. The same file adds component licenses: hdcd.dll (Christopher
+  Key, permissive), unrar.dll (A. Roshal's freeware, not free), ALACDotNet, libFLAC
+  (BSD-3), MAC_SDK (Monkey's Audio's own license, not OSI, with an obligation to contribute
+  changes), libwavpack (BSD-3), FFmpeg.AutoGen (LGPL).
+- **Size.** 9.8 MB in total; `plugins/` 5.8 MB, `interop/` 856 KB, executables 1.2 MB.
 
-### 5.1 DLL nativas incluidas (x64) y quién las carga
+### 5.1 Included native DLLs (x64) and who loads them
 
-| DLL nativa (plugins\x64) | Versión | Cargada por | Licencia | ¿La usa Rayao? |
+| Native DLL (plugins\x64) | Version | Loaded by | License | Does Rayao use it? |
 |---|---|---|---|---|
-| libFLAC_dynamic.dll | (sin VersionInfo) | CUETools.Codecs.libFLAC.dll | BSD-3 | No por defecto (ver 5.2) |
-| hdcd.dll | (sin VersionInfo) | CUETools.Codecs.HDCD.dll | permisiva (C. Key) | No (`detectHDCD=false`) |
+| libFLAC_dynamic.dll | (no VersionInfo) | CUETools.Codecs.libFLAC.dll | BSD-3 | Not by default (see 5.2) |
+| hdcd.dll | (no VersionInfo) | CUETools.Codecs.HDCD.dll | permissive (C. Key) | No (`detectHDCD=false`) |
 | libmp3lame.dll | 3.100 | CUETools.Codecs.libmp3lame.dll | LGPL | No |
-| MACLibDll.dll | (sin VersionInfo) | CUETools.Codecs.MACLib.dll | Monkey's Audio (no libre) | No |
-| Unrar.dll | 6.11.0 | CUETools.Compression.Rar.dll (mixed-mode) | freeware Roshal | No |
+| MACLibDll.dll | (no VersionInfo) | CUETools.Codecs.MACLib.dll | Monkey's Audio (not free) | No |
+| Unrar.dll | 6.11.0 | CUETools.Compression.Rar.dll (mixed-mode) | Roshal freeware | No |
 | wavpackdll.dll | 5.7.0 | CUETools.Codecs.libwavpack.dll | BSD-3 | No |
 
-Además hay una copia completa para 32 bits en `plugins\win32` (el motor es x64) y
-`plugins\x64\CUETools.Codecs.TTA.dll` (mixed-mode, C++/CLI). Plugins que dependen de
-librerías del sistema o externas: `OpenCLNet.dll → opencl.dll`, `WindowsMediaLib.dll →
-WMVCore.dll`, `CUETools.Codecs.ffmpegdll.dll → ffmpeg.dll` (no incluido; ese plugin falla
-siempre al cargar).
+In addition there is a complete 32-bit copy in `plugins\win32` (the engine is x64) and
+`plugins\x64\CUETools.Codecs.TTA.dll` (mixed-mode, C++/CLI). Plugins that depend on system
+or external libraries: `OpenCLNet.dll → opencl.dll`, `WindowsMediaLib.dll → WMVCore.dll`,
+`CUETools.Codecs.ffmpegdll.dll → ffmpeg.dll` (not included; that plugin always fails to
+load).
 
-Otras DLL administradas de terceros en el vendor: Newtonsoft.Json 13.0.3 (versión con el
-fix de CVE-2024-21907), TagLibSharp 2.3.0, DeviceId 4.0.0, Freedb 1.0.0.1,
-ICSharpCode.SharpZipLib **0.85.5** (2010; afectada por zip-slip CVE-2018-1002208 y
-CVE-2021-32840/32841/32842, corregidas en 1.3.3), FFmpeg.AutoGen 6.1.0, OpenCLNet 0.5.1,
+Other third-party managed DLLs in the vendor: Newtonsoft.Json 13.0.3 (version with the fix
+for CVE-2024-21907), TagLibSharp 2.3.0, DeviceId 4.0.0, Freedb 1.0.0.1,
+ICSharpCode.SharpZipLib **0.85.5** (2010; affected by zip-slip CVE-2018-1002208 and
+CVE-2021-32840/32841/32842, fixed in 1.3.3), FFmpeg.AutoGen 6.1.0, OpenCLNet 0.5.1,
 WindowsMediaLib 1.1.0.
 
-### 5.2 Qué necesita Rayao
+### 5.2 What Rayao needs
 
-Código del motor (`engine/*.cs`): `CUEProcessorPlugins.ripper` (ICDRipper),
-`AccurateRipVerify`, `CUESheet.OpenCD/UseAccurateRip/UseCUEToolsDB`, codificación FLAC vía
-`config.formats["flac"].encoderLossless`, reparación CTDB (`CUETools.Parity`), tags
-(TagLibSharp), JSON (Newtonsoft). `detectHDCD/decodeHDCD = false`. No decodifica archivos
-de entrada (la fuente es la lectora), no lee archivos comprimidos.
+Engine code (`engine/*.cs`): `CUEProcessorPlugins.ripper` (ICDRipper), `AccurateRipVerify`,
+`CUESheet.OpenCD/UseAccurateRip/UseCUEToolsDB`, FLAC encoding via
+`config.formats["flac"].encoderLossless`, CTDB repair (`CUETools.Parity`), tags
+(TagLibSharp), JSON (Newtonsoft). `detectHDCD/decodeHDCD = false`. It does not decode input
+files (the source is the drive) and does not read compressed files.
 
-Encoder FLAC por defecto: con una `CUEConfig` nueva, `CUEToolsCodecsConfig` registra
-`flac` con `encoders.GetDefault("flac", true)`, que elige la **mayor** `Priority` entre
-los encoders cargados. En el código fuente: Flake (`Name "cuetools"`, Priority 4) >
-libFLAC (Priority 2) = FLACCL (Priority 2). Por tanto Rayao codifica con
-**CUETools.Codecs.Flake.dll, 100 % administrado**, y no toca `libFLAC_dynamic.dll`.
+Default FLAC encoder: with a new `CUEConfig`, `CUEToolsCodecsConfig` registers `flac` with
+`encoders.GetDefault("flac", true)`, which picks the **highest** `Priority` among the loaded
+encoders. In the source code: Flake (`Name "cuetools"`, Priority 4) > libFLAC (Priority 2) =
+FLACCL (Priority 2). Therefore Rayao encodes with **CUETools.Codecs.Flake.dll, 100 %
+managed**, and does not touch `libFLAC_dynamic.dll`.
 
-Cargador de plugins (`CUEProcessorPlugins.cs`): enumera `plugins\CUETools.*.dll` solo en
-el primer nivel, carga cada uno dentro de `try/catch` y registra encoders/decoders por
-interfaz; el ripper es el primer tipo que implementa `ICDRipper`. Quitar plugins es
-seguro por diseño: hoy ya falla silenciosamente `Codecs.ffmpegdll` (falta ffmpeg.dll).
+Plugin loader (`CUEProcessorPlugins.cs`): it enumerates `plugins\CUETools.*.dll` only at the
+first level, loads each one inside `try/catch` and registers encoders/decoders by interface;
+the ripper is the first type that implements `ICDRipper`. Removing plugins is safe by
+design: today `Codecs.ffmpegdll` already fails silently (ffmpeg.dll is missing).
 
-Conjunto mínimo a conservar:
+Minimum set to keep:
 
-- Raíz: CUETools.Processor, Codecs, CDImage, AccurateRip, CTDB, CTDB.Types, Ripper,
-  Parity, Compression (referenciada por Processor), Codecs.LossyWAV (ídem), TagLibSharp,
-  Newtonsoft.Json, Freedb, DeviceId, License.txt. (CUEControls.dll y ProgressODoom.dll son
-  controles WinForms de la GUI; probablemente prescindibles, verificar con `selftest`.)
+- Root: CUETools.Processor, Codecs, CDImage, AccurateRip, CTDB, CTDB.Types, Ripper, Parity,
+  Compression (referenced by Processor), Codecs.LossyWAV (idem), TagLibSharp,
+  Newtonsoft.Json, Freedb, DeviceId, License.txt. (CUEControls.dll and ProgressODoom.dll are
+  WinForms controls of the GUI; probably dispensable, verify with `selftest`.)
 - `plugins\`: CUETools.Ripper.SCSI.dll, Bwg.Scsi.dll, Bwg.Logging.dll, Bwg.Hardware.dll,
-  CUETools.Codecs.Flake.dll. Opcional: CUETools.Codecs.libFLAC.dll + `x64\libFLAC_dynamic.dll`
-  como respaldo nativo (BSD). Con solo Flake el vendor queda **sin código nativo de
-  codecs**; Bwg.Scsi usa P/Invoke a `ntdll`/`kernel32` del sistema.
+  CUETools.Codecs.Flake.dll. Optional: CUETools.Codecs.libFLAC.dll +
+  `x64\libFLAC_dynamic.dll` as a native fallback (BSD). With only Flake the vendor is left
+  **without native codec code**; Bwg.Scsi uses P/Invoke to the system's `ntdll`/`kernel32`.
 
-Prescindible (recomendado eliminar del vendor): todos los `*.exe` y `*.exe.config`,
+Dispensable (recommended to remove from the vendor): all `*.exe` and `*.exe.config`,
 `interop\`, `de-DE\`, `ru-RU\`, `plugins\de-DE\`, `plugins\ru-RU\`, `plugins\win32\`,
-`plugins\flac.cl`, `user_profiles_enabled`, y los plugins ALAC, FLACCL, HDCD, MACLib,
-MPEG, WMA, ffmpegdll, libmp3lame, libwavpack, Compression.Zip, junto con sus nativas y
-auxiliares (OpenCLNet, WindowsMediaLib, FFmpeg.AutoGen, ICSharpCode.SharpZipLib, hdcd.dll,
-MACLibDll.dll, libmp3lame.dll, wavpackdll.dll, Unrar.dll, CUETools.Compression.Rar.dll,
-CUETools.Codecs.TTA.dll). Reduce el vendor de 9,8 MB a menos de 3 MB y elimina las dos
-librerías con CVE (Unrar 6.11, SharpZipLib 0.85) y las dos licencias no libres.
+`plugins\flac.cl`, `user_profiles_enabled`, and the ALAC, FLACCL, HDCD, MACLib, MPEG, WMA,
+ffmpegdll, libmp3lame, libwavpack, Compression.Zip plugins, together with their native and
+auxiliary files (OpenCLNet, WindowsMediaLib, FFmpeg.AutoGen, ICSharpCode.SharpZipLib,
+hdcd.dll, MACLibDll.dll, libmp3lame.dll, wavpackdll.dll, Unrar.dll,
+CUETools.Compression.Rar.dll, CUETools.Codecs.TTA.dll). It reduces the vendor from 9.8 MB to
+less than 3 MB and eliminates the two libraries with CVEs (Unrar 6.11, SharpZipLib 0.85) and
+the two non-free licenses.
 
-### 5.3 Licencia y distribución
+### 5.3 License and distribution
 
-CUETools es GPL-2.0-or-later. `RayaoEngine.exe` enlaza y llama directamente a
-`CUETools.Processor` y demás DLL, así que es un trabajo derivado: **si Rayao se distribuye,
-el motor (y con criterio conservador, el paquete completo) debe publicarse bajo GPL v2 o
-v3, con código fuente disponible y el texto de la licencia y los avisos de terceros
-incluidos** (el `License.txt` del vendor ya trae los de hdcd, libFLAC, wavpack, etc.).
-Mantener el shell Tauri con licencia distinta es defendible solo si la separación por
-proceso y protocolo JSON se documenta como frontera; lo más simple y seguro es todo GPL-3.0.
-Eliminar MACLib y Unrar evita además distribuir componentes con licencias que la FSF no
-considera libres. El `LICENSE` del repo debe ser coherente con esto (revisar).
+CUETools is GPL-2.0-or-later. `RayaoEngine.exe` links and calls `CUETools.Processor` and the
+other DLLs directly, so it is a derivative work: **if Rayao is distributed, the engine (and,
+by a conservative criterion, the whole package) must be published under GPL v2 or v3, with
+source code available and the license text and third-party notices included** (the vendor's
+`License.txt` already carries those of hdcd, libFLAC, wavpack, etc.). Keeping the Tauri
+shell under a different license is defensible only if the separation by process and JSON
+protocol is documented as a boundary; the simplest and safest is everything GPL-3.0.
+Removing MACLib and Unrar also avoids distributing components with licenses that the FSF
+does not consider free. The repo's `LICENSE` must be consistent with this (review).
 
-## 6. Hallazgos (por severidad)
+## 6. Findings (by severity)
 
-| # | Severidad | Hallazgo | Evidencia |
+| # | Severity | Finding | Evidence |
 |---|---|---|---|
-| H1 | Media | 31 entradas npm y 17 crates con menos de 7 días al instalarse; el cooldown se configuró 12 min después del `pnpm install` y Cargo no lo tiene. Ninguna presenta indicios de compromiso, pero la política no se cumplió. | mtimes 22:17 vs 22:29; fechas del registro y de crates.io (secciones 2.1 y 3.1) |
-| H2 | Media | El vendor incluye `Unrar.dll 6.11.0` (CVE-2022-30333, corregido en 6.12) y `ICSharpCode.SharpZipLib 0.85.5` (zip-slip, CVE-2021-3284x). Rayao no los usa, pero se copian a `engine/bin/Release` y viajan en el instalador. | VersionInfo de los archivos; `CopyCueTools` en el csproj |
-| H3 | Media | Licencia mal declarada: ADR-0001 dice "GPL v3"; `License.txt` es GPL-2.0-or-later y además agrega MAC_SDK y unrar (no libres). Afecta la decisión de licencia de Rayao. | `vendor/cuetools/License.txt` líneas 1-20, 49-70, 144-178 |
-| H4 | Baja | `allowBuilds: { esbuild: true }` preaprueba un paquete que no está en el árbol (Vite 8 usa rolldown). ADR-0002 repite la premisa incorrecta. | `pnpm-lock.yaml` sin esbuild; `vite@8.3.1` lo declara solo como peer opcional |
-| H5 | Baja | `dirs` duplicado (6.0.0 por Rayao, 7.0.0 por tauri). Más código compilado del necesario. | `cargo tree -i dirs@6.0.0` / `dirs@7.0.0` |
-| H6 | Baja | `CopyCueTools` excluye `de-DE`, `ru-RU` e `interop` de la raíz pero no `plugins\de-DE`, `plugins\ru-RU` ni `plugins\win32`; el `bin` recibe binarios de 32 bits y recursos que no se usan. | `engine/RayaoEngine.csproj`, target `CopyCueTools` |
-| H7 | Baja | `Codecs.ffmpegdll` referencia `ffmpeg.dll`, que no está en el vendor: falla en cada arranque (silenciado por el try/catch del loader). Ruido y superficie sin función. | mapeo de referencias nativas (sección 5.1) |
-| H8 | Info | Dos avisos RustSec (proc-macro-error unmaintained, glib unsound) solo en el subárbol Linux/GTK; no se compilan en Windows. Heredados de tauri, también en OptiToggle. | `cargo audit`; `cargo tree -i` vacío para el target actual |
-| H9 | Info | `OptiToggle/pnpm-workspace.yaml` usa `onlyBuiltDependencies`, clave sin efecto en pnpm 11. Fuera de alcance de Rayao, pero conviene alinear. | doc pnpm "Build settings": removida en v11 |
-| H10 | Info | Paquetes npm sin provenance: @types/*, typescript, lightningcss, csstype, fdir, picomatch, picocolors, source-map-js, fsevents. Son los publicadores históricos; se anota para seguimiento. | registro npm, campo `dist.attestations` |
+| H1 | Medium | 31 npm entries and 17 crates less than 7 days old when installed; the cooldown was configured 12 min after the `pnpm install` and Cargo does not have one. None shows signs of compromise, but the policy was not met. | mtimes 22:17 vs 22:29; registry and crates.io dates (sections 2.1 and 3.1) |
+| H2 | Medium | The vendor includes `Unrar.dll 6.11.0` (CVE-2022-30333, fixed in 6.12) and `ICSharpCode.SharpZipLib 0.85.5` (zip-slip, CVE-2021-3284x). Rayao does not use them, but they are copied to `engine/bin/Release` and travel in the installer. | VersionInfo of the files; `CopyCueTools` in the csproj |
+| H3 | Medium | Wrongly declared license: ADR-0001 says "GPL v3"; `License.txt` is GPL-2.0-or-later and also adds MAC_SDK and unrar (not free). It affects the license decision for Rayao. | `vendor/cuetools/License.txt` lines 1-20, 49-70, 144-178 |
+| H4 | Low | `allowBuilds: { esbuild: true }` pre-approves a package that is not in the tree (Vite 8 uses rolldown). ADR-0002 repeats the incorrect premise. | `pnpm-lock.yaml` without esbuild; `vite@8.3.1` declares it only as an optional peer |
+| H5 | Low | `dirs` duplicated (6.0.0 by Rayao, 7.0.0 by tauri). More compiled code than necessary. | `cargo tree -i dirs@6.0.0` / `dirs@7.0.0` |
+| H6 | Low | `CopyCueTools` excludes `de-DE`, `ru-RU` and `interop` from the root but not `plugins\de-DE`, `plugins\ru-RU` or `plugins\win32`; `bin` receives 32-bit binaries and resources that are not used. | `engine/RayaoEngine.csproj`, target `CopyCueTools` |
+| H7 | Low | `Codecs.ffmpegdll` references `ffmpeg.dll`, which is not in the vendor: it fails on every startup (silenced by the loader's try/catch). Noise and surface with no function. | mapping of native references (section 5.1) |
+| H8 | Info | Two RustSec warnings (proc-macro-error unmaintained, glib unsound) only in the Linux/GTK subtree; they are not compiled on Windows. Inherited from tauri, also in OptiToggle. | `cargo audit`; empty `cargo tree -i` for the current target |
+| H9 | Info | `OptiToggle/pnpm-workspace.yaml` uses `onlyBuiltDependencies`, a key with no effect in pnpm 11. Out of Rayao's scope, but worth aligning. | pnpm doc "Build settings": removed in v11 |
+| H10 | Info | npm packages without provenance: @types/*, typescript, lightningcss, csstype, fdir, picomatch, picocolors, source-map-js, fsevents. They are the historical publishers; noted for follow-up. | npm registry, `dist.attestations` field |
 
-## 6.1 Decisiones tomadas (2026-09-28, mismo día)
+## 6.1 Decisions taken (2026-09-28, same day)
 
-- H1: se regeneraron ambos lockfiles bajo el cooldown de 7 días (npm: vite 8.3.0,
-  rolldown 1.2.9, @tauri-apps/api 2.11.1, cli 2.11.5, dialog 2.7.3, opener 2.5.5; Rust:
-  tauri 2.11.6, tauri-build 2.6.3, plugins 2.7.3/2.5.5/2.4.5, serde_with 3.23.0,
-  brotli-decompressor 6.0.0). `pnpm audit`: sin vulnerabilidades.
-- H2, H3, H6, H7: vendor recortado al conjunto mínimo de la sección 5.2 (1,9 MB, sin
-  código nativo, sin Unrar ni SharpZipLib ni MAC_SDK); ADR-0001, README y LICENSE
-  corregidos a GPL-2.0-or-later (CUETools) y GPL-3.0 (Rayao).
-- H4: `allowBuilds: {}` y ADR-0002 corregida.
-- H5: con tauri 2.11.6 la versión compartida de `dirs` es 6.0.0, así que Rayao declara
-  `dirs = "6"` (no "7" como se propuso asumiendo tauri 2.12); una sola copia en el árbol.
-- Acción 5 hecha: `scripts/cargo-cooldown.py` resuelve el lock desde cero
-  (`cargo generate-lockfile`) y baja cada crate con menos de 7 días a su versión compatible
-  más antigua que cumpla; los grupos con versiones fijadas entre sí (wasm-bindgen, js-sys,
-  web-sys) se bajan editando el lock y validando con `cargo fetch`. No se toma ningún
-  lock de otro proyecto como referencia. Pendiente: evaluar `cargo deny` en una auditoría aparte.
+- H1: both lockfiles were regenerated under the 7-day cooldown (npm: vite 8.3.0, rolldown
+  1.2.9, @tauri-apps/api 2.11.1, cli 2.11.5, dialog 2.7.3, opener 2.5.5; Rust: tauri
+  2.11.6, tauri-build 2.6.3, plugins 2.7.3/2.5.5/2.4.5, serde_with 3.23.0,
+  brotli-decompressor 6.0.0). `pnpm audit`: no vulnerabilities.
+- H2, H3, H6, H7: vendor trimmed to the minimum set of section 5.2 (1.9 MB, no native code,
+  no Unrar nor SharpZipLib nor MAC_SDK); ADR-0001, README and LICENSE corrected to
+  GPL-2.0-or-later (CUETools) and GPL-3.0 (Rayao).
+- H4: `allowBuilds: {}` and ADR-0002 corrected.
+- H5: with tauri 2.11.6 the shared version of `dirs` is 6.0.0, so Rayao declares
+  `dirs = "6"` (not "7" as proposed assuming tauri 2.12); a single copy in the tree.
+- Action 5 done: `scripts/cargo-cooldown.py` resolves the lock from scratch
+  (`cargo generate-lockfile`) and lowers each crate that is less than 7 days old to its
+  oldest compatible version that does comply; groups with versions pinned to each other
+  (wasm-bindgen, js-sys, web-sys) are lowered by editing the lock and validating with
+  `cargo fetch`. No lock from another project is taken as a reference. Pending: evaluate
+  `cargo deny` in a separate audit.
 
-## 6.2 Adenda 2026-09-29: reproductor
+## 6.2 Addendum 2026-09-29: player
 
-- `webamp` 2.3.1 (exacto): vetado en `vetado-reproductor-2026-09-28.md`; cero dependencias
-  transitivas, sin scripts, provenance SLSA. `pnpm audit`: sin vulnerabilidades.
-- Función `protocol-asset` de `tauri` (necesaria para reproducir archivos locales): añade un
-  único crate, `http-range` 0.1.5 (MIT, 2022, más de 19 millones de descargas, dependencia
-  declarada por Tauri para el manejo de `Range`). `scripts/cargo-cooldown.py`: el lock cumple.
-  Aceptar.
-- `CUETools.Ripper.SCSI.dll` ya no es el binario del release: se compila desde las fuentes del
-  tag v2.2.6 con el parche de ADR-0007 (`vendor/cuetools-src`). Ningún paquete NuGet restaurado.
+- `webamp` 2.3.1 (exact): vetted in `vetado-reproductor-2026-09-28.md`; zero transitive
+  dependencies, no scripts, SLSA provenance. `pnpm audit`: no vulnerabilities.
+- `protocol-asset` feature of `tauri` (necessary to play local files): adds a single crate,
+  `http-range` 0.1.5 (MIT, 2022, more than 19 million downloads, dependency declared by
+  Tauri for `Range` handling). `scripts/cargo-cooldown.py`: the lock complies. Accept.
+- `CUETools.Ripper.SCSI.dll` is no longer the release binary: it is compiled from the sources
+  of the v2.2.6 tag with the ADR-0007 patch (`vendor/cuetools-src`). No NuGet package
+  restored.
 
-## 7. Acciones recomendadas
+## 7. Recommended actions
 
-1. **Regenerar el lock npm con la política activa** (decisión del dueño: regenerar o
-   aceptar las versiones actuales por escrito en este documento).
+1. **Regenerate the npm lock with the policy active** (owner's decision: regenerate or
+   accept the current versions in writing in this document).
 
    ```powershell
-   # en C:\Users\kakas\dev\Rayao
+   # in <repo>
    Remove-Item pnpm-lock.yaml
-   pnpm install            # minimumReleaseAge 10080 ya vigente
+   pnpm install            # minimumReleaseAge 10080 already in force
    pnpm audit
-   git diff --stat         # revisar: se esperan vite 8.3.0, rolldown 1.2.9, @tauri-apps/api 2.11.1, cli 2.11.5, dialog 2.7.3, opener 2.5.5
+   git diff --stat         # review: expect vite 8.3.0, rolldown 1.2.9, @tauri-apps/api 2.11.1, cli 2.11.5, dialog 2.7.3, opener 2.5.5
    ```
 
-   Si se prefiere conservar `@tauri-apps/*` 2.12 (misma versión que el crate `tauri`),
-   agregar `minimumReleaseAgeExclude` con justificación:
+   If it is preferred to keep `@tauri-apps/*` 2.12 (same version as the `tauri` crate), add
+   `minimumReleaseAgeExclude` with a justification:
 
    ```yaml
    minimumReleaseAgeExclude:
@@ -418,19 +421,19 @@ considera libres. El `LICENSE` del repo debe ser coherente con esto (revisar).
      - "@tauri-apps/cli@2.12.0"
    ```
 
-2. **Ajustar `pnpm-workspace.yaml`**: quitar `esbuild` de `allowBuilds` (dejar el mapa
-   vacío para que cualquier build futuro falle y obligue a revisión) y corregir el
-   comentario en ADR-0002.
+2. **Adjust `pnpm-workspace.yaml`**: remove `esbuild` from `allowBuilds` (leave the map
+   empty so that any future build fails and forces a review) and correct the comment in
+   ADR-0002.
 
    ```yaml
    minimumReleaseAge: 10080
    allowBuilds: {}
    ```
 
-3. **Alinear `Cargo.lock` con versiones de 7 días o más** (o aceptar por escrito):
+3. **Align `Cargo.lock` with versions 7 days old or more** (or accept in writing):
 
    ```powershell
-   # en C:\Users\kakas\dev\Rayao\src-tauri
+   # in <repo>\src-tauri
    cargo update -p tauri --precise 2.11.6
    cargo update -p tauri-build --precise 2.6.3
    cargo update -p tauri-plugin-dialog --precise 2.7.3
@@ -439,100 +442,101 @@ considera libres. El `LICENSE` del repo debe ser coherente con esto (revisar).
    cargo update -p serde_with --precise 3.23.0
    cargo update -p brotli-decompressor --precise 6.0.0
    cargo audit
-   git diff src-tauri/Cargo.lock   # confirmar que tao, tauri-runtime*, tauri-utils, window-vibrancy bajaron por arrastre
+   git diff src-tauri/Cargo.lock   # confirm that tao, tauri-runtime*, tauri-utils, window-vibrancy went down by dragging
    ```
 
-   Si se conserva tauri 2.12.0, alinear `@tauri-apps/api` 2.12.0 en npm (misma decisión)
-   y dejar constancia aquí.
+   If tauri 2.12.0 is kept, align `@tauri-apps/api` 2.12.0 in npm (same decision) and leave a
+   note here.
 
-4. **Eliminar la copia duplicada de `dirs`**: en `Cargo.toml` cambiar `dirs = "6"` por
-   `dirs = "7"` (7.0.0 tiene 23 días y mismo autor) y verificar la API usada; luego
+4. **Remove the duplicate copy of `dirs`**: in `Cargo.toml` change `dirs = "6"` to
+   `dirs = "7"` (7.0.0 is 23 days old and has the same author) and verify the API used; then
    `cargo update -p dirs@6.0.0 --precise 7.0.0`.
 
-5. **Adoptar el cooldown en Rust**: agregar `scripts/cargo-cooldown.py` (sección 3.2) y
-   correrlo junto con `cargo audit` en cada cambio de `Cargo.lock`. Evaluar `cargo deny`
-   como dependencia de herramienta en una auditoría aparte.
+5. **Adopt the cooldown in Rust**: add `scripts/cargo-cooldown.py` (section 3.2) and run it
+   together with `cargo audit` on every `Cargo.lock` change. Evaluate `cargo deny` as a tool
+   dependency in a separate audit.
 
-6. **Recortar `vendor/cuetools`** al conjunto de la sección 5.2 y probar:
+6. **Trim `vendor/cuetools`** to the set of section 5.2 and test:
 
    ```powershell
-   # en C:\Users\kakas\dev\Rayao\vendor\cuetools
+   # in <repo>\vendor\cuetools
    Remove-Item *.exe, *.exe.config, user_profiles_enabled
    Remove-Item -Recurse interop, de-DE, ru-RU, plugins\de-DE, plugins\ru-RU, plugins\win32
    Remove-Item plugins\flac.cl, plugins\OpenCLNet.dll, plugins\WindowsMediaLib.dll, plugins\FFmpeg.AutoGen.dll, plugins\ICSharpCode.SharpZipLib.dll
    Remove-Item plugins\CUETools.Codecs.ALAC.dll, plugins\CUETools.Codecs.FLACCL.dll, plugins\CUETools.Codecs.HDCD.dll, plugins\CUETools.Codecs.MACLib.dll, plugins\CUETools.Codecs.MPEG.dll, plugins\CUETools.Codecs.WMA.dll, plugins\CUETools.Codecs.ffmpegdll.dll, plugins\CUETools.Codecs.libmp3lame.dll, plugins\CUETools.Codecs.libwavpack.dll, plugins\CUETools.Compression.Zip.dll
    Remove-Item plugins\x64\hdcd.dll, plugins\x64\MACLibDll.dll, plugins\x64\libmp3lame.dll, plugins\x64\wavpackdll.dll, plugins\x64\Unrar.dll, plugins\x64\CUETools.Compression.Rar.dll, plugins\x64\CUETools.Codecs.TTA.dll
-   # Decision del dueno: conservar o no plugins\CUETools.Codecs.libFLAC.dll + plugins\x64\libFLAC_dynamic.dll
+   # Owner's decision: whether or not to keep plugins\CUETools.Codecs.libFLAC.dll + plugins\x64\libFLAC_dynamic.dll
    cd ..\..
    pnpm engine
    engine\bin\Release\RayaoEngine.exe selftest
    engine\bin\Release\RayaoEngine.exe drives
    ```
 
-   Registrar en este documento la lista final de archivos y su SHA-256
+   Record in this document the final list of files and their SHA-256
    (`Get-FileHash -Algorithm SHA256 vendor\cuetools\**\*.dll`).
 
-7. **Corregir el csproj**: en `CopyCueTools`, agregar al `Exclude`
+7. **Fix the csproj**: in `CopyCueTools`, add to the `Exclude`
    `$(CueToolsDir)\plugins\de-DE\**;$(CueToolsDir)\plugins\ru-RU\**;$(CueToolsDir)\plugins\win32\**`
-   (innecesario si se aplica el punto 6, pero protege ante un vendor futuro). Añadir
+   (unnecessary if point 6 is applied, but it protects against a future vendor). Add
    `<RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>`.
 
-8. **Licencia**: corregir ADR-0001 ("GPL-2.0-or-later; Rayao se distribuye bajo GPL-3.0"),
-   revisar `LICENSE` del repo, e incluir `vendor/cuetools/License.txt` en los recursos del
-   instalador (ya se copia con el motor; confirmar que quede tras el recorte).
+8. **License**: correct ADR-0001 ("GPL-2.0-or-later; Rayao is distributed under GPL-3.0"),
+   review the repo's `LICENSE`, and include `vendor/cuetools/License.txt` in the installer's
+   resources (it is already copied with the engine; confirm that it remains after the
+   trimming).
 
-9. **Documentar la aceptación**: una vez aplicado lo anterior, anotar al pie de este
-   archivo las versiones finales del lock y la fecha de aceptación.
+9. **Document the acceptance**: once the above is applied, note at the foot of this file the
+   final lock versions and the acceptance date.
 
-## 8. Método
+## 8. Method
 
-Comandos y fuentes (todo de solo lectura; sin instalaciones):
+Commands and sources (all read-only; no installations):
 
-- Lockfiles: lectura íntegra de `pnpm-lock.yaml` (67 entradas) y extracción
-  `name/version/source` de `Cargo.lock` (483 + rayao). Diferencias contra
-  `C:\Users\kakas\dev\OptiToggle\pnpm-lock.yaml` y `...\OptiToggle\src-tauri\Cargo.lock`
-  con `comm`.
-- Registro npm: `https://registry.npmjs.org/<pkg>` para los 63 paquetes; campos
+- Lockfiles: full reading of `pnpm-lock.yaml` (67 entries) and `name/version/source`
+  extraction from `Cargo.lock` (483 + rayao). Differences against OptiToggle's
+  `pnpm-lock.yaml` and `src-tauri/Cargo.lock` (in a sibling repository checkout) with `comm`.
+- npm registry: `https://registry.npmjs.org/<pkg>` for the 63 packages; fields
   `time[version]`, `versions[v]._npmUser`, `maintainers`, `repository`, `scripts`,
-  `dist.attestations`, `deprecated`, `dist-tags.latest`. Versiones alternativas que cumplen
-  el cooldown calculadas a partir de `time`.
-- Scripts instalados: `node_modules/.pnpm/*/node_modules/**/package.json` y
-  `node_modules/.modules.yaml` (sección `skipped`, sin builds ejecutados).
-- Advisories npm: `pnpm audit --json` (0) y `https://api.osv.dev/v1/querybatch` con
-  ecosistema `npm` (0).
-- Documentación pnpm: `https://pnpm.io/settings/dependency-resolution` (`minimumReleaseAge`
-  en minutos, default 1440 desde v11; `minimumReleaseAgeExclude`) y
-  `https://pnpm.io/settings/build` (`allowBuilds` desde v10.26, `onlyBuiltDependencies`
-  removido en v11, `strictDepBuilds` por defecto).
-- crates.io: `https://crates.io/api/v1/crates/<name>` y `/owners` (46 crates; `created_at`,
-  `published_by`, `yanked`, `repository`), `/crates/<name>/<ver>` para `trustpub_data` de
-  serde_with y urlpattern, `/crates/<name>/versions` para las alternativas de cooldown.
-  Checksum del lock cotejado con `checksum` de crates.io (serde_with 3.24.0
-  `df9adc19…`); cargo verifica todos los checksums en cada build.
-- RustSec: `cargo audit --json` (cargo-audit 0.22.2 preinstalado; base 1273 advisories,
-  2026-09-28) y OSV `querybatch` con ecosistema `crates.io` para las 483 versiones.
-  Localización de los avisos con `cargo tree --offline -i <crate>`.
-- Árbol: `cargo tree --offline -i dirs@7.0.0`, `-i cargo_toml`, `-i dom_query`, `-i brotli`,
+  `dist.attestations`, `deprecated`, `dist-tags.latest`. Alternative versions that meet the
+  cooldown computed from `time`.
+- Installed scripts: `node_modules/.pnpm/*/node_modules/**/package.json` and
+  `node_modules/.modules.yaml` (`skipped` section, no builds executed).
+- npm advisories: `pnpm audit --json` (0) and `https://api.osv.dev/v1/querybatch` with the
+  `npm` ecosystem (0).
+- pnpm documentation: `https://pnpm.io/settings/dependency-resolution`
+  (`minimumReleaseAge` in minutes, default 1440 since v11; `minimumReleaseAgeExclude`) and
+  `https://pnpm.io/settings/build` (`allowBuilds` since v10.26, `onlyBuiltDependencies`
+  removed in v11, `strictDepBuilds` by default).
+- crates.io: `https://crates.io/api/v1/crates/<name>` and `/owners` (46 crates; `created_at`,
+  `published_by`, `yanked`, `repository`), `/crates/<name>/<ver>` for the `trustpub_data` of
+  serde_with and urlpattern, `/crates/<name>/versions` for the cooldown alternatives. The
+  lock's checksum was compared with crates.io's `checksum` (serde_with 3.24.0 `df9adc19…`);
+  cargo verifies all checksums on every build.
+- RustSec: `cargo audit --json` (cargo-audit 0.22.2 preinstalled; database of 1273
+  advisories, 2026-09-28) and OSV `querybatch` with the `crates.io` ecosystem for the 483
+  versions. Locating the warnings with `cargo tree --offline -i <crate>`.
+- Tree: `cargo tree --offline -i dirs@7.0.0`, `-i cargo_toml`, `-i dom_query`, `-i brotli`,
   `-i cfb`, `-i dirs@6.0.0`.
-- `build.rs`: presencia y `grep -E 'http|reqwest|ureq|curl|download|Command::new'` sobre
-  `~/.cargo/registry/src/index.crates.io-*/<crate>/build.rs` de los 46 crates.
+- `build.rs`: presence and `grep -E 'http|reqwest|ureq|curl|download|Command::new'` over
+  `~/.cargo/registry/src/index.crates.io-*/<crate>/build.rs` of the 46 crates.
 - .NET: `engine/obj/project.assets.json`, `RayaoEngine.csproj.nuget.dgspec.json`,
-  `RayaoEngine.csproj.nuget.g.props`; listado de `%USERPROFILE%\.nuget\packages`; existencia
-  de `C:\Program Files (x86)\Reference Assemblies\Microsoft\Framework\.NETFramework\v4.7.2`.
-- Vendor: `find` del árbol (98 archivos, 9,8 MB); `VersionInfo` de las DLL con PowerShell;
-  búsqueda de cadenas ASCII/UTF-16 terminadas en `.dll` dentro de cada plugin para mapear
-  dependencias nativas; `License.txt` completo. Release:
-  `https://api.github.com/repos/gchudov/cuetools.net/releases/tags/v2.2.6`. Comportamiento
-  del loader y encoder por defecto leído del código fuente en
+  `RayaoEngine.csproj.nuget.g.props`; listing of `%USERPROFILE%\.nuget\packages`; existence
+  of `C:\Program Files (x86)\Reference Assemblies\Microsoft\Framework\.NETFramework\v4.7.2`.
+- Vendor: `find` of the tree (98 files, 9.8 MB); `VersionInfo` of the DLLs with PowerShell;
+  search for ASCII/UTF-16 strings ending in `.dll` inside each plugin to map native
+  dependencies; full `License.txt`. Release:
+  `https://api.github.com/repos/gchudov/cuetools.net/releases/tags/v2.2.6`. Behavior of the
+  loader and default encoder read from the source code at
   `https://github.com/gchudov/cuetools.net` (`CUETools.Processor/CUEProcessorPlugins.cs`,
-  `CUETools.Codecs/CUEToolsCodecsConfig.cs`, `CUETools.Codecs/ViewModel/EncoderListViewModel.cs`,
+  `CUETools.Codecs/CUEToolsCodecsConfig.cs`,
+  `CUETools.Codecs/ViewModel/EncoderListViewModel.cs`,
   `CUETools.Codecs.Flake/EncoderSettings.cs`, `CUETools.Codecs.libFLAC/Writer.cs`,
   `CUETools.Codecs.FLACCL/FLACCLWriter.cs`).
-- Uso real en Rayao: lectura de `engine/Session.cs`, `Commands.cs`, `Program.cs`,
+- Actual use in Rayao: reading of `engine/Session.cs`, `Commands.cs`, `Program.cs`,
   `RayaoEngine.csproj`, `src-tauri/Cargo.toml`, `tauri.conf.json`,
-  `capabilities/default.json`, `.npmrc` del repo y del usuario, ADR-0001 a 0004.
+  `capabilities/default.json`, the repo's and the user's `.npmrc`, ADR-0001 to 0004.
 
-Limitaciones: no se recalculó el SHA-256 del zip original (no está en disco); las
-prioridades de encoder se leyeron del código en `master`, no del tag exacto 2.2.6 (los
-valores 4/2/2 llevan años sin cambios, pero conviene confirmarlo con `selftest` tras el
-recorte).
+Limitations: the SHA-256 of the original zip was not recomputed (it is not on disk); the
+encoder priorities were read from the code on `master`, not from the exact 2.2.6 tag (the
+values 4/2/2 have not changed in years, but it is advisable to confirm with `selftest` after
+the trimming).
