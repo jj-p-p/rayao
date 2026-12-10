@@ -1819,15 +1819,12 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "needs a real ripped FLAC on this machine"]
+    #[ignore = "manual: set RAYAO_REAL_FLAC to a real ripped FLAC with a cover, then run with --include-ignored"]
     fn reads_a_real_file_from_the_test_rip() {
-        let path = Path::new(
-            r"C:\Users\kakas\Music\The Smiths\1986 - The Queen Is Dead (disc 2 of 2)\05. Cemetry Gates (demo).flac",
-        );
-        if !path.exists() {
-            return;
-        }
-        let meta = read_file(path).unwrap();
+        let path = std::env::var_os("RAYAO_REAL_FLAC")
+            .map(std::path::PathBuf::from)
+            .expect("set RAYAO_REAL_FLAC to a real ripped FLAC with a cover");
+        let meta = read_file(&path).unwrap();
         assert_eq!(meta.tag("TITLE"), Some("Cemetry Gates (demo)"));
         assert!(meta.cover().is_some());
         assert!(meta.stream_info.unwrap().duration_seconds() > 200.0);
@@ -3124,17 +3121,20 @@ mod writer_tests {
 
     /// Manual check on a copy of a real rip. Never writes to the Music folder.
     #[test]
-    #[ignore = "needs a real ripped FLAC on this machine"]
+    #[ignore = "manual: set RAYAO_REAL_ALBUM to a folder with real ripped FLACs, then run with --include-ignored"]
     fn real_file_edit_on_a_copy() {
-        let dir = Path::new(r"C:\Users\kakas\Music\Alex Turner\2011 - Submarine");
-        let Some(source) = std::fs::read_dir(dir).ok().and_then(|d| {
-            d.flatten().map(|e| e.path()).find(|p| {
-                p.extension()
-                    .is_some_and(|e| e.eq_ignore_ascii_case("flac"))
+        let dir = std::env::var_os("RAYAO_REAL_ALBUM")
+            .map(std::path::PathBuf::from)
+            .expect("set RAYAO_REAL_ALBUM to a folder with real ripped FLACs");
+        let source = std::fs::read_dir(&dir)
+            .ok()
+            .and_then(|d| {
+                d.flatten().map(|e| e.path()).find(|p| {
+                    p.extension()
+                        .is_some_and(|e| e.eq_ignore_ascii_case("flac"))
+                })
             })
-        }) else {
-            return;
-        };
+            .expect("RAYAO_REAL_ALBUM has no .flac file");
         let sb = Sandbox::new();
         let copy = sb.0.join("copy.flac");
         std::fs::copy(&source, &copy).unwrap();

@@ -94,7 +94,7 @@ const twoTracks = () =>
 
 // The real rip: the library fills the gaps with the file stem, the folder name
 // and "Artista desconocido" because these files have no tags at all.
-const STROKES_FOLDER = "C:\\Users\\kakas\\Music\\The Strokes\\2005 - First Impressions of Earth";
+const STROKES_FOLDER = "C:\\Users\\usuario\\Music\\The Strokes\\2005 - First Impressions of Earth";
 const STROKES_FILES = ["01. You Only Live Once", "02. Juicebox", "03. Heart in a Cage", "04. Razorblade", "05. On the Other Side", "06. Vision of Division", "07. Ask Me Anything", "08. Electricityscape", "09. Killing Lies", "10. Fear of Sleep", "11. 15 Minutes"];
 const STROKES_IMAGE = `${STROKES_FOLDER}\\The Strokes - First Impressions of Earth.flac`;
 
@@ -148,7 +148,7 @@ const strokesInspection = (): AlbumInspection => ({
 });
 
 // Real values of the R.E.M. rip: its .cue names 21 tracks, STREAMINFO says 4585.61 s (76:26).
-const REM_FOLDER = "C:\\Users\\kakas\\Music\\R.E.M\\2011 - Part Lies, Part Heart, Part Truth, Part Garbage_ 1982–2011 (disc 1 of 2)";
+const REM_FOLDER = "C:\\Users\\usuario\\Music\\R.E.M\\2011 - Part Lies, Part Heart, Part Truth, Part Garbage_ 1982–2011 (disc 1 of 2)";
 const REM_NAME = "R.E.M. - Part Lies, Part Heart, Part Truth, Part Garbage_ 1982–2011";
 const REM_INDEXES = ["00:00:00", "03:29:15", "07:33:35", "10:53:73", "14:11:05", "17:25:60", "21:57:63", "25:22:17", "29:29:42", "32:58:11", "35:49:12", "39:38:38", "43:46:22", "47:03:73", "50:15:47", "53:20:70", "56:00:58", "59:53:56", "64:22:20", "68:31:11", "72:17:64"];
 const REM_CUE = `\uFEFFPERFORMER "R.E.M."\r\nTITLE "Part Lies, Part Heart, Part Truth, Part Garbage: 1982–2011"\r\nREM DATE 2011\r\nFILE "${REM_NAME}.flac" WAVE\r\n${REM_INDEXES.map((at, i) => `  TRACK ${String(i + 1).padStart(2, "0")} AUDIO\r\n    TITLE "Pista ${i + 1}"\r\n${i === 1 ? "    INDEX 00 03:29:00\r\n" : ""}    INDEX 01 ${at}\r\n`).join("")}`;

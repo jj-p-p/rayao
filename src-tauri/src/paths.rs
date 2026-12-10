@@ -262,9 +262,7 @@ mod tests {
     #[test]
     fn a_link_into_a_protected_folder_is_refused() {
         // A junction under a temp folder pointing at the Windows directory.
-        let Some(windir) = std::env::var_os("SystemRoot") else {
-            return;
-        };
+        let windir = std::env::var_os("SystemRoot").expect("Windows always sets SystemRoot");
         let base = std::env::temp_dir().join(format!("rayao-paths-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         std::fs::create_dir_all(&base).unwrap();
