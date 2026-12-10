@@ -137,10 +137,13 @@ namespace Rayao.Engine
             if (req.meta == null) throw new Exception("Faltan los metadatos del disco.");
             if (string.IsNullOrWhiteSpace(req.outDir)) throw new Exception("Falta la carpeta de destino.");
             char letter = Session.ParseDrive(req.drive);
+            // Before anything is created: the templates may only name things inside outDir.
+            string trackTemplate = OutputPaths.SafeTrackTemplate(req.trackTemplate);
+            string folderTemplate = OutputPaths.SafeFolderTemplate(req.folderTemplate);
             Directory.CreateDirectory(req.outDir);
 
             var config = Session.NewConfig();
-            config.trackFilenameFormat = string.IsNullOrWhiteSpace(req.trackTemplate) ? "%tracknumber%. %title%" : req.trackTemplate;
+            config.trackFilenameFormat = trackTemplate;
             config.embedAlbumArt = req.embedCover;
             config.extractAlbumArt = req.saveCoverFile;
             config.embedLog = req.embedLog;
@@ -201,14 +204,7 @@ namespace Rayao.Engine
                 // 3. Output layout.
                 bool image = string.Equals(req.style, "image", StringComparison.OrdinalIgnoreCase);
                 sheet.OutputStyle = image ? CUEStyle.SingleFileWithCUE : CUEStyle.GapsAppended;
-                string folderTemplate = string.IsNullOrWhiteSpace(req.folderTemplate)
-                    ? RipRequest.DefaultFolderTemplate
-                    : req.folderTemplate.Trim().TrimEnd('\\', '/');
-                string template = EscapeTemplate(req.outDir) + "\\" + folderTemplate + ".cue";
-                string pathOut = sheet.GenerateUniqueOutputPath(template, image ? ".flac" : ".cue", CUEAction.Encode, null);
-                if (string.IsNullOrEmpty(pathOut))
-                    throw new Exception("No se pudo generar la ruta de salida.");
-                sheet.GenerateFilenames(AudioEncoderType.Lossless, "flac", pathOut);
+                string pathOut = OutputPaths.Plan(sheet, req.outDir, folderTemplate, image);
                 // Never overwrite a previous rip: %unique% in the default template avoids
                 // this, but a custom template without it must fail loudly instead.
                 var existing = sheet.OutputExists();
