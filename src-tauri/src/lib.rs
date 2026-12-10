@@ -19,10 +19,10 @@ pub mod window_state;
 use library::{EmbeddedLyrics, LibraryIndex, ScanProgress};
 use lyrics_cache::LyricsCache;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -110,7 +110,11 @@ static NEXT_JOB_ID: AtomicU64 = AtomicU64::new(1);
 /// path. `canonicalize()` would: that prefix is unreadable in the UI and does
 /// not match the entry Defender needs in its allow list.
 fn dev_engine_dir(manifest_dir: &Path) -> PathBuf {
-    let joined = manifest_dir.join("..").join("engine").join("bin").join("Release");
+    let joined = manifest_dir
+        .join("..")
+        .join("engine")
+        .join("bin")
+        .join("Release");
     std::path::absolute(&joined).unwrap_or(joined)
 }
 
@@ -192,7 +196,10 @@ fn parse_oneshot(stdout: &str, stderr: &str, code: Option<i32>) -> Result<serde_
             match v.get("ev").and_then(|e| e.as_str()) {
                 Some("result") => result = Some(v),
                 Some("error") => {
-                    error = v.get("text").and_then(|t| t.as_str()).map(|s| s.to_string())
+                    error = v
+                        .get("text")
+                        .and_then(|t| t.as_str())
+                        .map(|s| s.to_string())
                 }
                 _ => {}
             }
@@ -325,7 +332,10 @@ mod tests {
     #[test]
     fn control_error_names_a_finished_engine() {
         let broken = || std::io::Error::new(std::io::ErrorKind::BrokenPipe, "pipe");
-        assert_eq!(control_write_error(true, broken()).to_string(), "El motor ya terminó.");
+        assert_eq!(
+            control_write_error(true, broken()).to_string(),
+            "El motor ya terminó."
+        );
         assert_eq!(control_write_error(false, broken()).to_string(), "io: pipe");
     }
 
@@ -351,7 +361,10 @@ pub struct EngineInfo {
 /// boundary catches): `<app local data>/frontend.log`, capped at 1 MiB by
 /// keeping the newest half when it grows past that.
 fn frontend_log_path(app: &AppHandle) -> Result<PathBuf> {
-    let dir = app.path().app_local_data_dir().map_err(|e| AppError::Msg(e.to_string()))?;
+    let dir = app
+        .path()
+        .app_local_data_dir()
+        .map_err(|e| AppError::Msg(e.to_string()))?;
     std::fs::create_dir_all(&dir)?;
     Ok(dir.join("frontend.log"))
 }
@@ -367,7 +380,10 @@ fn frontend_log(app: AppHandle, entry: String) -> Result<()> {
             std::fs::write(&path, trim_log(&text))?;
         }
     }
-    let mut file = std::fs::OpenOptions::new().create(true).append(true).open(&path)?;
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)?;
     file.write_all(entry.as_bytes())?;
     file.write_all(b"\n")?;
     Ok(())
@@ -390,7 +406,10 @@ fn frontend_log_info(app: AppHandle) -> Result<String> {
 // ---------------------------------------------------------------- equalizer profiles (ADR-0009)
 
 fn eq_profiles_path(app: &AppHandle) -> Result<PathBuf> {
-    let dir = app.path().app_local_data_dir().map_err(|e| AppError::Msg(e.to_string()))?;
+    let dir = app
+        .path()
+        .app_local_data_dir()
+        .map_err(|e| AppError::Msg(e.to_string()))?;
     Ok(dir.join("eq-profiles.json"))
 }
 
@@ -443,7 +462,10 @@ fn save_settings(state: State<AppState>, settings: serde_json::Value) -> Result<
     if let Some(dir) = state.settings_path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    std::fs::write(&state.settings_path, serde_json::to_string_pretty(&settings)?)?;
+    std::fs::write(
+        &state.settings_path,
+        serde_json::to_string_pretty(&settings)?,
+    )?;
     Ok(())
 }
 
@@ -555,14 +577,24 @@ fn track_lyrics_embedded(path: String) -> Result<Option<EmbeddedLyrics>> {
 
 #[tauri::command]
 fn lyrics_cache_get(state: State<AppState>, key: String) -> Option<String> {
-    state.lyrics.lock().unwrap().get(&key).map(|s| s.to_string())
+    state
+        .lyrics
+        .lock()
+        .unwrap()
+        .get(&key)
+        .map(|s| s.to_string())
 }
 
 /// How long writes to the lyrics cache are coalesced before hitting the disk.
 const LYRICS_SAVE_DEBOUNCE: std::time::Duration = std::time::Duration::from_secs(2);
 
 #[tauri::command]
-fn lyrics_cache_set(app: AppHandle, state: State<AppState>, key: String, value: String) -> Result<()> {
+fn lyrics_cache_set(
+    app: AppHandle,
+    state: State<AppState>,
+    key: String,
+    value: String,
+) -> Result<()> {
     state
         .lyrics
         .lock()
@@ -628,7 +660,9 @@ fn read_skin_bytes(path: &Path) -> Result<Vec<u8>> {
 /// never as a JSON array of numbers.
 #[tauri::command]
 fn read_skin_file(path: String) -> Result<tauri::ipc::Response> {
-    Ok(tauri::ipc::Response::new(read_skin_bytes(Path::new(&path))?))
+    Ok(tauri::ipc::Response::new(read_skin_bytes(Path::new(
+        &path,
+    ))?))
 }
 
 // ------------------------------------------------------------ skins (ADR-0008)
@@ -657,12 +691,22 @@ fn skins_save(state: State<AppState>, request: tauri::ipc::Request<'_>) -> Resul
         .and_then(|v| v.to_str().ok())
         .map(skins::percent_decode)
         .unwrap_or_default();
-    let md5 = headers.get("md5").and_then(|v| v.to_str().ok()).map(|s| s.to_string());
+    let md5 = headers
+        .get("md5")
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.to_string());
     let bytes = match request.body() {
         tauri::ipc::InvokeBody::Raw(b) => b.as_slice(),
-        _ => return Err(AppError::Msg("La skin debe enviarse como cuerpo binario.".into())),
+        _ => {
+            return Err(AppError::Msg(
+                "La skin debe enviarse como cuerpo binario.".into(),
+            ))
+        }
     };
-    state.skins.save_bytes(&name, md5.as_deref(), bytes).map_err(skin_err)
+    state
+        .skins
+        .save_bytes(&name, md5.as_deref(), bytes)
+        .map_err(skin_err)
 }
 
 #[tauri::command]
@@ -672,7 +716,9 @@ fn skins_import(state: State<AppState>, path: String) -> Result<skins::SkinInfo>
 
 #[tauri::command]
 fn skins_read(state: State<AppState>, file: String) -> Result<tauri::ipc::Response> {
-    Ok(tauri::ipc::Response::new(state.skins.read(&file).map_err(skin_err)?))
+    Ok(tauri::ipc::Response::new(
+        state.skins.read(&file).map_err(skin_err)?,
+    ))
 }
 
 #[tauri::command]
@@ -710,7 +756,8 @@ fn save_lrc_next_to_track(path: String, lrc: String) -> Result<()> {
 
 #[tauri::command]
 fn playlist_write(path: String, text: String, overwrite: bool) -> Result<()> {
-    playlists::write_playlist(Path::new(&path), &text, overwrite).map_err(|e| AppError::Msg(e.to_string()))
+    playlists::write_playlist(Path::new(&path), &text, overwrite)
+        .map_err(|e| AppError::Msg(e.to_string()))
 }
 
 #[tauri::command]
@@ -728,7 +775,12 @@ mod library_command_tests {
 
     #[test]
     fn clean_roots_trims_and_drops_empties() {
-        let out = clean_roots(vec!["  C:\\Music\\  ".into(), "".into(), "D:\\x/".into(), "   ".into()]);
+        let out = clean_roots(vec![
+            "  C:\\Music\\  ".into(),
+            "".into(),
+            "D:\\x/".into(),
+            "   ".into(),
+        ]);
         assert_eq!(out, vec!["C:\\Music".to_string(), "D:\\x".to_string()]);
     }
 
@@ -757,10 +809,17 @@ mod library_command_tests {
         let track = dir.join("t.flac");
         std::fs::write(&track, "x").unwrap();
         save_lrc_next_to_track(track.to_string_lossy().to_string(), "[00:01.00]a".into()).unwrap();
-        assert_eq!(std::fs::read_to_string(dir.join("t.lrc")).unwrap(), "[00:01.00]a");
-        let err = save_lrc_next_to_track(track.to_string_lossy().to_string(), "otro".into()).unwrap_err();
+        assert_eq!(
+            std::fs::read_to_string(dir.join("t.lrc")).unwrap(),
+            "[00:01.00]a"
+        );
+        let err =
+            save_lrc_next_to_track(track.to_string_lossy().to_string(), "otro".into()).unwrap_err();
         assert!(err.to_string().contains("no se sobrescribe"));
-        assert_eq!(std::fs::read_to_string(dir.join("t.lrc")).unwrap(), "[00:01.00]a");
+        assert_eq!(
+            std::fs::read_to_string(dir.join("t.lrc")).unwrap(),
+            "[00:01.00]a"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -779,8 +838,14 @@ mod library_command_tests {
 
     #[test]
     fn scope_diff_opens_new_roots_and_revokes_removed_ones() {
-        let current: BTreeSet<String> = ["C:\\Music", "D:\\Private", "C:\\covers"].iter().map(|s| s.to_string()).collect();
-        let wanted: BTreeSet<String> = ["C:\\Music", "E:\\New", "C:\\covers"].iter().map(|s| s.to_string()).collect();
+        let current: BTreeSet<String> = ["C:\\Music", "D:\\Private", "C:\\covers"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        let wanted: BTreeSet<String> = ["C:\\Music", "E:\\New", "C:\\covers"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
         let (allow, forbid) = scope_diff(&current, &wanted);
         assert_eq!(allow, vec!["E:\\New".to_string()]);
         assert_eq!(forbid, vec!["D:\\Private".to_string()]);
@@ -839,24 +904,37 @@ where
 }
 
 #[tauri::command]
-async fn album_inspect(state: State<'_, AppState>, folder: String) -> Result<album::AlbumInspection> {
+async fn album_inspect(
+    state: State<'_, AppState>,
+    folder: String,
+) -> Result<album::AlbumInspection> {
     let ctx = album_ctx(&state);
     album_blocking(move || album::inspect(&ctx, &folder)).await
 }
 
 /// The image arrives as the raw request body, like a skin from the museum.
 #[tauri::command]
-async fn album_cover_stage(state: State<'_, AppState>, request: tauri::ipc::Request<'_>) -> Result<album::StagedCover> {
+async fn album_cover_stage(
+    state: State<'_, AppState>,
+    request: tauri::ipc::Request<'_>,
+) -> Result<album::StagedCover> {
     let bytes = match request.body() {
         tauri::ipc::InvokeBody::Raw(b) => b.clone(),
-        _ => return Err(AppError::Msg("La imagen debe enviarse como cuerpo binario.".into())),
+        _ => {
+            return Err(AppError::Msg(
+                "La imagen debe enviarse como cuerpo binario.".into(),
+            ))
+        }
     };
     let dir = state.library.staged_dir.clone();
     album_blocking(move || album::stage_cover(&dir, &bytes)).await
 }
 
 #[tauri::command]
-async fn album_apply_edit(state: State<'_, AppState>, edit: album::AlbumEdit) -> Result<album::AlbumApplyResult> {
+async fn album_apply_edit(
+    state: State<'_, AppState>,
+    edit: album::AlbumEdit,
+) -> Result<album::AlbumApplyResult> {
     let ctx = album_ctx(&state);
     album_blocking(move || album::apply_edit(&ctx, &edit)).await
 }
@@ -868,7 +946,11 @@ async fn album_rescan(state: State<'_, AppState>, folder: String) -> Result<Libr
 }
 
 #[tauri::command]
-async fn album_set_aside(state: State<'_, AppState>, folder: String, path: String) -> Result<LibraryIndex> {
+async fn album_set_aside(
+    state: State<'_, AppState>,
+    folder: String,
+    path: String,
+) -> Result<LibraryIndex> {
     let ctx = album_ctx(&state);
     album_blocking(move || album::set_aside(&ctx, &folder, &path)).await
 }
@@ -901,7 +983,11 @@ async fn album_split(
         let (cue, folder) = album::split_paths(&ctx, &cue_path)?;
         let exe = engine_exe(&engine_dir).map_err(|e| e.to_string())?;
         let mut command = base_command(&exe);
-        command.args(album::split_args(&cue, track_template.as_deref(), embed_cover));
+        command.args(album::split_args(
+            &cue,
+            track_template.as_deref(),
+            embed_cover,
+        ));
         runner.run(command, |progress| {
             let _ = app.emit(SPLIT_EVENT, progress);
         })?;
@@ -925,7 +1011,11 @@ async fn engine_drives(state: State<'_, AppState>) -> Result<serde_json::Value> 
 #[tauri::command]
 async fn engine_lookup(state: State<'_, AppState>, drive: String) -> Result<serde_json::Value> {
     let d = drive.chars().next().unwrap_or('?').to_string();
-    run_oneshot_blocking(state.engine_dir.clone(), vec!["lookup".into(), "--drive".into(), d]).await
+    run_oneshot_blocking(
+        state.engine_dir.clone(),
+        vec!["lookup".into(), "--drive".into(), d],
+    )
+    .await
 }
 
 // ------------------------------------------------------------ streaming jobs
@@ -944,9 +1034,15 @@ fn spawn_streaming(app: AppHandle, state: &AppState, args: Vec<String>) -> Resul
         .stderr(Stdio::piped())
         .stdin(Stdio::piped())
         .spawn()?;
-    let stdout = child.stdout.take().ok_or_else(|| AppError::Msg("sin stdout".into()))?;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| AppError::Msg("sin stdout".into()))?;
     let stderr = child.stderr.take();
-    let stdin = child.stdin.take().ok_or_else(|| AppError::Msg("sin stdin".into()))?;
+    let stdin = child
+        .stdin
+        .take()
+        .ok_or_else(|| AppError::Msg("sin stdin".into()))?;
 
     // Register the job before any reader thread runs: an engine that exits
     // immediately must still find its slot when the stdout reader hits EOF.
@@ -988,7 +1084,10 @@ fn spawn_streaming(app: AppHandle, state: &AppState, args: Vec<String>) -> Resul
             for line in reader.lines() {
                 let Ok(line) = line else { break };
                 if !line.trim().is_empty() {
-                    let _ = app_err.emit(ENGINE_EVENT, serde_json::json!({ "ev": "stderr", "text": line }));
+                    let _ = app_err.emit(
+                        ENGINE_EVENT,
+                        serde_json::json!({ "ev": "stderr", "text": line }),
+                    );
                 }
             }
         });
@@ -997,17 +1096,28 @@ fn spawn_streaming(app: AppHandle, state: &AppState, args: Vec<String>) -> Resul
 }
 
 #[tauri::command]
-async fn start_rip(app: AppHandle, state: State<'_, AppState>, request: serde_json::Value) -> Result<()> {
+async fn start_rip(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    request: serde_json::Value,
+) -> Result<()> {
     // Hand the request over as a file: it carries user-edited titles with
     // arbitrary characters, which is safer than a giant command line.
-    let dir = app.path().app_local_data_dir().map_err(|e| AppError::Msg(e.to_string()))?;
+    let dir = app
+        .path()
+        .app_local_data_dir()
+        .map_err(|e| AppError::Msg(e.to_string()))?;
     std::fs::create_dir_all(&dir)?;
     let path = dir.join("last-rip-request.json");
     std::fs::write(&path, serde_json::to_string_pretty(&request)?)?;
     spawn_streaming(
         app,
         &state,
-        vec!["rip".into(), "--request".into(), path.to_string_lossy().to_string()],
+        vec![
+            "rip".into(),
+            "--request".into(),
+            path.to_string_lossy().to_string(),
+        ],
     )
 }
 
@@ -1051,14 +1161,24 @@ struct WindowMemory {
 /// Puts the window where it was and only then shows it, so it does not jump on screen.
 fn restore_main_window(app: &tauri::App, file: PathBuf) {
     let saved = window_state::load(&file);
-    app.manage(WindowMemory { file, last: Mutex::new(saved) });
-    let Some(window) = app.get_webview_window("main") else { return };
+    app.manage(WindowMemory {
+        file,
+        last: Mutex::new(saved),
+    });
+    let Some(window) = app.get_webview_window("main") else {
+        return;
+    };
     if let Some(saved) = saved {
         let monitors: Vec<window_state::Area> = window
             .available_monitors()
             .unwrap_or_default()
             .iter()
-            .map(|m| window_state::Area { x: m.position().x, y: m.position().y, width: m.size().width, height: m.size().height })
+            .map(|m| window_state::Area {
+                x: m.position().x,
+                y: m.position().y,
+                width: m.size().width,
+                height: m.size().height,
+            })
             .collect();
         if let Some(place) = window_state::placement(&saved, &monitors, (960, 640)) {
             let _ = window.set_size(tauri::PhysicalSize::new(place.width, place.height));
@@ -1084,10 +1204,14 @@ pub fn run() {
         }))
         .on_window_event(|window, event| {
             use tauri::WindowEvent::{CloseRequested, Moved, Resized};
-            if window.label() != "main" || !matches!(event, CloseRequested { .. } | Moved(_) | Resized(_)) {
+            if window.label() != "main"
+                || !matches!(event, CloseRequested { .. } | Moved(_) | Resized(_))
+            {
                 return;
             }
-            let (Ok(position), Ok(size)) = (window.outer_position(), window.inner_size()) else { return };
+            let (Ok(position), Ok(size)) = (window.outer_position(), window.inner_size()) else {
+                return;
+            };
             let now = window_state::SavedWindow {
                 x: position.x,
                 y: position.y,

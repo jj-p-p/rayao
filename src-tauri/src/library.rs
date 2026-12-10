@@ -109,7 +109,10 @@ pub fn save_roots(path: &Path, roots: &[String]) -> std::io::Result<()> {
         roots: roots.to_vec(),
         explicit: true,
     };
-    std::fs::write(path, serde_json::to_string_pretty(&file).map_err(std::io::Error::other)?)
+    std::fs::write(
+        path,
+        serde_json::to_string_pretty(&file).map_err(std::io::Error::other)?,
+    )
 }
 
 /// The index of a library with no roots: nothing scanned, nothing listed.
@@ -127,7 +130,10 @@ pub fn default_roots(audio_dir: Option<PathBuf>, settings_out_dir: Option<String
     let mut out: Vec<String> = Vec::new();
     let mut push = |p: PathBuf| {
         if p.is_dir() {
-            let s = p.to_string_lossy().trim_end_matches(['\\', '/']).to_string();
+            let s = p
+                .to_string_lossy()
+                .trim_end_matches(['\\', '/'])
+                .to_string();
             if !out.iter().any(|x| x.eq_ignore_ascii_case(&s)) {
                 out.push(s);
             }
@@ -174,10 +180,14 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>, depth: usize) {
     if depth > 32 {
         return;
     }
-    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
     for entry in entries.flatten() {
         let path = entry.path();
-        let Ok(kind) = entry.file_type() else { continue };
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
         if kind.is_dir() {
             let name = entry.file_name().to_string_lossy().to_string();
             if !is_ignored_dir(&name) {
@@ -244,7 +254,10 @@ pub fn track_from_meta(path: &Path, meta: &FlacMeta) -> Track {
         .any(|k| meta.tag(k).is_some());
     Track {
         path: path.to_string_lossy().to_string(),
-        title: meta.tag("TITLE").map(|s| s.to_string()).unwrap_or(file_stem),
+        title: meta
+            .tag("TITLE")
+            .map(|s| s.to_string())
+            .unwrap_or(file_stem),
         artist,
         album: meta
             .tag("ALBUM")
@@ -317,7 +330,9 @@ where
                 current: file.to_string_lossy().to_string(),
             });
         }
-        let Some(meta) = read_meta(file) else { continue };
+        let Some(meta) = read_meta(file) else {
+            continue;
+        };
         let track = track_from_meta(file, &meta);
         let folder = file
             .parent()
@@ -328,7 +343,8 @@ where
             if let Some(p) = meta.cover() {
                 if let Some(ext) = cover_extension(&p.mime) {
                     entry.cover_path = write_cover(covers_dir, &stable_id(&folder), ext, &p.data);
-                    entry.cover_version = entry.cover_path.as_ref().map(|_| content_version(&p.data));
+                    entry.cover_version =
+                        entry.cover_path.as_ref().map(|_| content_version(&p.data));
                 }
             }
         }
@@ -343,14 +359,29 @@ where
 
     let mut albums = Vec::new();
     for (folder, entry) in by_folder {
-        let FolderEntry { mut tracks, cover_path, cover_version } = entry;
+        let FolderEntry {
+            mut tracks,
+            cover_path,
+            cover_version,
+        } = entry;
         tracks.sort_by(|a, b| {
-            (a.disc_number.unwrap_or(1), a.track_number.unwrap_or(u32::MAX), &a.path)
-                .cmp(&(b.disc_number.unwrap_or(1), b.track_number.unwrap_or(u32::MAX), &b.path))
+            (
+                a.disc_number.unwrap_or(1),
+                a.track_number.unwrap_or(u32::MAX),
+                &a.path,
+            )
+                .cmp(&(
+                    b.disc_number.unwrap_or(1),
+                    b.track_number.unwrap_or(u32::MAX),
+                    &b.path,
+                ))
         });
         let id = stable_id(&folder);
         let first = &tracks[0];
-        let artist = first.album_artist.clone().unwrap_or_else(|| first.artist.clone());
+        let artist = first
+            .album_artist
+            .clone()
+            .unwrap_or_else(|| first.artist.clone());
         let title = first.album.clone();
         let year = first.year.clone().unwrap_or_default();
         albums.push(Album {
@@ -374,8 +405,11 @@ where
 
 /// The order of the albums in an index.
 fn album_order(a: &Album, b: &Album) -> std::cmp::Ordering {
-    (a.artist.to_lowercase(), &a.year, a.title.to_lowercase())
-        .cmp(&(b.artist.to_lowercase(), &b.year, b.title.to_lowercase()))
+    (a.artist.to_lowercase(), &a.year, a.title.to_lowercase()).cmp(&(
+        b.artist.to_lowercase(),
+        &b.year,
+        b.title.to_lowercase(),
+    ))
 }
 
 /// Puts an album in its place, keeping the index in the order a full scan gives.
@@ -422,7 +456,10 @@ pub fn save_index(path: &Path, index: &LibraryIndex) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    std::fs::write(path, serde_json::to_string(index).map_err(std::io::Error::other)?)
+    std::fs::write(
+        path,
+        serde_json::to_string(index).map_err(std::io::Error::other)?,
+    )
 }
 
 // ------------------------------------------------------------ time
@@ -502,7 +539,10 @@ mod tests {
 
     fn meta(pairs: &[(&str, &str)], cover: Option<(&str, &[u8])>) -> FlacMeta {
         let pairs: Vec<(&str, &str)> = pairs.to_vec();
-        let mut blocks = vec![(0u8, fb::streaminfo(44100, 2, 16, 44100 * 200)), (4u8, fb::vorbis_comment(&pairs))];
+        let mut blocks = vec![
+            (0u8, fb::streaminfo(44100, 2, 16, 44100 * 200)),
+            (4u8, fb::vorbis_comment(&pairs)),
+        ];
         if let Some((mime, data)) = cover {
             blocks.push((6u8, fb::picture(3, mime, data)));
         }
@@ -541,16 +581,29 @@ mod tests {
     #[test]
     fn track_from_meta_maps_tags_and_falls_back_to_file_and_folder_names() {
         let m = meta(
-            &[("TITLE", "Asleep"), ("ARTIST", "The Smiths"), ("ALBUM", "The Queen Is Dead"), ("DATE", "1986-06-16"),
-              ("TRACKNUMBER", "11/13"), ("DISCNUMBER", "2"), ("LYRICS", "Sing me to sleep")],
+            &[
+                ("TITLE", "Asleep"),
+                ("ARTIST", "The Smiths"),
+                ("ALBUM", "The Queen Is Dead"),
+                ("DATE", "1986-06-16"),
+                ("TRACKNUMBER", "11/13"),
+                ("DISCNUMBER", "2"),
+                ("LYRICS", "Sing me to sleep"),
+            ],
             None,
         );
-        let t = track_from_meta(Path::new(r"C:\M\The Smiths\1986 - TQID\11. Asleep.flac"), &m);
+        let t = track_from_meta(
+            Path::new(r"C:\M\The Smiths\1986 - TQID\11. Asleep.flac"),
+            &m,
+        );
         assert_eq!(t.title, "Asleep");
         assert_eq!(t.year.as_deref(), Some("1986"));
         assert_eq!((t.track_number, t.disc_number), (Some(11), Some(2)));
         assert!((t.duration_seconds - 200.0).abs() < 1e-9);
-        assert_eq!((t.sample_rate, t.bits_per_sample, t.channels), (44100, 16, 2));
+        assert_eq!(
+            (t.sample_rate, t.bits_per_sample, t.channels),
+            (44100, 16, 2)
+        );
         assert!(t.has_lyrics);
 
         let bare = meta(&[], None);
@@ -577,11 +630,39 @@ mod tests {
             |p| {
                 let name = p.file_name().unwrap().to_string_lossy().to_string();
                 if name.starts_with("02") {
-                    Some(meta(&[("TITLE", "b"), ("ARTIST", "Zed"), ("ALBUM", "Z"), ("TRACKNUMBER", "2"), ("DATE", "2001")], None))
+                    Some(meta(
+                        &[
+                            ("TITLE", "b"),
+                            ("ARTIST", "Zed"),
+                            ("ALBUM", "Z"),
+                            ("TRACKNUMBER", "2"),
+                            ("DATE", "2001"),
+                        ],
+                        None,
+                    ))
                 } else if name.starts_with("01. a") {
-                    Some(meta(&[("TITLE", "a"), ("ARTIST", "Zed"), ("ALBUMARTIST", "Zed Band"), ("ALBUM", "Z"), ("TRACKNUMBER", "1"), ("DATE", "2001")], Some(("image/jpeg", b"JPG"))))
+                    Some(meta(
+                        &[
+                            ("TITLE", "a"),
+                            ("ARTIST", "Zed"),
+                            ("ALBUMARTIST", "Zed Band"),
+                            ("ALBUM", "Z"),
+                            ("TRACKNUMBER", "1"),
+                            ("DATE", "2001"),
+                        ],
+                        Some(("image/jpeg", b"JPG")),
+                    ))
                 } else {
-                    Some(meta(&[("TITLE", "x"), ("ARTIST", "Abba"), ("ALBUM", "V"), ("TRACKNUMBER", "1"), ("DATE", "1979")], Some(("image/gif", b"GIF"))))
+                    Some(meta(
+                        &[
+                            ("TITLE", "x"),
+                            ("ARTIST", "Abba"),
+                            ("ALBUM", "V"),
+                            ("TRACKNUMBER", "1"),
+                            ("DATE", "1979"),
+                        ],
+                        Some(("image/gif", b"GIF")),
+                    ))
                 }
             },
             |_| progress_calls += 1,
@@ -589,11 +670,21 @@ mod tests {
         assert!(progress_calls >= 2);
         assert_eq!(index.albums.len(), 2);
         assert_eq!(index.albums[0].artist, "Abba", "albums sorted by artist");
-        assert_eq!(index.albums[0].cover_path, None, "gif covers are not cached");
+        assert_eq!(
+            index.albums[0].cover_path, None,
+            "gif covers are not cached"
+        );
         let z = &index.albums[1];
         assert_eq!(z.artist, "Zed Band", "album artist wins over track artist");
         assert_eq!(z.year, "2001");
-        assert_eq!(z.tracks.iter().map(|t| t.title.as_str()).collect::<Vec<_>>(), vec!["a", "b"], "tracks sorted by number");
+        assert_eq!(
+            z.tracks
+                .iter()
+                .map(|t| t.title.as_str())
+                .collect::<Vec<_>>(),
+            vec!["a", "b"],
+            "tracks sorted by number"
+        );
         let cover = z.cover_path.clone().expect("jpeg cover cached");
         assert!(cover.ends_with(&format!("{}.jpg", z.id)));
         assert_eq!(std::fs::read(&cover).unwrap(), b"JPG");
@@ -614,10 +705,28 @@ mod tests {
             &covers,
             |p| {
                 let n = p.file_name().unwrap().to_string_lossy().to_string();
-                let data: &[u8] = if n.starts_with("01") { b"NONE" } else if n.starts_with("02") { b"SECOND" } else { b"LATER" };
+                let data: &[u8] = if n.starts_with("01") {
+                    b"NONE"
+                } else if n.starts_with("02") {
+                    b"SECOND"
+                } else {
+                    b"LATER"
+                };
                 // Track 1 has no usable cover (gif); tracks 2..4 carry jpeg covers.
-                let cover = if n.starts_with("01") { Some(("image/gif", data)) } else { Some(("image/jpeg", data)) };
-                Some(meta(&[("TITLE", &n), ("ARTIST", "Band"), ("ALBUM", "Album"), ("TRACKNUMBER", &n[..2])], cover))
+                let cover = if n.starts_with("01") {
+                    Some(("image/gif", data))
+                } else {
+                    Some(("image/jpeg", data))
+                };
+                Some(meta(
+                    &[
+                        ("TITLE", &n),
+                        ("ARTIST", "Band"),
+                        ("ALBUM", "Album"),
+                        ("TRACKNUMBER", &n[..2]),
+                    ],
+                    cover,
+                ))
             },
             |_| {},
         );
@@ -625,13 +734,21 @@ mod tests {
         let written: Vec<_> = std::fs::read_dir(&covers).unwrap().flatten().collect();
         assert_eq!(written.len(), 1, "exactly one cover file per folder");
         let cover = index.albums[0].cover_path.clone().expect("cover cached");
-        assert_eq!(std::fs::read(&cover).unwrap(), b"SECOND", "the first usable cover wins");
+        assert_eq!(
+            std::fs::read(&cover).unwrap(),
+            b"SECOND",
+            "the first usable cover wins"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn index_round_trips_through_json_in_camel_case() {
-        let index = LibraryIndex { scanned_at: "2026-09-29T00:00:00Z".into(), roots: vec![], albums: vec![] };
+        let index = LibraryIndex {
+            scanned_at: "2026-09-29T00:00:00Z".into(),
+            roots: vec![],
+            albums: vec![],
+        };
         let text = serde_json::to_string(&index).unwrap();
         assert!(text.contains("\"scannedAt\""));
         let dir = std::env::temp_dir().join(format!("rayao-idx-{}", std::process::id()));
@@ -648,22 +765,39 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("library.json");
         let defaults = vec![dir.to_string_lossy().to_string()];
-        assert_eq!(load_roots(&path, defaults.clone()), defaults, "no file yet: defaults");
+        assert_eq!(
+            load_roots(&path, defaults.clone()),
+            defaults,
+            "no file yet: defaults"
+        );
         save_roots(&path, &["D:\\x".to_string()]).unwrap();
-        assert_eq!(load_roots(&path, defaults.clone()), vec!["D:\\x".to_string()]);
+        assert_eq!(
+            load_roots(&path, defaults.clone()),
+            vec!["D:\\x".to_string()]
+        );
         save_roots(&path, &[]).unwrap();
-        assert_eq!(load_roots(&path, defaults.clone()), Vec::<String>::new(), "an explicitly empty list is respected");
+        assert_eq!(
+            load_roots(&path, defaults.clone()),
+            Vec::<String>::new(),
+            "an explicitly empty list is respected"
+        );
         // A legacy file without the flag and an empty list still means defaults.
         std::fs::write(&path, r#"{"roots":[]}"#).unwrap();
         assert_eq!(load_roots(&path, defaults.clone()), defaults);
         std::fs::write(&path, r#"{"roots":["E:\\y"]}"#).unwrap();
-        assert_eq!(load_roots(&path, defaults.clone()), vec!["E:\\y".to_string()]);
+        assert_eq!(
+            load_roots(&path, defaults.clone()),
+            vec!["E:\\y".to_string()]
+        );
         // Garbage falls back to defaults.
         std::fs::write(&path, "{nope").unwrap();
         assert_eq!(load_roots(&path, defaults.clone()), defaults);
         assert!(empty_index().albums.is_empty() && empty_index().roots.is_empty());
         // default_roots keeps only existing folders and deduplicates ignoring case.
-        let d = default_roots(Some(dir.clone()), Some(dir.to_string_lossy().to_uppercase()));
+        let d = default_roots(
+            Some(dir.clone()),
+            Some(dir.to_string_lossy().to_uppercase()),
+        );
         assert_eq!(d.len(), 1);
         assert!(default_roots(Some(dir.join("nope")), None).is_empty());
         let _ = std::fs::remove_dir_all(&dir);
@@ -719,11 +853,25 @@ mod tests {
             album_named("Pixies", "1989", "Doolittle"),
             album_named("The Smiths", "1986", "Queen"),
         ];
-        insert_album_sorted(&mut albums, album_named("PIXIES", "1988", "Come On Pilgrim"));
+        insert_album_sorted(
+            &mut albums,
+            album_named("PIXIES", "1988", "Come On Pilgrim"),
+        );
         insert_album_sorted(&mut albums, album_named("Aaa", "2000", "First"));
         insert_album_sorted(&mut albums, album_named("Zed", "2000", "Last"));
         let titles: Vec<&str> = albums.iter().map(|a| a.title.as_str()).collect();
-        assert_eq!(titles, vec!["First", "Voulez-Vous", "Come On Pilgrim", "Surfer Rosa", "Doolittle", "Queen", "Last"]);
+        assert_eq!(
+            titles,
+            vec![
+                "First",
+                "Voulez-Vous",
+                "Come On Pilgrim",
+                "Surfer Rosa",
+                "Doolittle",
+                "Queen",
+                "Last"
+            ]
+        );
     }
 
     #[test]
@@ -756,8 +904,20 @@ mod tests {
     #[test]
     fn embedded_lyrics_split_plain_and_synced() {
         let m = meta(&[("LYRICS", "[00:10.00]Hola\n[00:12.00]Mundo")], None);
-        assert_eq!(embedded_lyrics(&m), Some(EmbeddedLyrics { plain: None, synced: Some("[00:10.00]Hola\n[00:12.00]Mundo".into()) }));
-        let m = meta(&[("UNSYNCEDLYRICS", "Hola mundo"), ("SYNCEDLYRICS", "[00:01.00]Hola")], None);
+        assert_eq!(
+            embedded_lyrics(&m),
+            Some(EmbeddedLyrics {
+                plain: None,
+                synced: Some("[00:10.00]Hola\n[00:12.00]Mundo".into())
+            })
+        );
+        let m = meta(
+            &[
+                ("UNSYNCEDLYRICS", "Hola mundo"),
+                ("SYNCEDLYRICS", "[00:01.00]Hola"),
+            ],
+            None,
+        );
         let e = embedded_lyrics(&m).unwrap();
         assert_eq!(e.plain.as_deref(), Some("Hola mundo"));
         assert_eq!(e.synced.as_deref(), Some("[00:01.00]Hola"));

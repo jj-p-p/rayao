@@ -107,7 +107,9 @@ impl LyricsCache {
     pub fn set(&mut self, key: String, value: String, max_bytes: usize) {
         if let Some(old) = self.entries.remove(&key) {
             self.order.remove(&old.seq);
-            self.total_bytes = self.total_bytes.saturating_sub(Self::cost(&key, &old.value));
+            self.total_bytes = self
+                .total_bytes
+                .saturating_sub(Self::cost(&key, &old.value));
         }
         self.next_seq += 1;
         self.total_bytes += Self::cost(&key, &value);
@@ -120,8 +122,12 @@ impl LyricsCache {
             },
         );
         while self.total_bytes > max_bytes && self.entries.len() > 1 {
-            let Some((&seq, _)) = self.order.iter().next() else { break };
-            let Some(oldest_key) = self.order.remove(&seq) else { break };
+            let Some((&seq, _)) = self.order.iter().next() else {
+                break;
+            };
+            let Some(oldest_key) = self.order.remove(&seq) else {
+                break;
+            };
             if let Some(gone) = self.entries.remove(&oldest_key) {
                 self.total_bytes = self
                     .total_bytes
@@ -151,7 +157,11 @@ mod tests {
         assert_eq!(c.get("a"), Some("dos"));
         assert_eq!(c.get("b"), None);
         assert_eq!(c.len(), 1);
-        assert_eq!(c.order.len(), 1, "replacing a key must not leave a stale order slot");
+        assert_eq!(
+            c.order.len(),
+            1,
+            "replacing a key must not leave a stale order slot"
+        );
     }
 
     #[test]
@@ -222,7 +232,11 @@ mod tests {
         c.save(&path).unwrap();
         let mut back = LyricsCache::load(&path);
         assert_eq!(back.get("k"), Some("[00:01.00]hola"));
-        assert_eq!(back.approx_bytes(), recomputed_bytes(&back), "load must rebuild the byte total");
+        assert_eq!(
+            back.approx_bytes(),
+            recomputed_bytes(&back),
+            "load must rebuild the byte total"
+        );
         // The rebuilt order must still evict the oldest first.
         back.set("n".into(), "x".repeat(200), 1);
         assert_eq!(back.len(), 1);

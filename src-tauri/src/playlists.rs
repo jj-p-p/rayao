@@ -20,8 +20,14 @@ impl std::fmt::Display for PlaylistError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             PlaylistError::NotPlaylist => write!(f, "Solo se admiten listas .m3u o .m3u8."),
-            PlaylistError::Exists => write!(f, "Ya existe una lista con ese nombre y no se sobrescribe."),
-            PlaylistError::TooLarge(n) => write!(f, "La lista es demasiado grande ({} bytes; máximo {}).", n, MAX_PLAYLIST_BYTES),
+            PlaylistError::Exists => {
+                write!(f, "Ya existe una lista con ese nombre y no se sobrescribe.")
+            }
+            PlaylistError::TooLarge(n) => write!(
+                f,
+                "La lista es demasiado grande ({} bytes; máximo {}).",
+                n, MAX_PLAYLIST_BYTES
+            ),
             PlaylistError::Io(e) => write!(f, "{}", e),
         }
     }
@@ -29,7 +35,10 @@ impl std::fmt::Display for PlaylistError {
 
 pub fn is_playlist_path(path: &Path) -> bool {
     matches!(
-        path.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).as_deref(),
+        path.extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.to_ascii_lowercase())
+            .as_deref(),
         Some("m3u") | Some("m3u8")
     )
 }
@@ -78,8 +87,9 @@ pub fn decode_playlist(bytes: &[u8]) -> String {
 fn cp1252_char(b: u8) -> char {
     // The 0x80..0x9F range differs from Latin-1; the rest maps one to one.
     const HIGH: [char; 32] = [
-        '€', '\u{81}', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '\u{8D}', 'Ž', '\u{8F}', '\u{90}', '‘', '’', '“', '”', '•', '–', '—', '˜', '™',
-        'š', '›', 'œ', '\u{9D}', 'ž', 'Ÿ',
+        '€', '\u{81}', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '\u{8D}', 'Ž',
+        '\u{8F}', '\u{90}', '‘', '’', '“', '”', '•', '–', '—', '˜', '™', 'š', '›', 'œ', '\u{9D}',
+        'ž', 'Ÿ',
     ];
     if (0x80..=0x9F).contains(&b) {
         HIGH[(b - 0x80) as usize]
@@ -94,7 +104,8 @@ mod tests {
 
     /// One folder per test: the tests run in parallel and each removes its own.
     fn temp_dir(label: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("rayao-playlists-{}-{}", std::process::id(), label));
+        let dir =
+            std::env::temp_dir().join(format!("rayao-playlists-{}-{}", std::process::id(), label));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
@@ -113,8 +124,15 @@ mod tests {
         let dir = temp_dir("overwrite");
         let p = dir.join("lista.m3u8");
         write_playlist(&p, "#EXTM3U\n", false).unwrap();
-        assert_eq!(write_playlist(&p, "otra\n", false), Err(PlaylistError::Exists));
-        assert_eq!(read_playlist(&p).unwrap(), "#EXTM3U\n", "the first content survives");
+        assert_eq!(
+            write_playlist(&p, "otra\n", false),
+            Err(PlaylistError::Exists)
+        );
+        assert_eq!(
+            read_playlist(&p).unwrap(),
+            "#EXTM3U\n",
+            "the first content survives"
+        );
         write_playlist(&p, "otra\n", true).unwrap();
         assert_eq!(read_playlist(&p).unwrap(), "otra\n");
         let _ = std::fs::remove_dir_all(&dir);
@@ -123,12 +141,19 @@ mod tests {
     #[test]
     fn write_rejects_other_extensions_and_adds_a_bom() {
         let dir = temp_dir("bom");
-        assert_eq!(write_playlist(&dir.join("x.txt"), "a", false), Err(PlaylistError::NotPlaylist));
+        assert_eq!(
+            write_playlist(&dir.join("x.txt"), "a", false),
+            Err(PlaylistError::NotPlaylist)
+        );
         let p = dir.join("l.m3u8");
         write_playlist(&p, "#EXTM3U\nC:\\a\\ñ.flac\n", false).unwrap();
         let raw = std::fs::read(&p).unwrap();
         assert_eq!(&raw[..3], &[0xEF, 0xBB, 0xBF]);
-        assert_eq!(read_playlist(&p).unwrap(), "#EXTM3U\nC:\\a\\ñ.flac\n", "the BOM is stripped on read");
+        assert_eq!(
+            read_playlist(&p).unwrap(),
+            "#EXTM3U\nC:\\a\\ñ.flac\n",
+            "the BOM is stripped on read"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

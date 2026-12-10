@@ -214,7 +214,11 @@ fn seek_past_marker<R: Read + Seek>(reader: &mut R) -> Result<u64, FlacError> {
             .map_err(|_| FlacError::NotFlac)?;
         let flags = rest[1];
         let size = syncsafe_u32(&rest[2..6]).ok_or(FlacError::NotFlac)?;
-        let footer = if flags & 0x10 != 0 { ID3V2_HEADER_LEN } else { 0 };
+        let footer = if flags & 0x10 != 0 {
+            ID3V2_HEADER_LEN
+        } else {
+            0
+        };
         offset = ID3V2_HEADER_LEN + u64::from(size) + footer;
         reader
             .seek(SeekFrom::Current(u64::from(size) as i64 + footer as i64))
@@ -235,7 +239,10 @@ fn syncsafe_u32(b: &[u8]) -> Option<u32> {
         return None;
     }
     Some(
-        (u32::from(b[0]) << 21) | (u32::from(b[1]) << 14) | (u32::from(b[2]) << 7) | u32::from(b[3]),
+        (u32::from(b[0]) << 21)
+            | (u32::from(b[1]) << 14)
+            | (u32::from(b[2]) << 7)
+            | u32::from(b[3]),
     )
 }
 
@@ -287,7 +294,8 @@ fn parse_vorbis_comment(
     take(b, &mut pos, vendor_len).ok_or(FlacError::Corrupt("vendor"))?;
     let count = read_u32_le(b, &mut pos).ok_or(FlacError::Corrupt("cantidad de comentarios"))?;
     for _ in 0..count {
-        let len = read_u32_le(b, &mut pos).ok_or(FlacError::Corrupt("largo de comentario"))? as usize;
+        let len =
+            read_u32_le(b, &mut pos).ok_or(FlacError::Corrupt("largo de comentario"))? as usize;
         let raw = take(b, &mut pos, len).ok_or(FlacError::Corrupt("comentario truncado"))?;
         let text = String::from_utf8_lossy(raw);
         if let Some((key, value)) = text.split_once('=') {
@@ -394,15 +402,27 @@ fn read_layout<R: Read + Seek>(reader: &mut R) -> Result<Layout, FlacError> {
         if pos > file_len {
             return Err(FlacError::Corrupt("bloque truncado"));
         }
-        blocks.push(RawBlock { block_type, payload_offset, length });
+        blocks.push(RawBlock {
+            block_type,
+            payload_offset,
+            length,
+        });
         if last {
             break;
         }
     }
-    if !blocks.iter().any(|b| b.block_type == BLOCK_STREAMINFO && b.length >= 34) {
+    if !blocks
+        .iter()
+        .any(|b| b.block_type == BLOCK_STREAMINFO && b.length >= 34)
+    {
         return Err(FlacError::Corrupt("sin STREAMINFO"));
     }
-    Ok(Layout { marker_offset, blocks, audio_offset: pos, file_len })
+    Ok(Layout {
+        marker_offset,
+        blocks,
+        audio_offset: pos,
+        file_len,
+    })
 }
 
 fn read_payload<R: Read + Seek>(reader: &mut R, block: &RawBlock) -> Result<Vec<u8>, FlacError> {
@@ -412,7 +432,10 @@ fn read_payload<R: Read + Seek>(reader: &mut R, block: &RawBlock) -> Result<Vec<
     Ok(buf)
 }
 
-fn is_front_cover_block<R: Read + Seek>(reader: &mut R, block: &RawBlock) -> Result<bool, FlacError> {
+fn is_front_cover_block<R: Read + Seek>(
+    reader: &mut R,
+    block: &RawBlock,
+) -> Result<bool, FlacError> {
     if block.block_type != BLOCK_PICTURE || block.length < 4 {
         return Ok(false);
     }
@@ -434,7 +457,9 @@ pub struct CoverImage {
 impl CoverImage {
     pub fn from_bytes(data: Vec<u8>) -> Result<Self, FlacError> {
         if data.len() as u64 > u64::from(MAX_PICTURE_BYTES) {
-            return Err(FlacError::Rejected("La imagen supera el máximo de 12 MiB.".into()));
+            return Err(FlacError::Rejected(
+                "La imagen supera el máximo de 12 MiB.".into(),
+            ));
         }
         let mime = sniff_image_mime(&data)
             .ok_or_else(|| FlacError::Rejected("La imagen no es JPEG ni PNG.".into()))?;
@@ -571,7 +596,10 @@ const ERROR_SHARING_VIOLATION: i32 = 32;
 const ERROR_LOCK_VIOLATION: i32 = 33;
 
 fn is_share_violation(e: &io::Error) -> bool {
-    matches!(e.raw_os_error(), Some(ERROR_SHARING_VIOLATION | ERROR_LOCK_VIOLATION))
+    matches!(
+        e.raw_os_error(),
+        Some(ERROR_SHARING_VIOLATION | ERROR_LOCK_VIOLATION)
+    )
 }
 
 /// Replacing a file another program holds open fails as "access denied" rather
@@ -599,7 +627,9 @@ fn retry_while<T>(
 
 /// `rename` that waits out a file held open by another program.
 pub(crate) fn rename_retrying(from: &Path, to: &Path) -> io::Result<()> {
-    retry_while(&SHARE_RETRY_DELAYS, is_rename_blocked, || std::fs::rename(from, to))
+    retry_while(&SHARE_RETRY_DELAYS, is_rename_blocked, || {
+        std::fs::rename(from, to)
+    })
 }
 
 static NEXT_TEMP: AtomicU64 = AtomicU64::new(1);
@@ -656,18 +686,32 @@ struct RawComments {
 fn parse_raw_comments(b: &[u8]) -> Result<RawComments, FlacError> {
     let mut pos = 0usize;
     let vendor_len = read_u32_le(b, &mut pos).ok_or(FlacError::Corrupt("vendor"))? as usize;
-    let vendor = take(b, &mut pos, vendor_len).ok_or(FlacError::Corrupt("vendor"))?.to_vec();
+    let vendor = take(b, &mut pos, vendor_len)
+        .ok_or(FlacError::Corrupt("vendor"))?
+        .to_vec();
     let count = read_u32_le(b, &mut pos).ok_or(FlacError::Corrupt("cantidad de comentarios"))?;
     let mut comments = Vec::new();
     for _ in 0..count {
-        let len = read_u32_le(b, &mut pos).ok_or(FlacError::Corrupt("largo de comentario"))? as usize;
-        comments.push(take(b, &mut pos, len).ok_or(FlacError::Corrupt("comentario truncado"))?.to_vec());
+        let len =
+            read_u32_le(b, &mut pos).ok_or(FlacError::Corrupt("largo de comentario"))? as usize;
+        comments.push(
+            take(b, &mut pos, len)
+                .ok_or(FlacError::Corrupt("comentario truncado"))?
+                .to_vec(),
+        );
     }
-    Ok(RawComments { vendor, comments, trailing: b[pos..].to_vec() })
+    Ok(RawComments {
+        vendor,
+        comments,
+        trailing: b[pos..].to_vec(),
+    })
 }
 
 fn serialize_raw_comments(c: &RawComments) -> Vec<u8> {
-    let size = c.comments.iter().map(|x| x.len() + 4).sum::<usize>() + c.vendor.len() + c.trailing.len() + 8;
+    let size = c.comments.iter().map(|x| x.len() + 4).sum::<usize>()
+        + c.vendor.len()
+        + c.trailing.len()
+        + 8;
     let mut out = Vec::with_capacity(size);
     out.extend_from_slice(&(c.vendor.len() as u32).to_le_bytes());
     out.extend_from_slice(&c.vendor);
@@ -741,7 +785,10 @@ fn new_comment_block(set: &BTreeMap<String, &str>) -> Vec<u8> {
 enum Planned {
     /// Copied byte for byte from this index of the original layout.
     Keep(usize),
-    New { block_type: u8, payload: Vec<u8> },
+    New {
+        block_type: u8,
+        payload: Vec<u8>,
+    },
 }
 
 /// Upper-cases and validates the keys of an edit: printable ASCII without `=`.
@@ -749,7 +796,9 @@ fn normalize_key(key: &str) -> Result<String, FlacError> {
     let k = key.trim().to_ascii_uppercase();
     let valid = !k.is_empty() && k.bytes().all(|b| (0x20..=0x7d).contains(&b) && b != b'=');
     if !valid {
-        return Err(FlacError::Rejected(format!("Nombre de etiqueta no válido: {key:?}.")));
+        return Err(FlacError::Rejected(format!(
+            "Nombre de etiqueta no válido: {key:?}."
+        )));
     }
     Ok(k)
 }
@@ -774,7 +823,10 @@ fn plan_edit<R: Read + Seek>(
             plan.push(if edited == raw {
                 Planned::Keep(i)
             } else {
-                Planned::New { block_type: BLOCK_VORBIS_COMMENT, payload: edited }
+                Planned::New {
+                    block_type: BLOCK_VORBIS_COMMENT,
+                    payload: edited,
+                }
             });
         } else if new_picture.is_some() && is_front_cover_block(reader, block)? {
             if cover_placed {
@@ -785,7 +837,10 @@ fn plan_edit<R: Read + Seek>(
             plan.push(if read_payload(reader, block)? == payload {
                 Planned::Keep(i)
             } else {
-                Planned::New { block_type: BLOCK_PICTURE, payload }
+                Planned::New {
+                    block_type: BLOCK_PICTURE,
+                    payload,
+                }
             });
         } else {
             plan.push(Planned::Keep(i));
@@ -796,15 +851,29 @@ fn plan_edit<R: Read + Seek>(
             .iter()
             .position(|p| matches!(p, Planned::Keep(i) if layout.blocks[*i].block_type == BLOCK_STREAMINFO))
             .map_or(0, |at| at + 1);
-        plan.insert(after, Planned::New { block_type: BLOCK_VORBIS_COMMENT, payload: new_comment_block(set) });
+        plan.insert(
+            after,
+            Planned::New {
+                block_type: BLOCK_VORBIS_COMMENT,
+                payload: new_comment_block(set),
+            },
+        );
     }
     if let (Some(payload), false) = (new_picture, cover_placed) {
         // Padding conventionally closes the metadata, so the picture goes before it.
         let mut at = plan.len();
-        while at > 0 && matches!(plan[at - 1], Planned::Keep(i) if layout.blocks[i].block_type == BLOCK_PADDING) {
+        while at > 0
+            && matches!(plan[at - 1], Planned::Keep(i) if layout.blocks[i].block_type == BLOCK_PADDING)
+        {
             at -= 1;
         }
-        plan.insert(at, Planned::New { block_type: BLOCK_PICTURE, payload });
+        plan.insert(
+            at,
+            Planned::New {
+                block_type: BLOCK_PICTURE,
+                payload,
+            },
+        );
     }
     for planned in &plan {
         if let Planned::New { payload, .. } = planned {
@@ -820,10 +889,18 @@ fn plan_edit<R: Read + Seek>(
 
 fn plan_changes_nothing(plan: &[Planned], layout: &Layout) -> bool {
     plan.len() == layout.blocks.len()
-        && plan.iter().enumerate().all(|(n, p)| matches!(p, Planned::Keep(i) if *i == n))
+        && plan
+            .iter()
+            .enumerate()
+            .all(|(n, p)| matches!(p, Planned::Keep(i) if *i == n))
 }
 
-fn copy_range<W: Write>(from: &mut File, offset: u64, len: u64, to: &mut W) -> Result<(), FlacError> {
+fn copy_range<W: Write>(
+    from: &mut File,
+    offset: u64,
+    len: u64,
+    to: &mut W,
+) -> Result<(), FlacError> {
     from.seek(SeekFrom::Start(offset))?;
     let copied = io::copy(&mut (&*from).take(len), to).map_err(FlacError::Write)?;
     if copied != len {
@@ -832,15 +909,26 @@ fn copy_range<W: Write>(from: &mut File, offset: u64, len: u64, to: &mut W) -> R
     Ok(())
 }
 
-fn write_block_header<W: Write>(out: &mut W, block_type: u8, last: bool, length: u32) -> Result<(), FlacError> {
+fn write_block_header<W: Write>(
+    out: &mut W,
+    block_type: u8,
+    last: bool,
+    length: u32,
+) -> Result<(), FlacError> {
     let len = length.to_be_bytes();
     let first = if last { block_type | 0x80 } else { block_type };
-    out.write_all(&[first, len[1], len[2], len[3]]).map_err(FlacError::Write)
+    out.write_all(&[first, len[1], len[2], len[3]])
+        .map_err(FlacError::Write)
 }
 
 /// Writes the prefix, the marker, the planned blocks and the audio. The audio
 /// (and any trailing bytes) are never parsed, only copied.
-fn write_rewrite(original: &mut File, layout: &Layout, plan: &[Planned], temp: File) -> Result<(), FlacError> {
+fn write_rewrite(
+    original: &mut File,
+    layout: &Layout,
+    plan: &[Planned],
+    temp: File,
+) -> Result<(), FlacError> {
     let mut out = BufWriter::with_capacity(1024 * 1024, temp);
     copy_range(original, 0, layout.marker_offset, &mut out)?;
     out.write_all(b"fLaC").map_err(FlacError::Write)?;
@@ -850,16 +938,26 @@ fn write_rewrite(original: &mut File, layout: &Layout, plan: &[Planned], temp: F
             Planned::Keep(i) => {
                 let block = &layout.blocks[*i];
                 write_block_header(&mut out, block.block_type, last, block.length)?;
-                copy_range(original, block.payload_offset, u64::from(block.length), &mut out)?;
+                copy_range(
+                    original,
+                    block.payload_offset,
+                    u64::from(block.length),
+                    &mut out,
+                )?;
             }
-            Planned::New { block_type, payload } => {
+            Planned::New {
+                block_type,
+                payload,
+            } => {
                 write_block_header(&mut out, *block_type, last, payload.len() as u32)?;
                 out.write_all(payload).map_err(FlacError::Write)?;
             }
         }
     }
     copy_range(original, layout.audio_offset, layout.audio_len(), &mut out)?;
-    let file = out.into_inner().map_err(|e| FlacError::Write(e.into_error()))?;
+    let file = out
+        .into_inner()
+        .map_err(|e| FlacError::Write(e.into_error()))?;
     file.sync_all().map_err(FlacError::Write)
 }
 
@@ -920,7 +1018,13 @@ fn verify_rewrite(
     if new.audio_len() != layout.audio_len() {
         return Err(FlacError::Verify("largo del audio"));
     }
-    if !same_bytes(original, layout.audio_offset, &mut temp, new.audio_offset, layout.audio_len())? {
+    if !same_bytes(
+        original,
+        layout.audio_offset,
+        &mut temp,
+        new.audio_offset,
+        layout.audio_len(),
+    )? {
         return Err(FlacError::Verify("bytes del audio"));
     }
     if new.marker_offset != layout.marker_offset
@@ -937,11 +1041,18 @@ fn verify_rewrite(
                 let block = &layout.blocks[*i];
                 block.block_type == written.block_type
                     && block.length == written.length
-                    && same_bytes(original, block.payload_offset, &mut temp, written.payload_offset, u64::from(block.length))?
+                    && same_bytes(
+                        original,
+                        block.payload_offset,
+                        &mut temp,
+                        written.payload_offset,
+                        u64::from(block.length),
+                    )?
             }
-            Planned::New { block_type, payload } => {
-                *block_type == written.block_type && read_payload(&mut temp, written)? == *payload
-            }
+            Planned::New {
+                block_type,
+                payload,
+            } => *block_type == written.block_type && read_payload(&mut temp, written)? == *payload,
         };
         if !matches {
             return Err(FlacError::Verify("bytes de un bloque"));
@@ -951,7 +1062,8 @@ fn verify_rewrite(
     original.seek(SeekFrom::Start(0))?;
     temp.seek(SeekFrom::Start(0))?;
     let before = read_with_limits(original, u32::MAX, u32::MAX)?;
-    let after = read_with_limits(&mut temp, u32::MAX, u32::MAX).map_err(|_| FlacError::Verify("relectura"))?;
+    let after = read_with_limits(&mut temp, u32::MAX, u32::MAX)
+        .map_err(|_| FlacError::Verify("relectura"))?;
     verify_meta(&before, &after, set, remove, cover)
 }
 
@@ -971,7 +1083,11 @@ fn verify_meta(
         return Err(FlacError::Verify("etiquetas"));
     }
     let pictures = |m: &FlacMeta, front: bool| -> Vec<Picture> {
-        m.pictures.iter().filter(|p| (p.picture_type == PICTURE_TYPE_FRONT_COVER) == front).cloned().collect()
+        m.pictures
+            .iter()
+            .filter(|p| (p.picture_type == PICTURE_TYPE_FRONT_COVER) == front)
+            .cloned()
+            .collect()
     };
     if pictures(after, false) != pictures(before, false) {
         return Err(FlacError::Verify("imágenes"));
@@ -999,7 +1115,10 @@ struct WriteOptions<'a> {
 
 impl Default for WriteOptions<'_> {
     fn default() -> Self {
-        WriteOptions { retry: &SHARE_RETRY_DELAYS, before_verify: None }
+        WriteOptions {
+            retry: &SHARE_RETRY_DELAYS,
+            before_verify: None,
+        }
     }
 }
 
@@ -1009,7 +1128,11 @@ pub fn apply_edit(path: &Path, edit: &FlacEdit<'_>) -> Result<EditOutcome, FlacE
     apply_edit_with(path, edit, &WriteOptions::default())
 }
 
-fn apply_edit_with(path: &Path, edit: &FlacEdit<'_>, options: &WriteOptions<'_>) -> Result<EditOutcome, FlacError> {
+fn apply_edit_with(
+    path: &Path,
+    edit: &FlacEdit<'_>,
+    options: &WriteOptions<'_>,
+) -> Result<EditOutcome, FlacError> {
     let mut remove = Vec::with_capacity(edit.remove.len());
     for key in edit.remove {
         remove.push(normalize_key(key)?);
@@ -1019,13 +1142,14 @@ fn apply_edit_with(path: &Path, edit: &FlacEdit<'_>, options: &WriteOptions<'_>)
         set.insert(normalize_key(key)?, value.as_str());
     }
 
-    let mut original = retry_while(options.retry, is_share_violation, || File::open(path)).map_err(|e| {
-        if is_share_violation(&e) {
-            FlacError::InUse
-        } else {
-            FlacError::Io(e)
-        }
-    })?;
+    let mut original = retry_while(options.retry, is_share_violation, || File::open(path))
+        .map_err(|e| {
+            if is_share_violation(&e) {
+                FlacError::InUse
+            } else {
+                FlacError::Io(e)
+            }
+        })?;
     let layout = read_layout(&mut original)?;
     let plan = plan_edit(&mut original, &layout, &set, &remove, edit.cover)?;
     if plan_changes_nothing(&plan, &layout) {
@@ -1043,11 +1167,22 @@ fn apply_edit_with(path: &Path, edit: &FlacEdit<'_>, options: &WriteOptions<'_>)
     if let Some(hook) = options.before_verify {
         hook(temp.path())?;
     }
-    verify_rewrite(&mut original, &layout, &plan, temp.path(), &set, &remove, edit.cover)?;
+    verify_rewrite(
+        &mut original,
+        &layout,
+        &plan,
+        temp.path(),
+        &set,
+        &remove,
+        edit.cover,
+    )?;
 
     // Windows refuses to replace a file while a handle to it is open here.
     drop(original);
-    retry_while(options.retry, is_rename_blocked, || std::fs::rename(temp.path(), path)).map_err(|e| {
+    retry_while(options.retry, is_rename_blocked, || {
+        std::fs::rename(temp.path(), path)
+    })
+    .map_err(|e| {
         if is_rename_blocked(&e) {
             FlacError::InUse
         } else {
@@ -1067,7 +1202,13 @@ pub fn same_audio(a: &Path, b: &Path) -> Result<bool, FlacError> {
     if layout_a.audio_len() != layout_b.audio_len() {
         return Ok(false);
     }
-    Ok(same_bytes(&mut file_a, layout_a.audio_offset, &mut file_b, layout_b.audio_offset, layout_a.audio_len())?)
+    Ok(same_bytes(
+        &mut file_a,
+        layout_a.audio_offset,
+        &mut file_b,
+        layout_b.audio_offset,
+        layout_a.audio_len(),
+    )?)
 }
 
 // ------------------------------------------------------------ measuring the audio
@@ -1104,7 +1245,11 @@ fn crc8(data: &[u8]) -> u8 {
     for byte in data {
         crc ^= byte;
         for _ in 0..8 {
-            crc = if crc & 0x80 != 0 { (crc << 1) ^ 0x07 } else { crc << 1 };
+            crc = if crc & 0x80 != 0 {
+                (crc << 1) ^ 0x07
+            } else {
+                crc << 1
+            };
         }
     }
     crc
@@ -1228,7 +1373,11 @@ fn parse_frame_header(b: &[u8], si: &StreamInfo, max_block: u64) -> Option<Frame
     if *b.get(pos)? != crc8(&b[..pos]) {
         return None;
     }
-    Some(FrameCandidate { variable, number, block_size })
+    Some(FrameCandidate {
+        variable,
+        number,
+        block_size,
+    })
 }
 
 /// The sample where the audio in `tail` ends. A valid CRC-8 still happens by
@@ -1250,7 +1399,13 @@ fn last_audio_sample(tail: &[u8], si: &StreamInfo, max_block: u64) -> Option<u64
     } else {
         candidates.iter().map(|c| c.block_size).max().unwrap_or(0)
     };
-    let start = |c: &FrameCandidate| if c.variable { c.number } else { c.number.saturating_mul(fixed_block) };
+    let start = |c: &FrameCandidate| {
+        if c.variable {
+            c.number
+        } else {
+            c.number.saturating_mul(fixed_block)
+        }
+    };
     let end = |c: &FrameCandidate| start(c).saturating_add(c.block_size);
     for j in (1..candidates.len()).rev() {
         let c = &candidates[j];
@@ -1276,7 +1431,9 @@ pub fn probe_audio(path: &Path) -> Result<AudioProbe, FlacError> {
     let max_block = u64::from(u16::from_be_bytes([raw[2], raw[3]]));
     let md5_unset = raw[18..34].iter().all(|b| *b == 0);
 
-    let start = layout.audio_offset.max(layout.file_len.saturating_sub(AUDIO_TAIL_BYTES));
+    let start = layout
+        .audio_offset
+        .max(layout.file_len.saturating_sub(AUDIO_TAIL_BYTES));
     file.seek(SeekFrom::Start(start))?;
     let mut tail = Vec::with_capacity((layout.file_len - start) as usize);
     file.read_to_end(&mut tail)?;
@@ -1285,7 +1442,11 @@ pub fn probe_audio(path: &Path) -> Result<AudioProbe, FlacError> {
     } else {
         last_audio_sample(&tail, &si, max_block).map(|s| s as f64 / f64::from(si.sample_rate))
     };
-    Ok(AudioProbe { declared_seconds: si.duration_seconds(), audio_end_seconds, md5_unset })
+    Ok(AudioProbe {
+        declared_seconds: si.duration_seconds(),
+        audio_end_seconds,
+        md5_unset,
+    })
 }
 
 #[cfg(test)]
@@ -1365,7 +1526,13 @@ pub(crate) mod test_support {
     }
 
     /// STREAMINFO that also declares its min and max block size.
-    pub fn streaminfo_blocks(sample_rate: u32, channels: u8, bps: u8, total_samples: u64, block: u32) -> Vec<u8> {
+    pub fn streaminfo_blocks(
+        sample_rate: u32,
+        channels: u8,
+        bps: u8,
+        total_samples: u64,
+        block: u32,
+    ) -> Vec<u8> {
         let mut b = streaminfo(sample_rate, channels, bps, total_samples);
         b[0] = (block >> 8) as u8;
         b[1] = block as u8;
@@ -1392,7 +1559,11 @@ pub(crate) mod test_support {
             out[i] = 0x80 | (v & 0x3f) as u8;
             v >>= 6;
         }
-        out[0] = if extra == 6 { 0xfe } else { ((0xff00u16 >> (extra + 1)) as u8) | v as u8 };
+        out[0] = if extra == 6 {
+            0xfe
+        } else {
+            ((0xff00u16 >> (extra + 1)) as u8) | v as u8
+        };
         out
     }
 
@@ -1453,7 +1624,10 @@ mod tests {
 
     fn simple() -> Vec<u8> {
         file(&[
-            (BLOCK_STREAMINFO, streaminfo(44100, 2, 16, 44100 * 189 + 22050)),
+            (
+                BLOCK_STREAMINFO,
+                streaminfo(44100, 2, 16, 44100 * 189 + 22050),
+            ),
             (
                 BLOCK_VORBIS_COMMENT,
                 vorbis_comment(&[
@@ -1526,20 +1700,35 @@ mod tests {
 
     #[test]
     fn rejects_non_flac_and_truncated_input() {
-        assert!(matches!(read(&mut Cursor::new(b"RIFF....".to_vec())), Err(FlacError::NotFlac)));
-        assert!(matches!(read(&mut Cursor::new(b"fL".to_vec())), Err(FlacError::NotFlac)));
+        assert!(matches!(
+            read(&mut Cursor::new(b"RIFF....".to_vec())),
+            Err(FlacError::NotFlac)
+        ));
+        assert!(matches!(
+            read(&mut Cursor::new(b"fL".to_vec())),
+            Err(FlacError::NotFlac)
+        ));
         let mut truncated = simple();
         truncated.truncate(60);
-        assert!(matches!(read(&mut Cursor::new(truncated)), Err(FlacError::Corrupt(_))));
+        assert!(matches!(
+            read(&mut Cursor::new(truncated)),
+            Err(FlacError::Corrupt(_))
+        ));
         // A comment block whose declared length exceeds the data.
         let mut bad = b"fLaC".to_vec();
         bad.extend(block(BLOCK_STREAMINFO, false, &streaminfo(44100, 2, 16, 1)));
         bad.extend([0x84, 0x00, 0x10, 0x00]); // last, VORBIS_COMMENT, 4096 bytes announced
         bad.extend([0u8; 16]);
-        assert!(matches!(read(&mut Cursor::new(bad)), Err(FlacError::Corrupt(_))));
+        assert!(matches!(
+            read(&mut Cursor::new(bad)),
+            Err(FlacError::Corrupt(_))
+        ));
         // No STREAMINFO at all.
         let none = file(&[(BLOCK_VORBIS_COMMENT, vorbis_comment(&[("TITLE", "x")]))]);
-        assert!(matches!(read(&mut Cursor::new(none)), Err(FlacError::Corrupt("sin STREAMINFO"))));
+        assert!(matches!(
+            read(&mut Cursor::new(none)),
+            Err(FlacError::Corrupt("sin STREAMINFO"))
+        ));
     }
 
     #[test]
@@ -1549,8 +1738,14 @@ mod tests {
         // length (4) + vendor "rayao-test" (10) + count (4) + entries.
         let n = 4 + "rayao-test".len();
         payload[n..n + 4].copy_from_slice(&1_000_000u32.to_le_bytes());
-        let data = file(&[(BLOCK_STREAMINFO, streaminfo(44100, 2, 16, 1)), (BLOCK_VORBIS_COMMENT, payload)]);
-        assert!(matches!(read(&mut Cursor::new(data)), Err(FlacError::Corrupt(_))));
+        let data = file(&[
+            (BLOCK_STREAMINFO, streaminfo(44100, 2, 16, 1)),
+            (BLOCK_VORBIS_COMMENT, payload),
+        ]);
+        assert!(matches!(
+            read(&mut Cursor::new(data)),
+            Err(FlacError::Corrupt(_))
+        ));
     }
 
     #[test]
@@ -1563,11 +1758,17 @@ mod tests {
             assert_eq!(meta.stream_info.unwrap().sample_rate, 44100);
         }
         // A truncated ID3 header is not a FLAC file either.
-        assert!(matches!(read(&mut Cursor::new(b"ID3\x03\x00".to_vec())), Err(FlacError::NotFlac)));
+        assert!(matches!(
+            read(&mut Cursor::new(b"ID3\x03\x00".to_vec())),
+            Err(FlacError::NotFlac)
+        ));
         // The size is syncsafe: a byte with the high bit set is invalid.
         let mut bad = b"ID3\x03\x00\x00\x00\x00\x00\x80".to_vec();
         bad.extend(simple());
-        assert!(matches!(read(&mut Cursor::new(bad)), Err(FlacError::NotFlac)));
+        assert!(matches!(
+            read(&mut Cursor::new(bad)),
+            Err(FlacError::NotFlac)
+        ));
     }
 
     #[test]
@@ -1584,14 +1785,21 @@ mod tests {
         // skipped, but the file still yields its STREAMINFO and the later block.
         let data = file(&[
             (BLOCK_STREAMINFO, streaminfo(44100, 2, 16, 10)),
-            (BLOCK_VORBIS_COMMENT, vorbis_comment(&[("TITLE", "a long enough title")])),
+            (
+                BLOCK_VORBIS_COMMENT,
+                vorbis_comment(&[("TITLE", "a long enough title")]),
+            ),
             (BLOCK_PICTURE, picture(3, "image/jpeg", &[0u8; 64])),
             (BLOCK_VORBIS_COMMENT, vorbis_comment(&[("X", "y")])),
         ]);
         let meta = read_with_limits(&mut Cursor::new(data.clone()), 32, 16).unwrap();
         assert_eq!(meta.tag("TITLE"), None, "oversized comment block skipped");
         assert!(meta.pictures.is_empty(), "oversized picture skipped");
-        assert_eq!(meta.tag("X"), Some("y"), "parsing continues after a skipped block");
+        assert_eq!(
+            meta.tag("X"),
+            Some("y"),
+            "parsing continues after a skipped block"
+        );
         assert!(meta.stream_info.is_some());
         // The production limits keep both blocks.
         let full = read(&mut Cursor::new(data)).unwrap();
@@ -1671,7 +1879,9 @@ mod writer_tests {
         }
     }
 
-    const JPEG: &[u8] = &[0xff, 0xd8, 0xff, 0xe0, 0, 2, 0xff, 0xc0, 0, 11, 8, 0, 20, 0, 30, 3, 1, 2, 3, 4];
+    const JPEG: &[u8] = &[
+        0xff, 0xd8, 0xff, 0xe0, 0, 2, 0xff, 0xc0, 0, 11, 8, 0, 20, 0, 30, 3, 1, 2, 3, 4,
+    ];
 
     fn png() -> Vec<u8> {
         let mut p = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13];
@@ -1687,14 +1897,23 @@ mod writer_tests {
     }
 
     fn set_of(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
-        pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
     }
 
     fn tags_edit<'a>(set: &'a BTreeMap<String, String>, remove: &'a [String]) -> FlacEdit<'a> {
-        FlacEdit { set, remove, cover: None }
+        FlacEdit {
+            set,
+            remove,
+            cover: None,
+        }
     }
 
-    const AUDIO: &[u8] = &[0xff, 0xf8, 0xc9, 0x18, 0x00, 0xab, 0x01, 0x02, 0x00, 0xfe, 0x7f];
+    const AUDIO: &[u8] = &[
+        0xff, 0xf8, 0xc9, 0x18, 0x00, 0xab, 0x01, 0x02, 0x00, 0xfe, 0x7f,
+    ];
 
     /// Marker, blocks with the last flag on the final one, then the audio bytes.
     fn flac_bytes(blocks: &[(u8, Vec<u8>)], audio: &[u8]) -> Vec<u8> {
@@ -1757,11 +1976,16 @@ mod writer_tests {
     #[test]
     fn audio_is_byte_identical_and_unmentioned_blocks_and_tags_survive() {
         let sb = Sandbox::new();
-        let audio: Vec<u8> = (0..300_000u32).map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8).collect();
+        let audio: Vec<u8> = (0..300_000u32)
+            .map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8)
+            .collect();
         let before = flac_bytes(&rich_blocks(), &audio);
         let path = sb.put("a.flac", &before);
         let set = set_of(&[("TITLE", "A much longer title than the old one")]);
-        assert_eq!(apply_edit(&path, &tags_edit(&set, &[])).unwrap(), EditOutcome::Written);
+        assert_eq!(
+            apply_edit(&path, &tags_edit(&set, &[])).unwrap(),
+            EditOutcome::Written
+        );
 
         let after = std::fs::read(&path).unwrap();
         assert_eq!(audio_of(&after), audio, "the audio frames must not change");
@@ -1774,13 +1998,24 @@ mod writer_tests {
             }
         }
         let meta = read_file(&path).unwrap();
-        assert_eq!(meta.tags["TITLE"], vec!["A much longer title than the old one"]);
-        for (k, v) in [("ACCURATERIPID", "012-abc"), ("CTDBTRACKCONFIDENCE", "4/5"), ("LOG", "ripped"), ("ISRC", "USRC17607839")] {
+        assert_eq!(
+            meta.tags["TITLE"],
+            vec!["A much longer title than the old one"]
+        );
+        for (k, v) in [
+            ("ACCURATERIPID", "012-abc"),
+            ("CTDBTRACKCONFIDENCE", "4/5"),
+            ("LOG", "ripped"),
+            ("ISRC", "USRC17607839"),
+        ] {
             assert_eq!(meta.tag(k), Some(v), "{k} must survive");
         }
         // The vendor string is in the raw block, which the reader ignores.
         let comment = new.iter().find(|b| b.0 == BLOCK_VORBIS_COMMENT).unwrap();
-        assert_eq!(parse_raw_comments(&comment.1).unwrap().vendor, b"rayao-test");
+        assert_eq!(
+            parse_raw_comments(&comment.1).unwrap().vendor,
+            b"rayao-test"
+        );
         assert_eq!(sb.names(), vec!["a.flac"], "no temporary file may remain");
     }
 
@@ -1818,14 +2053,20 @@ mod writer_tests {
         let sb = Sandbox::new();
         let blocks = vec![
             (BLOCK_STREAMINFO, streaminfo(44100, 2, 16, 10)),
-            (BLOCK_VORBIS_COMMENT, vorbis_comment(&[("A", "1"), ("B", "2"), ("C", "3")])),
+            (
+                BLOCK_VORBIS_COMMENT,
+                vorbis_comment(&[("A", "1"), ("B", "2"), ("C", "3")]),
+            ),
         ];
         let path = sb.put("a.flac", &flac_bytes(&blocks, AUDIO));
         let set = set_of(&[("B", "new"), ("D", "added")]);
         apply_edit(&path, &tags_edit(&set, &[])).unwrap();
         let raw = raw_blocks(&std::fs::read(&path).unwrap());
         let comments = parse_raw_comments(&raw[1].1).unwrap().comments;
-        let text: Vec<String> = comments.iter().map(|c| String::from_utf8_lossy(c).to_string()).collect();
+        let text: Vec<String> = comments
+            .iter()
+            .map(|c| String::from_utf8_lossy(c).to_string())
+            .collect();
         assert_eq!(text, vec!["A=1", "B=new", "C=3", "D=added"]);
     }
 
@@ -1850,12 +2091,19 @@ mod writer_tests {
         payload.extend_from_slice(&3u32.to_le_bytes());
         payload.extend_from_slice(b"ven");
         payload.extend_from_slice(&3u32.to_le_bytes());
-        for raw in [&b"ARTIST=Caf\xe9"[..], &b"no equals sign"[..], &b"TITLE=old"[..]] {
+        for raw in [
+            &b"ARTIST=Caf\xe9"[..],
+            &b"no equals sign"[..],
+            &b"TITLE=old"[..],
+        ] {
             payload.extend_from_slice(&(raw.len() as u32).to_le_bytes());
             payload.extend_from_slice(raw);
         }
         payload.push(0x01); // a stray framing bit
-        let blocks = vec![(BLOCK_STREAMINFO, streaminfo(44100, 2, 16, 10)), (BLOCK_VORBIS_COMMENT, payload)];
+        let blocks = vec![
+            (BLOCK_STREAMINFO, streaminfo(44100, 2, 16, 10)),
+            (BLOCK_VORBIS_COMMENT, payload),
+        ];
         let path = sb.put("a.flac", &flac_bytes(&blocks, AUDIO));
         let set = set_of(&[("TITLE", "new")]);
         apply_edit(&path, &tags_edit(&set, &[])).unwrap();
@@ -1880,7 +2128,10 @@ mod writer_tests {
         apply_edit(&path, &tags_edit(&set, &[])).unwrap();
         let after = std::fs::read(&path).unwrap();
         let types: Vec<u8> = raw_blocks(&after).iter().map(|b| b.0).collect();
-        assert_eq!(types, vec![BLOCK_STREAMINFO, BLOCK_VORBIS_COMMENT, 3, BLOCK_PADDING]);
+        assert_eq!(
+            types,
+            vec![BLOCK_STREAMINFO, BLOCK_VORBIS_COMMENT, 3, BLOCK_PADDING]
+        );
         assert_eq!(read_file(&path).unwrap().tag("TITLE"), Some("Nuevo"));
         assert_eq!(audio_of(&after), AUDIO);
     }
@@ -1892,7 +2143,10 @@ mod writer_tests {
         let path = sb.put("a.flac", &before);
         let set = BTreeMap::new();
         let remove = vec!["TITLE".to_string()];
-        assert_eq!(apply_edit(&path, &tags_edit(&set, &remove)).unwrap(), EditOutcome::Unchanged);
+        assert_eq!(
+            apply_edit(&path, &tags_edit(&set, &remove)).unwrap(),
+            EditOutcome::Unchanged
+        );
         assert_eq!(std::fs::read(&path).unwrap(), before);
     }
 
@@ -1902,10 +2156,17 @@ mod writer_tests {
         let huge = "z".repeat(MAX_COMMENT_BYTES as usize + 1024);
         let blocks = vec![
             (BLOCK_STREAMINFO, streaminfo(44100, 2, 16, 10)),
-            (BLOCK_VORBIS_COMMENT, vorbis_comment(&[("TITLE", "Old"), ("LYRICS", &huge), ("ALBUM", "Keep")])),
+            (
+                BLOCK_VORBIS_COMMENT,
+                vorbis_comment(&[("TITLE", "Old"), ("LYRICS", &huge), ("ALBUM", "Keep")]),
+            ),
         ];
         let path = sb.put("a.flac", &flac_bytes(&blocks, AUDIO));
-        assert_eq!(read_file(&path).unwrap().tag("TITLE"), None, "the reader skips this block");
+        assert_eq!(
+            read_file(&path).unwrap().tag("TITLE"),
+            None,
+            "the reader skips this block"
+        );
         let set = set_of(&[("TITLE", "New")]);
         apply_edit(&path, &tags_edit(&set, &[])).unwrap();
         let full = read_with_limits(&mut File::open(&path).unwrap(), u32::MAX, u32::MAX).unwrap();
@@ -1920,11 +2181,22 @@ mod writer_tests {
         // Neither a cover nor a tag edit may rewrite a file the reader cannot confirm.
         let sb = Sandbox::new();
         let junk = vec![0xeeu8; 16];
-        let blocks = vec![(BLOCK_STREAMINFO, streaminfo(44100, 2, 16, 10)), (BLOCK_VORBIS_COMMENT, junk.clone())];
+        let blocks = vec![
+            (BLOCK_STREAMINFO, streaminfo(44100, 2, 16, 10)),
+            (BLOCK_VORBIS_COMMENT, junk.clone()),
+        ];
         let path = sb.put("a.flac", &flac_bytes(&blocks, AUDIO));
         let set = BTreeMap::new();
         let image = cover(JPEG);
-        let err = apply_edit(&path, &FlacEdit { set: &set, remove: &[], cover: Some(&image) }).unwrap_err();
+        let err = apply_edit(
+            &path,
+            &FlacEdit {
+                set: &set,
+                remove: &[],
+                cover: Some(&image),
+            },
+        )
+        .unwrap_err();
         assert!(err.to_string().contains("dañado"), "{err}");
         let set = set_of(&[("TITLE", "x")]);
         assert!(apply_edit(&path, &tags_edit(&set, &[])).is_err());
@@ -1957,10 +2229,26 @@ mod writer_tests {
         let path = sb.put("a.flac", &flac_bytes(&rich_blocks(), AUDIO));
         let image = cover(&png());
         let set = BTreeMap::new();
-        apply_edit(&path, &FlacEdit { set: &set, remove: &[], cover: Some(&image) }).unwrap();
+        apply_edit(
+            &path,
+            &FlacEdit {
+                set: &set,
+                remove: &[],
+                cover: Some(&image),
+            },
+        )
+        .unwrap();
         let meta = read_file(&path).unwrap();
-        let seen: Vec<(u32, &str)> = meta.pictures.iter().map(|p| (p.picture_type, p.mime.as_str())).collect();
-        assert_eq!(seen, vec![(4, "image/png"), (3, "image/png"), (5, "image/png")], "same places, same order");
+        let seen: Vec<(u32, &str)> = meta
+            .pictures
+            .iter()
+            .map(|p| (p.picture_type, p.mime.as_str()))
+            .collect();
+        assert_eq!(
+            seen,
+            vec![(4, "image/png"), (3, "image/png"), (5, "image/png")],
+            "same places, same order"
+        );
         assert_eq!(meta.pictures[0].data, b"back");
         assert_eq!(meta.pictures[1].data, png());
         assert_eq!(meta.pictures[2].data, b"leaflet");
@@ -1979,9 +2267,20 @@ mod writer_tests {
         let path = sb.put("a.flac", &flac_bytes(&blocks, AUDIO));
         let image = cover(JPEG);
         let set = BTreeMap::new();
-        apply_edit(&path, &FlacEdit { set: &set, remove: &[], cover: Some(&image) }).unwrap();
+        apply_edit(
+            &path,
+            &FlacEdit {
+                set: &set,
+                remove: &[],
+                cover: Some(&image),
+            },
+        )
+        .unwrap();
         let after = std::fs::read(&path).unwrap();
-        assert_eq!(block_flags(&after), vec![(BLOCK_STREAMINFO, false), (BLOCK_PICTURE, true)]);
+        assert_eq!(
+            block_flags(&after),
+            vec![(BLOCK_STREAMINFO, false), (BLOCK_PICTURE, true)]
+        );
         assert_eq!(read_file(&path).unwrap().pictures[0].data, JPEG);
     }
 
@@ -1997,9 +2296,29 @@ mod writer_tests {
         let path = sb.put("a.flac", &flac_bytes(&blocks, AUDIO));
         let image = cover(JPEG);
         let set = BTreeMap::new();
-        apply_edit(&path, &FlacEdit { set: &set, remove: &[], cover: Some(&image) }).unwrap();
-        let types: Vec<u8> = raw_blocks(&std::fs::read(&path).unwrap()).iter().map(|b| b.0).collect();
-        assert_eq!(types, vec![BLOCK_STREAMINFO, BLOCK_PICTURE, BLOCK_PICTURE, BLOCK_PADDING, BLOCK_PADDING]);
+        apply_edit(
+            &path,
+            &FlacEdit {
+                set: &set,
+                remove: &[],
+                cover: Some(&image),
+            },
+        )
+        .unwrap();
+        let types: Vec<u8> = raw_blocks(&std::fs::read(&path).unwrap())
+            .iter()
+            .map(|b| b.0)
+            .collect();
+        assert_eq!(
+            types,
+            vec![
+                BLOCK_STREAMINFO,
+                BLOCK_PICTURE,
+                BLOCK_PICTURE,
+                BLOCK_PADDING,
+                BLOCK_PADDING
+            ]
+        );
         assert_eq!(read_file(&path).unwrap().cover().unwrap().data, JPEG);
     }
 
@@ -2014,11 +2333,23 @@ mod writer_tests {
         let path = sb.put("a.flac", &flac_bytes(&blocks, AUDIO));
         let image = cover(JPEG);
         let set = set_of(&[("A", "2")]);
-        apply_edit(&path, &FlacEdit { set: &set, remove: &[], cover: Some(&image) }).unwrap();
+        apply_edit(
+            &path,
+            &FlacEdit {
+                set: &set,
+                remove: &[],
+                cover: Some(&image),
+            },
+        )
+        .unwrap();
         let after = std::fs::read(&path).unwrap();
         assert_eq!(
             block_flags(&after),
-            vec![(BLOCK_STREAMINFO, false), (BLOCK_VORBIS_COMMENT, false), (BLOCK_PICTURE, true)]
+            vec![
+                (BLOCK_STREAMINFO, false),
+                (BLOCK_VORBIS_COMMENT, false),
+                (BLOCK_PICTURE, true)
+            ]
         );
         assert_eq!(audio_of(&after), AUDIO);
 
@@ -2040,10 +2371,22 @@ mod writer_tests {
         let path = sb.put("c.flac", &flac_bytes(&blocks, AUDIO));
         let empty = BTreeMap::new();
         let image = cover(JPEG);
-        apply_edit(&path, &FlacEdit { set: &empty, remove: &[], cover: Some(&image) }).unwrap();
+        apply_edit(
+            &path,
+            &FlacEdit {
+                set: &empty,
+                remove: &[],
+                cover: Some(&image),
+            },
+        )
+        .unwrap();
         assert_eq!(
             block_flags(&std::fs::read(&path).unwrap()),
-            vec![(BLOCK_STREAMINFO, false), (BLOCK_PICTURE, false), (BLOCK_PADDING, true)]
+            vec![
+                (BLOCK_STREAMINFO, false),
+                (BLOCK_PICTURE, false),
+                (BLOCK_PADDING, true)
+            ]
         );
     }
 
@@ -2057,51 +2400,91 @@ mod writer_tests {
         let path = sb.put("a.flac", &flac_bytes(&blocks, AUDIO));
         let set = set_of(&[("title", "Same")]);
         // No temporary file is even created: the hook would panic.
-        let options = WriteOptions { retry: &[], before_verify: Some(&|_| panic!("the file was rewritten")) };
+        let options = WriteOptions {
+            retry: &[],
+            before_verify: Some(&|_| panic!("the file was rewritten")),
+        };
         let outcome = apply_edit_with(&path, &tags_edit(&set, &[]), &options).unwrap();
         assert_eq!(outcome, EditOutcome::Unchanged);
 
         // The same cover twice: the second time is a no-op as well.
         let image = cover(JPEG);
         let empty = BTreeMap::new();
-        let edit = FlacEdit { set: &empty, remove: &[], cover: Some(&image) };
+        let edit = FlacEdit {
+            set: &empty,
+            remove: &[],
+            cover: Some(&image),
+        };
         assert_eq!(apply_edit(&path, &edit).unwrap(), EditOutcome::Written);
-        assert_eq!(apply_edit_with(&path, &edit, &options).unwrap(), EditOutcome::Unchanged);
+        assert_eq!(
+            apply_edit_with(&path, &edit, &options).unwrap(),
+            EditOutcome::Unchanged
+        );
     }
 
     #[test]
     fn a_failed_verification_leaves_the_original_intact_and_no_temporary_file() {
         type Hook = fn(&Path) -> io::Result<()>;
         let corruptions: [(&str, Hook, &str); 4] = [
-            ("audio byte flipped", |p| {
-                let mut b = std::fs::read(p)?;
-                let n = b.len();
-                b[n - 2] ^= 0x01;
-                std::fs::write(p, b)
-            }, "bytes del audio"),
-            ("audio truncated", |p| {
-                let b = std::fs::read(p)?;
-                std::fs::write(p, &b[..b.len() - 1])
-            }, "largo del audio"),
-            ("kept block changed", |p| {
-                let mut b = std::fs::read(p)?;
-                // Inside the padding, which the rewrite must keep as it was.
-                let at = b.len() - AUDIO.len() - 1;
-                b[at] = 0x55;
-                std::fs::write(p, b)
-            }, "bytes de un bloque"),
-            ("not a FLAC any more", |p| std::fs::write(p, b"garbage"), "estructura"),
+            (
+                "audio byte flipped",
+                |p| {
+                    let mut b = std::fs::read(p)?;
+                    let n = b.len();
+                    b[n - 2] ^= 0x01;
+                    std::fs::write(p, b)
+                },
+                "bytes del audio",
+            ),
+            (
+                "audio truncated",
+                |p| {
+                    let b = std::fs::read(p)?;
+                    std::fs::write(p, &b[..b.len() - 1])
+                },
+                "largo del audio",
+            ),
+            (
+                "kept block changed",
+                |p| {
+                    let mut b = std::fs::read(p)?;
+                    // Inside the padding, which the rewrite must keep as it was.
+                    let at = b.len() - AUDIO.len() - 1;
+                    b[at] = 0x55;
+                    std::fs::write(p, b)
+                },
+                "bytes de un bloque",
+            ),
+            (
+                "not a FLAC any more",
+                |p| std::fs::write(p, b"garbage"),
+                "estructura",
+            ),
         ];
         for (name, hook, expected) in corruptions {
             let sb = Sandbox::new();
             let before = flac_bytes(&rich_blocks(), AUDIO);
             let path = sb.put("a.flac", &before);
             let set = set_of(&[("TITLE", "Never written")]);
-            let options = WriteOptions { retry: &[], before_verify: Some(&hook) };
+            let options = WriteOptions {
+                retry: &[],
+                before_verify: Some(&hook),
+            };
             let err = apply_edit_with(&path, &tags_edit(&set, &[]), &options).unwrap_err();
-            assert!(matches!(err, FlacError::Verify(what) if what == expected), "{name}: {err}");
-            assert_eq!(std::fs::read(&path).unwrap(), before, "{name}: the original must be intact");
-            assert_eq!(sb.names(), vec!["a.flac"], "{name}: the temporary file must be gone");
+            assert!(
+                matches!(err, FlacError::Verify(what) if what == expected),
+                "{name}: {err}"
+            );
+            assert_eq!(
+                std::fs::read(&path).unwrap(),
+                before,
+                "{name}: the original must be intact"
+            );
+            assert_eq!(
+                sb.names(),
+                vec!["a.flac"],
+                "{name}: the temporary file must be gone"
+            );
         }
     }
 
@@ -2116,11 +2499,21 @@ mod writer_tests {
         let mut good = before.clone();
         good.tags.insert("TITLE".into(), vec!["T".into()]);
         good.tags.remove("LOG");
-        let at = good.pictures.iter().position(|p| p.picture_type == 3).unwrap();
-        good.pictures[at] = Picture { picture_type: 3, mime: "image/jpeg".into(), data: JPEG.to_vec() };
+        let at = good
+            .pictures
+            .iter()
+            .position(|p| p.picture_type == 3)
+            .unwrap();
+        good.pictures[at] = Picture {
+            picture_type: 3,
+            mime: "image/jpeg".into(),
+            data: JPEG.to_vec(),
+        };
         verify_meta(&before, &good, &set, &remove, Some(&image)).unwrap();
 
-        let fails = |after: &FlacMeta, cover: Option<&CoverImage>| match verify_meta(&before, after, &set, &remove, cover) {
+        let fails = |after: &FlacMeta, cover: Option<&CoverImage>| match verify_meta(
+            &before, after, &set, &remove, cover,
+        ) {
             Err(FlacError::Verify(what)) => what,
             other => panic!("{other:?}"),
         };
@@ -2161,7 +2554,10 @@ mod writer_tests {
         let before = flac_bytes(&rich_blocks(), AUDIO);
         let path = sb.put("a.flac", &before);
         let set = set_of(&[("LYRICS", &"x".repeat(MAX_BLOCK_BYTES as usize))]);
-        let options = WriteOptions { retry: &[], before_verify: Some(&|_| panic!("it must not get this far")) };
+        let options = WriteOptions {
+            retry: &[],
+            before_verify: Some(&|_| panic!("it must not get this far")),
+        };
         let err = apply_edit_with(&path, &tags_edit(&set, &[]), &options).unwrap_err();
         assert!(matches!(err, FlacError::Rejected(_)), "{err}");
         assert_eq!(std::fs::read(&path).unwrap(), before);
@@ -2176,7 +2572,10 @@ mod writer_tests {
         // Vendor length + vendor + count + entry length + "K=" + value = 16 MiB - 1.
         let overhead = 4 + NEW_BLOCK_VENDOR.len() + 4 + 4 + 2;
         let set = set_of(&[("K", &"x".repeat(MAX_BLOCK_BYTES as usize - overhead))]);
-        assert_eq!(apply_edit(&path, &tags_edit(&set, &[])).unwrap(), EditOutcome::Written);
+        assert_eq!(
+            apply_edit(&path, &tags_edit(&set, &[])).unwrap(),
+            EditOutcome::Written
+        );
         let raw = raw_blocks(&std::fs::read(&path).unwrap());
         assert_eq!(raw[1].1.len(), MAX_BLOCK_BYTES as usize);
     }
@@ -2186,7 +2585,10 @@ mod writer_tests {
         let sb = Sandbox::new();
         let (temp, _file) = TempFile::create_in(&sb.0).unwrap();
         assert!(temp.path().is_file());
-        assert_ne!(temp.path().extension().unwrap().to_ascii_lowercase(), "flac");
+        assert_ne!(
+            temp.path().extension().unwrap().to_ascii_lowercase(),
+            "flac"
+        );
         let path = temp.path().to_path_buf();
         drop(_file);
         drop(temp);
@@ -2203,7 +2605,10 @@ mod writer_tests {
         std::fs::set_permissions(&path, perms.clone()).unwrap();
         let set = set_of(&[("TITLE", "x")]);
         let err = apply_edit(&path, &tags_edit(&set, &[])).unwrap_err();
-        assert!(matches!(&err, FlacError::Rejected(why) if why.contains("solo lectura")), "{err}");
+        assert!(
+            matches!(&err, FlacError::Rejected(why) if why.contains("solo lectura")),
+            "{err}"
+        );
         assert_eq!(std::fs::read(&path).unwrap(), before);
         assert!(std::fs::metadata(&path).unwrap().permissions().readonly());
         assert_eq!(sb.names(), vec!["a.flac"]);
@@ -2224,13 +2629,19 @@ mod writer_tests {
             assert!(matches!(err, FlacError::Rejected(_)), "{key:?}: {err}");
             let set = BTreeMap::new();
             let remove = vec![key.to_string()];
-            assert!(apply_edit(&path, &tags_edit(&set, &remove)).is_err(), "{key:?} in remove");
+            assert!(
+                apply_edit(&path, &tags_edit(&set, &remove)).is_err(),
+                "{key:?} in remove"
+            );
         }
         assert_eq!(std::fs::read(&path).unwrap(), before);
 
         let not_flac = sb.put("b.flac", b"RIFF....");
         let set = set_of(&[("TITLE", "x")]);
-        assert!(matches!(apply_edit(&not_flac, &tags_edit(&set, &[])), Err(FlacError::NotFlac)));
+        assert!(matches!(
+            apply_edit(&not_flac, &tags_edit(&set, &[])),
+            Err(FlacError::NotFlac)
+        ));
 
         // A block that claims to run past the end of the file.
         let mut truncated = b"fLaC".to_vec();
@@ -2238,7 +2649,10 @@ mod writer_tests {
         truncated.extend([0x84, 0x00, 0x10, 0x00]);
         truncated.extend([0u8; 16]);
         let truncated_path = sb.put("c.flac", &truncated);
-        assert!(matches!(apply_edit(&truncated_path, &tags_edit(&set, &[])), Err(FlacError::Corrupt(_))));
+        assert!(matches!(
+            apply_edit(&truncated_path, &tags_edit(&set, &[])),
+            Err(FlacError::Corrupt(_))
+        ));
         assert_eq!(std::fs::read(&truncated_path).unwrap(), truncated);
 
         // The reserved block type 127 means the "metadata" is not metadata.
@@ -2246,13 +2660,28 @@ mod writer_tests {
         invalid.extend(block(BLOCK_STREAMINFO, false, &streaminfo(44100, 2, 16, 1)));
         invalid.extend(block(BLOCK_INVALID, true, &[0u8; 4]));
         let invalid_path = sb.put("d.flac", &invalid);
-        assert!(matches!(apply_edit(&invalid_path, &tags_edit(&set, &[])), Err(FlacError::Corrupt(_))));
+        assert!(matches!(
+            apply_edit(&invalid_path, &tags_edit(&set, &[])),
+            Err(FlacError::Corrupt(_))
+        ));
 
         // No STREAMINFO, or one too short to hold its fields.
-        let none = sb.put("e.flac", &flac_bytes(&[(BLOCK_VORBIS_COMMENT, vorbis_comment(&[]))], AUDIO));
-        assert!(matches!(apply_edit(&none, &tags_edit(&set, &[])), Err(FlacError::Corrupt("sin STREAMINFO"))));
-        let short = sb.put("f.flac", &flac_bytes(&[(BLOCK_STREAMINFO, vec![0u8; 33])], AUDIO));
-        assert!(matches!(apply_edit(&short, &tags_edit(&set, &[])), Err(FlacError::Corrupt("sin STREAMINFO"))));
+        let none = sb.put(
+            "e.flac",
+            &flac_bytes(&[(BLOCK_VORBIS_COMMENT, vorbis_comment(&[]))], AUDIO),
+        );
+        assert!(matches!(
+            apply_edit(&none, &tags_edit(&set, &[])),
+            Err(FlacError::Corrupt("sin STREAMINFO"))
+        ));
+        let short = sb.put(
+            "f.flac",
+            &flac_bytes(&[(BLOCK_STREAMINFO, vec![0u8; 33])], AUDIO),
+        );
+        assert!(matches!(
+            apply_edit(&short, &tags_edit(&set, &[])),
+            Err(FlacError::Corrupt("sin STREAMINFO"))
+        ));
 
         assert_eq!(sb.names().iter().filter(|n| n.ends_with(".tmp")).count(), 0);
     }
@@ -2263,21 +2692,37 @@ mod writer_tests {
         assert_eq!(cover(JPEG).extension(), "jpg");
         assert_eq!(cover(&png()).mime(), "image/png");
         assert_eq!(cover(&png()).extension(), "png");
-        assert!(matches!(CoverImage::from_bytes(b"GIF89a....".to_vec()), Err(FlacError::Rejected(_))));
-        assert!(matches!(CoverImage::from_bytes(Vec::new()), Err(FlacError::Rejected(_))));
-        assert!(CoverImage::from_bytes(vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a]).is_err(), "cut signature");
+        assert!(matches!(
+            CoverImage::from_bytes(b"GIF89a....".to_vec()),
+            Err(FlacError::Rejected(_))
+        ));
+        assert!(matches!(
+            CoverImage::from_bytes(Vec::new()),
+            Err(FlacError::Rejected(_))
+        ));
+        assert!(
+            CoverImage::from_bytes(vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a]).is_err(),
+            "cut signature"
+        );
         let mut at_limit = vec![0u8; MAX_PICTURE_BYTES as usize];
         at_limit[..3].copy_from_slice(&[0xff, 0xd8, 0xff]);
         assert!(CoverImage::from_bytes(at_limit.clone()).is_ok());
         at_limit.push(0);
-        assert!(matches!(CoverImage::from_bytes(at_limit), Err(FlacError::Rejected(_))));
+        assert!(matches!(
+            CoverImage::from_bytes(at_limit),
+            Err(FlacError::Rejected(_))
+        ));
     }
 
     #[test]
     fn picture_blocks_carry_the_image_dimensions() {
         assert_eq!(image_dimensions(&png()), (64, 48, 32));
         assert_eq!(image_dimensions(JPEG), (30, 20, 24));
-        assert_eq!(image_dimensions(&[0xff, 0xd8, 0xff]), (0, 0, 0), "cut files are unknown, not an error");
+        assert_eq!(
+            image_dimensions(&[0xff, 0xd8, 0xff]),
+            (0, 0, 0),
+            "cut files are unknown, not an error"
+        );
         let payload = cover(&png()).picture_payload();
         let p = parse_picture(&payload).unwrap();
         assert_eq!((p.picture_type, p.mime.as_str()), (3, "image/png"));
@@ -2292,7 +2737,10 @@ mod writer_tests {
     fn same_audio_compares_past_different_metadata() {
         let sb = Sandbox::new();
         let a = sb.put("a.flac", &flac_bytes(&rich_blocks(), AUDIO));
-        let b = sb.put("b.flac", &flac_bytes(&[(BLOCK_STREAMINFO, streaminfo(44100, 2, 16, 1))], AUDIO));
+        let b = sb.put(
+            "b.flac",
+            &flac_bytes(&[(BLOCK_STREAMINFO, streaminfo(44100, 2, 16, 1))], AUDIO),
+        );
         assert!(same_audio(&a, &b).unwrap());
         let mut other = AUDIO.to_vec();
         other[3] ^= 1;
@@ -2309,7 +2757,11 @@ mod writer_tests {
         let shared = || io::Error::from_raw_os_error(ERROR_SHARING_VIOLATION);
         let r: io::Result<()> = retry_while(&delays, is_share_violation, || {
             calls += 1;
-            if calls < 3 { Err(shared()) } else { Ok(()) }
+            if calls < 3 {
+                Err(shared())
+            } else {
+                Ok(())
+            }
         });
         assert!(r.is_ok());
         assert_eq!(calls, 3);
@@ -2330,9 +2782,15 @@ mod writer_tests {
         assert!(r.is_err());
         assert_eq!(calls, 1, "file not found is not worth a retry");
 
-        assert!(is_share_violation(&io::Error::from_raw_os_error(ERROR_LOCK_VIOLATION)));
-        assert!(!is_share_violation(&io::Error::from_raw_os_error(ERROR_ACCESS_DENIED)));
-        assert!(is_rename_blocked(&io::Error::from_raw_os_error(ERROR_ACCESS_DENIED)));
+        assert!(is_share_violation(&io::Error::from_raw_os_error(
+            ERROR_LOCK_VIOLATION
+        )));
+        assert!(!is_share_violation(&io::Error::from_raw_os_error(
+            ERROR_ACCESS_DENIED
+        )));
+        assert!(is_rename_blocked(&io::Error::from_raw_os_error(
+            ERROR_ACCESS_DENIED
+        )));
     }
 
     #[cfg(windows)]
@@ -2344,12 +2802,20 @@ mod writer_tests {
 
         /// Holds the file with no sharing at all, so even opening it fails.
         fn hold_exclusive(path: &Path) -> File {
-            OpenOptions::new().read(true).share_mode(0).open(path).unwrap()
+            OpenOptions::new()
+                .read(true)
+                .share_mode(0)
+                .open(path)
+                .unwrap()
         }
 
         /// Holds it like a player would: others may read, nobody may replace it.
         fn hold_readable(path: &Path) -> File {
-            OpenOptions::new().read(true).share_mode(SHARE_READ).open(path).unwrap()
+            OpenOptions::new()
+                .read(true)
+                .share_mode(SHARE_READ)
+                .open(path)
+                .unwrap()
         }
 
         #[test]
@@ -2360,12 +2826,19 @@ mod writer_tests {
                 let path = sb.put("a.flac", &before);
                 let lock = hold(&path);
                 let set = set_of(&[("TITLE", "x")]);
-                let options = WriteOptions { retry: &DELAYS, before_verify: None };
+                let options = WriteOptions {
+                    retry: &DELAYS,
+                    before_verify: None,
+                };
                 let err = apply_edit_with(&path, &tags_edit(&set, &[]), &options).unwrap_err();
                 assert!(matches!(err, FlacError::InUse), "{err}");
                 drop(lock);
                 assert_eq!(std::fs::read(&path).unwrap(), before);
-                assert_eq!(sb.names(), vec!["a.flac"], "the temporary file must be cleaned");
+                assert_eq!(
+                    sb.names(),
+                    vec!["a.flac"],
+                    "the temporary file must be cleaned"
+                );
             }
         }
 
@@ -2380,10 +2853,16 @@ mod writer_tests {
                     drop(lock);
                 });
                 let set = set_of(&[("TITLE", "After the lock")]);
-                let options = WriteOptions { retry: &DELAYS, before_verify: None };
+                let options = WriteOptions {
+                    retry: &DELAYS,
+                    before_verify: None,
+                };
                 apply_edit_with(&path, &tags_edit(&set, &[]), &options).unwrap();
                 releaser.join().unwrap();
-                assert_eq!(read_file(&path).unwrap().tag("TITLE"), Some("After the lock"));
+                assert_eq!(
+                    read_file(&path).unwrap().tag("TITLE"),
+                    Some("After the lock")
+                );
                 assert_eq!(sb.names(), vec!["a.flac"]);
             }
         }
@@ -2442,7 +2921,10 @@ mod writer_tests {
             audio.extend(fixed_frame(n, 4096, 500));
         }
         audio.extend(fixed_frame(10, 1000, 200));
-        let path = sb.put("a.flac", &file_with_audio(&[(BLOCK_STREAMINFO, si)], &audio));
+        let path = sb.put(
+            "a.flac",
+            &file_with_audio(&[(BLOCK_STREAMINFO, si)], &audio),
+        );
         let p = probe_audio(&path).unwrap();
         assert!((p.audio_end_seconds.unwrap() - (4096.0 * 10.0 + 1000.0) / 44100.0).abs() < 1e-9);
     }
@@ -2457,7 +2939,10 @@ mod writer_tests {
             audio.extend(variable_frame(sample, size, 300));
             sample += u64::from(size);
         }
-        let path = sb.put("a.flac", &file_with_audio(&[(BLOCK_STREAMINFO, si)], &audio));
+        let path = sb.put(
+            "a.flac",
+            &file_with_audio(&[(BLOCK_STREAMINFO, si)], &audio),
+        );
         let p = probe_audio(&path).unwrap();
         assert!((p.audio_end_seconds.unwrap() - sample as f64 / 44100.0).abs() < 1e-9);
     }
@@ -2471,7 +2956,10 @@ mod writer_tests {
         for n in 3000..3004 {
             audio.extend(fixed_frame(n, 576, 100));
         }
-        let path = sb.put("a.flac", &file_with_audio(&[(BLOCK_STREAMINFO, si)], &audio));
+        let path = sb.put(
+            "a.flac",
+            &file_with_audio(&[(BLOCK_STREAMINFO, si)], &audio),
+        );
         let p = probe_audio(&path).unwrap();
         assert!((p.audio_end_seconds.unwrap() - 3004.0 * 576.0 / 44100.0).abs() < 1e-9);
     }
@@ -2483,12 +2971,21 @@ mod writer_tests {
         let si = streaminfo_blocks(44100, 2, 16, 4096, 4096);
         let mut audio = fixed_frame(0, 4096, 100);
         audio.extend(std::iter::repeat_n(0u8, AUDIO_TAIL_BYTES as usize));
-        let path = sb.put("a.flac", &file_with_audio(&[(BLOCK_STREAMINFO, si.clone())], &audio));
+        let path = sb.put(
+            "a.flac",
+            &file_with_audio(&[(BLOCK_STREAMINFO, si.clone())], &audio),
+        );
         assert_eq!(probe_audio(&path).unwrap().audio_end_seconds, None);
         // One byte less and the frame is inside the window (zeros after it are garbage).
         audio.truncate(audio.len() - 500);
-        let path = sb.put("b.flac", &file_with_audio(&[(BLOCK_STREAMINFO, si)], &audio));
-        assert!((probe_audio(&path).unwrap().audio_end_seconds.unwrap() - 4096.0 / 44100.0).abs() < 1e-9);
+        let path = sb.put(
+            "b.flac",
+            &file_with_audio(&[(BLOCK_STREAMINFO, si)], &audio),
+        );
+        assert!(
+            (probe_audio(&path).unwrap().audio_end_seconds.unwrap() - 4096.0 / 44100.0).abs()
+                < 1e-9
+        );
     }
 
     #[test]
@@ -2529,7 +3026,11 @@ mod writer_tests {
         let good = fixed_frame(3, 4096, 0);
         assert_eq!(
             parse_frame_header(&good, &si, 4096),
-            Some(FrameCandidate { variable: false, number: 3, block_size: 4096 })
+            Some(FrameCandidate {
+                variable: false,
+                number: 3,
+                block_size: 4096
+            })
         );
         // Flipping a covered byte breaks the CRC-8.
         let mut bad_crc = good.clone();
@@ -2543,9 +3044,16 @@ mod writer_tests {
         assert_eq!(parse_frame_header(&good, &other_channels, 4096), None);
         let other_depth = parse_streaminfo(&streaminfo(44100, 2, 24, 0));
         assert_eq!(parse_frame_header(&good, &other_depth, 4096), None);
-        assert_eq!(parse_frame_header(&good, &si, 2048), None, "larger than the declared maximum");
+        assert_eq!(
+            parse_frame_header(&good, &si, 2048),
+            None,
+            "larger than the declared maximum"
+        );
         // No sync, or cut before the checksum.
-        assert_eq!(parse_frame_header(&[0x00, 0xf8, 0xc9, 0x18, 0x00, 0x00], &si, 4096), None);
+        assert_eq!(
+            parse_frame_header(&[0x00, 0xf8, 0xc9, 0x18, 0x00, 0x00], &si, 4096),
+            None
+        );
         assert_eq!(parse_frame_header(&good[..4], &si, 4096), None);
 
         // CRC-8 known answer: the check value of this polynomial for "123456789".
@@ -2557,11 +3065,27 @@ mod writer_tests {
         assert_eq!(decode_coded_number(&[0x05]), Some((5, 1)));
         assert_eq!(decode_coded_number(&[0xc2, 0xa2]), Some((0xa2, 2)));
         assert_eq!(decode_coded_number(&[0xe0, 0xb0, 0x80]), Some((0xc00, 3)));
-        assert_eq!(decode_coded_number(&[0xf0, 0x90, 0x80, 0x80]), Some((0x10000, 4)));
-        assert_eq!(decode_coded_number(&[0xf8, 0x88, 0x80, 0x80, 0x80]), Some((0x200000, 5)));
-        assert_eq!(decode_coded_number(&[0xfc, 0x84, 0x80, 0x80, 0x80, 0x80]), Some((0x4000000, 6)));
-        assert_eq!(decode_coded_number(&[0xfe, 0x82, 0x80, 0x80, 0x80, 0x80, 0x80]), Some((0x80000000, 7)));
-        assert_eq!(decode_coded_number(&[0x80]), None, "a continuation byte cannot start a number");
+        assert_eq!(
+            decode_coded_number(&[0xf0, 0x90, 0x80, 0x80]),
+            Some((0x10000, 4))
+        );
+        assert_eq!(
+            decode_coded_number(&[0xf8, 0x88, 0x80, 0x80, 0x80]),
+            Some((0x200000, 5))
+        );
+        assert_eq!(
+            decode_coded_number(&[0xfc, 0x84, 0x80, 0x80, 0x80, 0x80]),
+            Some((0x4000000, 6))
+        );
+        assert_eq!(
+            decode_coded_number(&[0xfe, 0x82, 0x80, 0x80, 0x80, 0x80, 0x80]),
+            Some((0x80000000, 7))
+        );
+        assert_eq!(
+            decode_coded_number(&[0x80]),
+            None,
+            "a continuation byte cannot start a number"
+        );
         assert_eq!(decode_coded_number(&[0xff, 0x80]), None);
         assert_eq!(decode_coded_number(&[0xc2, 0x41]), None, "bad continuation");
         assert_eq!(decode_coded_number(&[0xc2]), None, "cut short");
@@ -2577,7 +3101,10 @@ mod writer_tests {
         // when that rate is zero: no sample rate, no seconds.
         let mut frame = vec![0xff, 0xf8, 0xc0, 0x18, 0x00];
         frame.push(crc8(&frame));
-        let path = sb.put("b.flac", &file_with_audio(&[(BLOCK_STREAMINFO, streaminfo(0, 2, 16, 0))], &frame));
+        let path = sb.put(
+            "b.flac",
+            &file_with_audio(&[(BLOCK_STREAMINFO, streaminfo(0, 2, 16, 0))], &frame),
+        );
         assert_eq!(probe_audio(&path).unwrap().audio_end_seconds, None);
     }
 
@@ -2601,7 +3128,10 @@ mod writer_tests {
     fn real_file_edit_on_a_copy() {
         let dir = Path::new(r"C:\Users\kakas\Music\Alex Turner\2011 - Submarine");
         let Some(source) = std::fs::read_dir(dir).ok().and_then(|d| {
-            d.flatten().map(|e| e.path()).find(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("flac")))
+            d.flatten().map(|e| e.path()).find(|p| {
+                p.extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case("flac"))
+            })
         }) else {
             return;
         };
@@ -2615,7 +3145,15 @@ mod writer_tests {
         let set = set_of(&[("TITLE", "Editado por Rayao")]);
         let image = cover(JPEG);
         assert_eq!(
-            apply_edit(&copy, &FlacEdit { set: &set, remove: &[], cover: Some(&image) }).unwrap(),
+            apply_edit(
+                &copy,
+                &FlacEdit {
+                    set: &set,
+                    remove: &[],
+                    cover: Some(&image)
+                }
+            )
+            .unwrap(),
             EditOutcome::Written
         );
         assert!(same_audio(&source, &copy).unwrap());

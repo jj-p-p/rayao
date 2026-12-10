@@ -62,7 +62,8 @@ pub fn sanitize_file_name(name: &str) -> String {
     let mut last_space = false;
     let mut prev_alnum = false;
     for c in stem.chars() {
-        let keep = c.is_alphanumeric() || (c == '.' && prev_alnum) || c == '-' || c == '_' || c == ' ';
+        let keep =
+            c.is_alphanumeric() || (c == '.' && prev_alnum) || c == '-' || c == '_' || c == ' ';
         let c = if keep { c } else { ' ' };
         prev_alnum = c.is_alphanumeric();
         if c == ' ' {
@@ -79,7 +80,11 @@ pub fn sanitize_file_name(name: &str) -> String {
         }
     }
     let out = out.trim().trim_start_matches('.').trim().to_string();
-    let out = if out.is_empty() { "skin".to_string() } else { out };
+    let out = if out.is_empty() {
+        "skin".to_string()
+    } else {
+        out
+    };
     format!("{out}.wsz")
 }
 
@@ -143,7 +148,12 @@ fn now_iso() -> String {
     let d = doy - (153 * mp + 2) / 5 + 1;
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let y = if m <= 2 { y + 1 } else { y };
-    format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z", rem / 3600, (rem % 3600) / 60, rem % 60)
+    format!(
+        "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z",
+        rem / 3600,
+        (rem % 3600) / 60,
+        rem % 60
+    )
 }
 
 pub struct SkinStore {
@@ -227,7 +237,11 @@ impl SkinStore {
             size_bytes: bytes.len() as u64,
             added_at: now_iso(),
             md5: md5.filter(|h| is_md5(h)).map(|h| h.to_ascii_lowercase()),
-            source: if md5.is_some() { "museum".into() } else { "import".into() },
+            source: if md5.is_some() {
+                "museum".into()
+            } else {
+                "import".into()
+            },
         };
         let mut m = self.load_manifest();
         m.skins.insert(file, info.clone());
@@ -242,11 +256,15 @@ impl SkinStore {
             .map(|e| e.to_string_lossy().to_ascii_lowercase())
             .unwrap_or_default();
         if ext != "wsz" && ext != "zip" {
-            return Err(SkinError::Invalid("Solo se aceptan skins .wsz o .zip.".into()));
+            return Err(SkinError::Invalid(
+                "Solo se aceptan skins .wsz o .zip.".into(),
+            ));
         }
         let size = std::fs::metadata(path)?.len();
         if size > MAX_SKIN_BYTES {
-            return Err(SkinError::Invalid("La skin supera el máximo de 20 MB.".into()));
+            return Err(SkinError::Invalid(
+                "La skin supera el máximo de 20 MB.".into(),
+            ));
         }
         let bytes = std::fs::read(path)?;
         let stem = path
@@ -260,7 +278,9 @@ impl SkinStore {
         let path = self.safe_path(&self.dir, file)?;
         let size = std::fs::metadata(&path)?.len();
         if size > MAX_SKIN_BYTES {
-            return Err(SkinError::Invalid("La skin supera el máximo de 20 MB.".into()));
+            return Err(SkinError::Invalid(
+                "La skin supera el máximo de 20 MB.".into(),
+            ));
         }
         Ok(std::fs::read(path)?)
     }
@@ -299,7 +319,9 @@ impl SkinStore {
             source: "import".into(),
         });
         info.file = target_name.clone();
-        info.size_bytes = std::fs::metadata(self.dir.join(&target_name)).map(|m| m.len()).unwrap_or(info.size_bytes);
+        info.size_bytes = std::fs::metadata(self.dir.join(&target_name))
+            .map(|m| m.len())
+            .unwrap_or(info.size_bytes);
         m.skins.insert(target_name, info.clone());
         self.save_manifest(&m)?;
         Ok(info)
@@ -342,10 +364,14 @@ fn validate_bytes(bytes: &[u8]) -> Result<()> {
         return Err(SkinError::Invalid("La skin está vacía.".into()));
     }
     if bytes.len() as u64 > MAX_SKIN_BYTES {
-        return Err(SkinError::Invalid("La skin supera el máximo de 20 MB.".into()));
+        return Err(SkinError::Invalid(
+            "La skin supera el máximo de 20 MB.".into(),
+        ));
     }
     if !looks_like_zip(bytes) {
-        return Err(SkinError::Invalid("El archivo no es una skin de Winamp (no es un ZIP).".into()));
+        return Err(SkinError::Invalid(
+            "El archivo no es una skin de Winamp (no es un ZIP).".into(),
+        ));
     }
     Ok(())
 }
@@ -355,7 +381,11 @@ fn is_md5(s: &str) -> bool {
 }
 
 fn display_name(name: &str, file: &str) -> String {
-    let n = name.trim().trim_end_matches(".wsz").trim_end_matches(".zip").trim();
+    let n = name
+        .trim()
+        .trim_end_matches(".wsz")
+        .trim_end_matches(".zip")
+        .trim();
     if n.is_empty() {
         file.trim_end_matches(".wsz").to_string()
     } else {
@@ -386,9 +416,15 @@ mod tests {
 
     #[test]
     fn sanitize_keeps_readable_names_and_strips_danger() {
-        assert_eq!(sanitize_file_name("Metallica Black.wsz"), "Metallica Black.wsz");
+        assert_eq!(
+            sanitize_file_name("Metallica Black.wsz"),
+            "Metallica Black.wsz"
+        );
         assert_eq!(sanitize_file_name("..\\..\\evil/skin"), "evil skin.wsz");
-        assert_eq!(sanitize_file_name("  weird:name*?<>|\"  "), "weird name.wsz");
+        assert_eq!(
+            sanitize_file_name("  weird:name*?<>|\"  "),
+            "weird name.wsz"
+        );
         assert_eq!(sanitize_file_name(""), "skin.wsz");
         assert_eq!(sanitize_file_name("...."), "skin.wsz");
         assert_eq!(sanitize_file_name("Año Nuevo.ZIP"), "Año Nuevo.wsz");
@@ -421,9 +457,21 @@ mod tests {
         assert_eq!(a.file, "Cool Skin.wsz");
         assert_eq!(b.file, "Cool Skin (2).wsz");
         assert_eq!(store.list().len(), 2);
-        assert!(matches!(store.save_bytes("x", None, b"not a zip"), Err(SkinError::Invalid(_))));
-        assert!(matches!(store.save_bytes("x", None, b""), Err(SkinError::Invalid(_))));
-        let m = store.save_bytes("From Museum", Some("0123456789ABCDEF0123456789abcdef"), &zip()).unwrap();
+        assert!(matches!(
+            store.save_bytes("x", None, b"not a zip"),
+            Err(SkinError::Invalid(_))
+        ));
+        assert!(matches!(
+            store.save_bytes("x", None, b""),
+            Err(SkinError::Invalid(_))
+        ));
+        let m = store
+            .save_bytes(
+                "From Museum",
+                Some("0123456789ABCDEF0123456789abcdef"),
+                &zip(),
+            )
+            .unwrap();
         assert_eq!(m.file, "0123456789abcdef0123456789abcdef.wsz");
         assert_eq!(m.source, "museum");
         assert_eq!(m.name, "From Museum");
@@ -438,7 +486,10 @@ mod tests {
         let dir = store.dir().join("src");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("song.flac"), zip()).unwrap();
-        assert!(matches!(store.import(&dir.join("song.flac")), Err(SkinError::Invalid(_))));
+        assert!(matches!(
+            store.import(&dir.join("song.flac")),
+            Err(SkinError::Invalid(_))
+        ));
         std::fs::write(dir.join("Retro.zip"), zip()).unwrap();
         let info = store.import(&dir.join("Retro.zip")).unwrap();
         assert_eq!(info.file, "Retro.wsz");
@@ -473,7 +524,9 @@ mod tests {
         for bad in ["../x.wsz", "..\\x.wsz", "a/b.wsz", "", "a\\..\\b"] {
             for r in [store.read(bad).map(|_| ()), store.trash(bad)] {
                 match r {
-                    Err(SkinError::Invalid(msg)) => assert_eq!(msg, "Nombre de skin no válido.", "{bad}"),
+                    Err(SkinError::Invalid(msg)) => {
+                        assert_eq!(msg, "Nombre de skin no válido.", "{bad}")
+                    }
                     other => panic!("{bad}: {other:?}"),
                 }
             }

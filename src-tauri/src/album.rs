@@ -62,7 +62,10 @@ fn comparable(path: &Path) -> Option<Vec<String>> {
     for component in full.components() {
         match component {
             Component::Prefix(p) => {
-                out.push(fold(prefix_text(p.kind(), p.as_os_str().to_string_lossy().as_ref())));
+                out.push(fold(prefix_text(
+                    p.kind(),
+                    p.as_os_str().to_string_lossy().as_ref(),
+                )));
                 floor = 1;
             }
             Component::RootDir | Component::CurDir => {}
@@ -81,7 +84,11 @@ fn prefix_text(kind: Prefix<'_>, raw: &str) -> String {
     match kind {
         Prefix::Disk(letter) | Prefix::VerbatimDisk(letter) => format!("{}:", letter as char),
         Prefix::UNC(server, share) | Prefix::VerbatimUNC(server, share) => {
-            format!(r"\\{}\{}", server.to_string_lossy(), share.to_string_lossy())
+            format!(
+                r"\\{}\{}",
+                server.to_string_lossy(),
+                share.to_string_lossy()
+            )
         }
         _ => raw.to_string(),
     }
@@ -107,7 +114,10 @@ pub fn ensure_within_roots(path: &str, roots: &[String]) -> Result<PathBuf, Stri
     }
     // Rebuilt from its components so no trailing separator survives: the album id
     // is a hash of this text and must match what a scan computes for the folder.
-    let full: PathBuf = std::path::absolute(given).map_err(|_| outside())?.components().collect();
+    let full: PathBuf = std::path::absolute(given)
+        .map_err(|_| outside())?
+        .components()
+        .collect();
     if let Ok(real) = full.canonicalize() {
         let inside = roots
             .iter()
@@ -121,7 +131,8 @@ pub fn ensure_within_roots(path: &str, roots: &[String]) -> Result<PathBuf, Stri
 }
 
 fn has_extension(path: &Path, ext: &str) -> bool {
-    path.extension().is_some_and(|e| e.eq_ignore_ascii_case(ext))
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case(ext))
 }
 
 /// A FLAC directly inside `folder` (never in a subfolder, never another type).
@@ -139,7 +150,12 @@ fn flac_files_in(folder: &Path) -> Result<Vec<PathBuf>, String> {
     let entries = match std::fs::read_dir(folder) {
         Ok(entries) => entries,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(e) => return Err(format!("No se pudo leer la carpeta {}: {e}", folder.display())),
+        Err(e) => {
+            return Err(format!(
+                "No se pudo leer la carpeta {}: {e}",
+                folder.display()
+            ))
+        }
     };
     let mut out: Vec<PathBuf> = entries
         .flatten()
@@ -165,7 +181,10 @@ pub fn refresh_folder(ctx: &AlbumCtx, folder: &Path) -> Result<LibraryIndex, Str
         albums: Vec::new(),
     });
     let wanted = comparable(folder);
-    let saved = index.albums.iter().position(|a| comparable(Path::new(&a.folder)) == wanted);
+    let saved = index
+        .albums
+        .iter()
+        .position(|a| comparable(Path::new(&a.folder)) == wanted);
     // The saved spelling wins: the album id, and with it the EQ profile, depend on it.
     let folder: PathBuf = match saved {
         Some(i) => PathBuf::from(&index.albums[i].folder),
@@ -181,25 +200,40 @@ pub fn refresh_folder(ctx: &AlbumCtx, folder: &Path) -> Result<LibraryIndex, Str
     );
     let album = rebuilt.albums.into_iter().next();
     let id = library::stable_id(&folder.to_string_lossy());
-    library::purge_stale_covers(&ctx.covers_dir, &id, album.as_ref().and_then(|a| a.cover_path.as_deref()));
+    library::purge_stale_covers(
+        &ctx.covers_dir,
+        &id,
+        album.as_ref().and_then(|a| a.cover_path.as_deref()),
+    );
     if let Some(i) = saved {
         index.albums.remove(i);
     }
     if let Some(album) = album {
         library::insert_album_sorted(&mut index.albums, album);
     }
-    library::save_index(&ctx.index_file, &index).map_err(|e| format!("No se pudo guardar el índice: {e}"))?;
+    library::save_index(&ctx.index_file, &index)
+        .map_err(|e| format!("No se pudo guardar el índice: {e}"))?;
     Ok(index)
 }
 
 /// A scan of the whole library. It holds the index from the first read to the save:
 /// otherwise an edit saved meanwhile would be overwritten by what the scan had read
 /// before it. An edit that arrives during the scan waits and then rereads its folder.
-pub fn scan_all(ctx: &AlbumCtx, on_progress: impl FnMut(library::ScanProgress)) -> Result<LibraryIndex, String> {
+pub fn scan_all(
+    ctx: &AlbumCtx,
+    on_progress: impl FnMut(library::ScanProgress),
+) -> Result<LibraryIndex, String> {
     let _guard = ctx.index_lock.lock().unwrap_or_else(|e| e.into_inner());
     let files = library::collect_flac_files(&ctx.roots);
-    let index = library::build_index(&ctx.roots, &files, &ctx.covers_dir, |p| flac::read_file(p).ok(), on_progress);
-    library::save_index(&ctx.index_file, &index).map_err(|e| format!("No se pudo guardar el índice: {e}"))?;
+    let index = library::build_index(
+        &ctx.roots,
+        &files,
+        &ctx.covers_dir,
+        |p| flac::read_file(p).ok(),
+        on_progress,
+    );
+    library::save_index(&ctx.index_file, &index)
+        .map_err(|e| format!("No se pudo guardar el índice: {e}"))?;
     Ok(index)
 }
 
@@ -238,10 +272,10 @@ pub struct AlbumInspection {
 
 /// Windows-1252 for the range where it differs from Latin-1.
 const CP1252_80_9F: [char; 32] = [
-    '\u{20ac}', '\u{81}', '\u{201a}', '\u{192}', '\u{201e}', '\u{2026}', '\u{2020}', '\u{2021}', '\u{2c6}',
-    '\u{2030}', '\u{160}', '\u{2039}', '\u{152}', '\u{8d}', '\u{17d}', '\u{8f}', '\u{90}', '\u{2018}', '\u{2019}',
-    '\u{201c}', '\u{201d}', '\u{2022}', '\u{2013}', '\u{2014}', '\u{2dc}', '\u{2122}', '\u{161}', '\u{203a}',
-    '\u{153}', '\u{9d}', '\u{17e}', '\u{178}',
+    '\u{20ac}', '\u{81}', '\u{201a}', '\u{192}', '\u{201e}', '\u{2026}', '\u{2020}', '\u{2021}',
+    '\u{2c6}', '\u{2030}', '\u{160}', '\u{2039}', '\u{152}', '\u{8d}', '\u{17d}', '\u{8f}',
+    '\u{90}', '\u{2018}', '\u{2019}', '\u{201c}', '\u{201d}', '\u{2022}', '\u{2013}', '\u{2014}',
+    '\u{2dc}', '\u{2122}', '\u{161}', '\u{203a}', '\u{153}', '\u{9d}', '\u{17e}', '\u{178}',
 ];
 
 /// Cue sheets come in whatever encoding the ripper of the day used: UTF-8 (with or
@@ -274,7 +308,8 @@ fn decode_cue(bytes: &[u8]) -> String {
 
 /// The first `.cue` of the folder by name. One past the size limit counts as absent.
 fn first_cue(folder: &Path) -> Result<Option<CueInfo>, String> {
-    let entries = std::fs::read_dir(folder).map_err(|e| format!("No se pudo leer la carpeta {}: {e}", folder.display()))?;
+    let entries = std::fs::read_dir(folder)
+        .map_err(|e| format!("No se pudo leer la carpeta {}: {e}", folder.display()))?;
     let mut cues: Vec<PathBuf> = entries
         .flatten()
         .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
@@ -282,14 +317,22 @@ fn first_cue(folder: &Path) -> Result<Option<CueInfo>, String> {
         .filter(|p| has_extension(p, "cue"))
         .collect();
     cues.sort();
-    let Some(cue) = cues.into_iter().next() else { return Ok(None) };
-    let too_big = std::fs::metadata(&cue).map(|m| m.len() > MAX_CUE_BYTES).unwrap_or(true);
+    let Some(cue) = cues.into_iter().next() else {
+        return Ok(None);
+    };
+    let too_big = std::fs::metadata(&cue)
+        .map(|m| m.len() > MAX_CUE_BYTES)
+        .unwrap_or(true);
     if too_big {
         return Ok(None);
     }
-    let bytes = std::fs::read(&cue).map_err(|e| format!("No se pudo leer {}: {e}", cue.display()))?;
+    let bytes =
+        std::fs::read(&cue).map_err(|e| format!("No se pudo leer {}: {e}", cue.display()))?;
     Ok(Some(CueInfo {
-        file_name: cue.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default(),
+        file_name: cue
+            .file_name()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_default(),
         text: decode_cue(&bytes),
     }))
 }
@@ -300,7 +343,9 @@ pub fn inspect(ctx: &AlbumCtx, folder: &str) -> Result<AlbumInspection, String> 
     let cue = first_cue(&folder)?;
     let mut flacs = Vec::new();
     for path in flac_files_in(&folder)? {
-        let Ok(probe) = flac::probe_audio(&path) else { continue };
+        let Ok(probe) = flac::probe_audio(&path) else {
+            continue;
+        };
         flacs.push(FlacInspection {
             path: path.to_string_lossy().to_string(),
             size_bytes: std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0),
@@ -309,7 +354,11 @@ pub fn inspect(ctx: &AlbumCtx, folder: &str) -> Result<AlbumInspection, String> 
             md5_unset: probe.md5_unset,
         });
     }
-    Ok(AlbumInspection { folder: folder.to_string_lossy().to_string(), cue, flacs })
+    Ok(AlbumInspection {
+        folder: folder.to_string_lossy().to_string(),
+        cue,
+        flacs,
+    })
 }
 
 // ------------------------------------------------------------ cover images
@@ -328,13 +377,18 @@ fn cover_from_bytes(bytes: Vec<u8>) -> Result<CoverImage, String> {
 /// `album_cover_stage`: keeps the image the UI downloaded until the edit is applied.
 pub fn stage_cover(staged_dir: &Path, bytes: &[u8]) -> Result<StagedCover, String> {
     let cover = cover_from_bytes(bytes.to_vec())?;
-    atomic_write(&staged_dir.join(STAGED_FILE), bytes).map_err(|e| format!("No se pudo guardar la imagen: {e}"))?;
-    Ok(StagedCover { mime: cover.mime().to_string(), bytes: bytes.len() as u64 })
+    atomic_write(&staged_dir.join(STAGED_FILE), bytes)
+        .map_err(|e| format!("No se pudo guardar la imagen: {e}"))?;
+    Ok(StagedCover {
+        mime: cover.mime().to_string(),
+        bytes: bytes.len() as u64,
+    })
 }
 
 fn load_staged_cover(staged_dir: &Path) -> Result<CoverImage, String> {
     let path = staged_dir.join(STAGED_FILE);
-    let bytes = read_image_file(&path).map_err(|_| "No hay ninguna imagen preparada.".to_string())?;
+    let bytes =
+        read_image_file(&path).map_err(|_| "No hay ninguna imagen preparada.".to_string())?;
     cover_from_bytes(bytes)
 }
 
@@ -350,7 +404,8 @@ fn read_image_file(path: &Path) -> io::Result<Vec<u8>> {
 
 /// An image the user picked on disk; it may live outside the library roots.
 fn load_cover_file(path: &str) -> Result<CoverImage, String> {
-    let bytes = read_image_file(Path::new(path)).map_err(|e| format!("No se pudo leer la imagen: {e}"))?;
+    let bytes =
+        read_image_file(Path::new(path)).map_err(|e| format!("No se pudo leer la imagen: {e}"))?;
     cover_from_bytes(bytes)
 }
 
@@ -359,13 +414,20 @@ fn load_cover_file(path: &str) -> Result<CoverImage, String> {
 fn write_folder_image(folder: &Path, cover: &CoverImage) -> io::Result<Option<PathBuf>> {
     for entry in std::fs::read_dir(folder)?.flatten() {
         let path = entry.path();
-        let stem = path.file_stem().map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default();
+        let stem = path
+            .file_stem()
+            .map(|s| s.to_string_lossy().to_lowercase())
+            .unwrap_or_default();
         if path.extension().is_some() && (stem == "folder" || stem == "cover") {
             return Ok(None);
         }
     }
     let target = folder.join(format!("folder.{}", cover.extension()));
-    let mut file = match OpenOptions::new().write(true).create_new(true).open(&target) {
+    let mut file = match OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&target)
+    {
         Ok(file) => file,
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => return Ok(None),
         Err(e) => return Err(e),
@@ -444,28 +506,56 @@ pub fn apply_edit(ctx: &AlbumCtx, edit: &AlbumEdit) -> Result<AlbumApplyResult, 
     let mut written = 0;
     let mut failed = Vec::new();
     let empty_set = BTreeMap::new();
-    let mut touched: Vec<Option<Vec<String>>> = edit.locked.iter().map(|p| comparable(Path::new(p))).collect();
+    let mut touched: Vec<Option<Vec<String>>> = edit
+        .locked
+        .iter()
+        .map(|p| comparable(Path::new(p)))
+        .collect();
     for track in &edit.tracks {
         match ensure_flac_in_folder(&folder, &track.path, &ctx.roots) {
             Ok(path) => {
                 touched.push(comparable(&path));
-                let edit = FlacEdit { set: &track.set, remove: &track.remove, cover: cover.as_ref() };
-                record(&path, flac::apply_edit(&path, &edit), &mut written, &mut failed);
+                let edit = FlacEdit {
+                    set: &track.set,
+                    remove: &track.remove,
+                    cover: cover.as_ref(),
+                };
+                record(
+                    &path,
+                    flac::apply_edit(&path, &edit),
+                    &mut written,
+                    &mut failed,
+                );
             }
-            Err(error) => failed.push(FailedFile { path: track.path.clone(), error }),
+            Err(error) => failed.push(FailedFile {
+                path: track.path.clone(),
+                error,
+            }),
         }
     }
     if let Some(cover) = &cover {
         for path in flac_files_in(&folder)? {
             if !touched.contains(&comparable(&path)) {
-                let edit = FlacEdit { set: &empty_set, remove: &[], cover: Some(cover) };
-                record(&path, flac::apply_edit(&path, &edit), &mut written, &mut failed);
+                let edit = FlacEdit {
+                    set: &empty_set,
+                    remove: &[],
+                    cover: Some(cover),
+                };
+                record(
+                    &path,
+                    flac::apply_edit(&path, &edit),
+                    &mut written,
+                    &mut failed,
+                );
             }
         }
         if edit.write_folder_image {
             if let Err(e) = write_folder_image(&folder, cover) {
                 failed.push(FailedFile {
-                    path: folder.join(format!("folder.{}", cover.extension())).to_string_lossy().to_string(),
+                    path: folder
+                        .join(format!("folder.{}", cover.extension()))
+                        .to_string_lossy()
+                        .to_string(),
                     error: format!("No se pudo crear la imagen de la carpeta: {e}"),
                 });
             }
@@ -477,7 +567,11 @@ pub fn apply_edit(ctx: &AlbumCtx, edit: &AlbumEdit) -> Result<AlbumApplyResult, 
         let _ = std::fs::remove_file(ctx.staged_dir.join(STAGED_FILE));
     }
     let index = refresh_folder(ctx, &folder)?;
-    Ok(AlbumApplyResult { index, written, failed })
+    Ok(AlbumApplyResult {
+        index,
+        written,
+        failed,
+    })
 }
 
 fn record(
@@ -489,7 +583,10 @@ fn record(
     match outcome {
         Ok(EditOutcome::Written) => *written += 1,
         Ok(EditOutcome::Unchanged) => {}
-        Err(e) => failed.push(FailedFile { path: path.to_string_lossy().to_string(), error: e.to_string() }),
+        Err(e) => failed.push(FailedFile {
+            path: path.to_string_lossy().to_string(),
+            error: e.to_string(),
+        }),
     }
 }
 
@@ -499,7 +596,10 @@ fn record(
 /// creating it, so nothing that appears at the same moment can be overwritten.
 fn reserve_free_name(dir: &Path, file_name: &str) -> io::Result<PathBuf> {
     let source = Path::new(file_name);
-    let stem = source.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+    let stem = source
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_default();
     let ext = source.extension().map(|s| s.to_string_lossy().to_string());
     for n in 1..10_000 {
         let name = match (n, &ext) {
@@ -508,13 +608,20 @@ fn reserve_free_name(dir: &Path, file_name: &str) -> io::Result<PathBuf> {
             (_, None) => format!("{stem} ({n})"),
         };
         let candidate = dir.join(name);
-        match OpenOptions::new().write(true).create_new(true).open(&candidate) {
+        match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&candidate)
+        {
             Ok(_) => return Ok(candidate),
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(e),
         }
     }
-    Err(io::Error::new(io::ErrorKind::AlreadyExists, "no hay nombres libres"))
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        "no hay nombres libres",
+    ))
 }
 
 /// Replaces our own empty reservation with `from`. On failure the reservation goes.
@@ -533,7 +640,10 @@ pub fn set_aside(ctx: &AlbumCtx, folder: &str, path: &str) -> Result<LibraryInde
     }
     let aside = folder.join(library::ASIDE_DIR);
     let moved = std::fs::create_dir_all(&aside).and_then(|_| {
-        let name = file.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+        let name = file
+            .file_name()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_default();
         let target = reserve_free_name(&aside, &name)?;
         move_onto_reservation(&file, &target)
     });
@@ -607,14 +717,23 @@ pub fn add_track(
     drop(temp_file);
     drop(from);
 
-    let edit = FlacEdit { set, remove: &[], cover: None };
-    flac::apply_edit(temp.path(), &edit).map_err(|e| format!("No se pudieron escribir las etiquetas: {e}"))?;
+    let edit = FlacEdit {
+        set,
+        remove: &[],
+        cover: None,
+    };
+    flac::apply_edit(temp.path(), &edit)
+        .map_err(|e| format!("No se pudieron escribir las etiquetas: {e}"))?;
     let same = flac::same_audio(source, temp.path()).map_err(|e| e.to_string())?;
     if !same {
         return Err("La copia no coincide con el archivo original.".to_string());
     }
 
-    match OpenOptions::new().write(true).create_new(true).open(&target) {
+    match OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&target)
+    {
         Ok(_) => {}
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => return Err(exists()),
         Err(e) => return Err(copy_failed(e)),
@@ -646,27 +765,41 @@ pub enum SplitLine {
 }
 
 pub fn interpret_split_line(line: &str) -> SplitLine {
-    let Some(event) = crate::parse_event_line(line) else { return SplitLine::Other };
+    let Some(event) = crate::parse_event_line(line) else {
+        return SplitLine::Other;
+    };
     match event.get("ev").and_then(|e| e.as_str()) {
         Some("split-progress") => match event.get("percent").and_then(|p| p.as_f64()) {
             Some(percent) => SplitLine::Progress(SplitProgress {
                 percent: percent.clamp(0.0, 100.0),
-                text: event.get("text").and_then(|t| t.as_str()).unwrap_or_default().to_string(),
+                text: event
+                    .get("text")
+                    .and_then(|t| t.as_str())
+                    .unwrap_or_default()
+                    .to_string(),
             }),
             None => SplitLine::Other,
         },
         Some("split-done") => SplitLine::Done,
         Some("stopped") => SplitLine::Stopped,
-        Some("error") => {
-            SplitLine::Error(event.get("text").and_then(|t| t.as_str()).unwrap_or_default().to_string())
-        }
+        Some("error") => SplitLine::Error(
+            event
+                .get("text")
+                .and_then(|t| t.as_str())
+                .unwrap_or_default()
+                .to_string(),
+        ),
         _ => SplitLine::Other,
     }
 }
 
 /// The command line of `RayaoEngine split`.
 pub fn split_args(cue: &Path, track_template: Option<&str>, embed_cover: bool) -> Vec<String> {
-    let mut args = vec!["split".to_string(), "--cue".to_string(), cue.to_string_lossy().to_string()];
+    let mut args = vec![
+        "split".to_string(),
+        "--cue".to_string(),
+        cue.to_string_lossy().to_string(),
+    ];
     if let Some(template) = track_template.filter(|t| !t.trim().is_empty()) {
         args.push("--track-template".to_string());
         args.push(template.to_string());
@@ -698,7 +831,9 @@ pub fn split_outcome(
     if !stderr.trim().is_empty() {
         return Err(stderr.trim().to_string());
     }
-    Err(format!("El motor terminó sin completar la separación (código {code:?})."))
+    Err(format!(
+        "El motor terminó sin completar la separación (código {code:?})."
+    ))
 }
 
 /// Runs one split at a time. It is independent of the rip's job slot: a split
@@ -715,7 +850,11 @@ impl SplitRunner {
     }
 
     /// Runs the engine to the end, reporting progress. Blocking.
-    pub fn run(&self, mut command: Command, mut on_progress: impl FnMut(SplitProgress)) -> Result<(), String> {
+    pub fn run(
+        &self,
+        mut command: Command,
+        mut on_progress: impl FnMut(SplitProgress),
+    ) -> Result<(), String> {
         let mut child = {
             let mut slot = self.slot();
             if slot.is_some() {
@@ -783,7 +922,10 @@ pub fn split_paths(ctx: &AlbumCtx, cue_path: &str) -> Result<(PathBuf, PathBuf),
     if !has_extension(&cue, "cue") || !cue.is_file() {
         return Err(format!("No encuentro el archivo .cue: {cue_path}"));
     }
-    let folder = cue.parent().map(Path::to_path_buf).ok_or_else(|| format!("Ruta no válida: {cue_path}"))?;
+    let folder = cue
+        .parent()
+        .map(Path::to_path_buf)
+        .ok_or_else(|| format!("Ruta no válida: {cue_path}"))?;
     Ok((cue, folder))
 }
 
@@ -874,13 +1016,23 @@ mod tests {
 
         fn scan(&self) {
             let files = library::collect_flac_files(&self.ctx.roots);
-            let index = library::build_index(&self.ctx.roots, &files, &self.ctx.covers_dir, |p| flac::read_file(p).ok(), |_| {});
+            let index = library::build_index(
+                &self.ctx.roots,
+                &files,
+                &self.ctx.covers_dir,
+                |p| flac::read_file(p).ok(),
+                |_| {},
+            );
             library::save_index(&self.ctx.index_file, &index).unwrap();
         }
 
         fn covers(&self) -> Vec<String> {
             let mut out: Vec<String> = std::fs::read_dir(&self.ctx.covers_dir)
-                .map(|d| d.flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect())
+                .map(|d| {
+                    d.flatten()
+                        .map(|e| e.file_name().to_string_lossy().to_string())
+                        .collect()
+                })
                 .unwrap_or_default();
             out.sort();
             out
@@ -894,7 +1046,10 @@ mod tests {
     }
 
     fn flac_with(tags: &[(&str, &str)], cover: Option<(u32, &str, &[u8])>) -> Vec<u8> {
-        let mut blocks = vec![(0u8, fb::streaminfo(44100, 2, 16, 44100 * 60)), (4u8, fb::vorbis_comment(tags))];
+        let mut blocks = vec![
+            (0u8, fb::streaminfo(44100, 2, 16, 44100 * 60)),
+            (4u8, fb::vorbis_comment(tags)),
+        ];
         if let Some((kind, mime, data)) = cover {
             blocks.push((6u8, fb::picture(kind, mime, data)));
         }
@@ -903,12 +1058,27 @@ mod tests {
 
     fn track(folder: &Path, name: &str, artist: &str, album: &str, n: &str) -> PathBuf {
         let path = folder.join(name);
-        std::fs::write(&path, flac_with(&[("TITLE", name), ("ARTIST", artist), ("ALBUM", album), ("TRACKNUMBER", n)], None)).unwrap();
+        std::fs::write(
+            &path,
+            flac_with(
+                &[
+                    ("TITLE", name),
+                    ("ARTIST", artist),
+                    ("ALBUM", album),
+                    ("TRACKNUMBER", n),
+                ],
+                None,
+            ),
+        )
+        .unwrap();
         path
     }
 
     fn set_of(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
-        pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
     }
 
     fn text(p: &Path) -> String {
@@ -916,17 +1086,36 @@ mod tests {
     }
 
     fn names_in(dir: &Path) -> Vec<String> {
-        let mut out: Vec<String> = std::fs::read_dir(dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
+        let mut out: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().to_string())
+            .collect();
         out.sort();
         out
     }
 
-    fn edit_of(folder: &Path, tracks: Vec<TrackEdit>, cover: Option<CoverSource>, write_folder_image: bool) -> AlbumEdit {
-        AlbumEdit { folder: text(folder), tracks, cover, locked: Vec::new(), write_folder_image }
+    fn edit_of(
+        folder: &Path,
+        tracks: Vec<TrackEdit>,
+        cover: Option<CoverSource>,
+        write_folder_image: bool,
+    ) -> AlbumEdit {
+        AlbumEdit {
+            folder: text(folder),
+            tracks,
+            cover,
+            locked: Vec::new(),
+            write_folder_image,
+        }
     }
 
     fn set_track(path: &Path, pairs: &[(&str, &str)]) -> TrackEdit {
-        TrackEdit { path: text(path), set: set_of(pairs), remove: Vec::new() }
+        TrackEdit {
+            path: text(path),
+            set: set_of(pairs),
+            remove: Vec::new(),
+        }
     }
 
     // ------------------------------------------------------------ roots
@@ -939,7 +1128,10 @@ mod tests {
         assert!(inside(r"C:\Music\"));
         assert!(inside(r"c:\MUSIC\Artist\Album"));
         assert!(inside(r"C:/Music/Artist"));
-        assert!(inside(r"\\?\C:\Music\Artist"), "a verbatim path is the same place");
+        assert!(
+            inside(r"\\?\C:\Music\Artist"),
+            "a verbatim path is the same place"
+        );
         assert!(inside(r"C:\Music\a\..\b"));
         assert!(!inside(r"C:\Music2"), "a shared prefix is not containment");
         assert!(!inside(r"C:\Music2\x"));
@@ -949,16 +1141,31 @@ mod tests {
         // The OS trims the last segment only, so these resolve as written here.
         assert!(!inside(r"C:\Music2. "));
         assert!(inside(r"C:\Music. "));
-        assert!(inside(r"C:\Music\.. \x"), "a middle segment is a literal name, it does not climb");
+        assert!(
+            inside(r"C:\Music\.. \x"),
+            "a middle segment is a literal name, it does not climb"
+        );
         assert!(!inside(r"C:\Music\..\x"));
         assert!(!inside(r"D:\Music"));
         assert!(!inside(r"Music\x"), "relative paths are never inside");
         assert!(!inside(r"C:Music\x"), "neither are drive-relative ones");
         assert!(!inside(""));
-        assert!(!is_within(Path::new(r"C:\Music"), Path::new("")), "an empty root contains nothing");
-        assert!(is_within(Path::new(r"C:\x\y"), Path::new(r"C:\")), "a drive may be a root");
-        assert!(is_within(Path::new(r"\\NAS\Share\Music\a"), Path::new(r"\\nas\share\music")));
-        assert!(!is_within(Path::new(r"\\nas\other\music"), Path::new(r"\\nas\share\music")));
+        assert!(
+            !is_within(Path::new(r"C:\Music"), Path::new("")),
+            "an empty root contains nothing"
+        );
+        assert!(
+            is_within(Path::new(r"C:\x\y"), Path::new(r"C:\")),
+            "a drive may be a root"
+        );
+        assert!(is_within(
+            Path::new(r"\\NAS\Share\Music\a"),
+            Path::new(r"\\nas\share\music")
+        ));
+        assert!(!is_within(
+            Path::new(r"\\nas\other\music"),
+            Path::new(r"\\nas\share\music")
+        ));
     }
 
     #[test]
@@ -981,13 +1188,31 @@ mod tests {
                 inspect(&lib.ctx, &folder).unwrap_err(),
                 rescan(&lib.ctx, &folder).unwrap_err(),
                 set_aside(&lib.ctx, &folder, &text(&file)).unwrap_err(),
-                add_track(&lib.ctx, &folder, &text(&file), &set_of(&[("TITLE", "x"), ("TRACKNUMBER", "1")])).unwrap_err(),
-                apply_edit(&lib.ctx, &AlbumEdit { folder: folder.clone(), tracks: vec![], cover: None, locked: vec![], write_folder_image: false }).unwrap_err(),
+                add_track(
+                    &lib.ctx,
+                    &folder,
+                    &text(&file),
+                    &set_of(&[("TITLE", "x"), ("TRACKNUMBER", "1")]),
+                )
+                .unwrap_err(),
+                apply_edit(
+                    &lib.ctx,
+                    &AlbumEdit {
+                        folder: folder.clone(),
+                        tracks: vec![],
+                        cover: None,
+                        locked: vec![],
+                        write_folder_image: false,
+                    },
+                )
+                .unwrap_err(),
             ] {
                 assert!(err.contains("fuera de la biblioteca"), "{err}");
             }
         }
-        assert!(split_paths(&lib.ctx, &text(&outside.join("a.cue"))).unwrap_err().contains("fuera de la biblioteca"));
+        assert!(split_paths(&lib.ctx, &text(&outside.join("a.cue")))
+            .unwrap_err()
+            .contains("fuera de la biblioteca"));
         assert_eq!(std::fs::read(&file).unwrap(), before);
         assert!(!lib.ctx.index_file.exists(), "nothing was refreshed");
     }
@@ -1050,7 +1275,10 @@ mod tests {
     fn a_folder_that_does_not_exist_yet_still_validates_by_its_path() {
         let lib = Lib::new();
         let missing = lib.root.join("nope");
-        assert_eq!(ensure_within_roots(&text(&missing), &lib.ctx.roots).unwrap(), missing);
+        assert_eq!(
+            ensure_within_roots(&text(&missing), &lib.ctx.roots).unwrap(),
+            missing
+        );
     }
 
     #[test]
@@ -1058,11 +1286,18 @@ mod tests {
         let lib = Lib::new();
         let a = lib.folder("A");
         let tags = [("TITLE", "t"), ("ARTIST", "Aaa"), ("ALBUM", "A")];
-        std::fs::write(a.join("01.flac"), flac_with(&tags, Some((3, "image/jpeg", JPEG)))).unwrap();
+        std::fs::write(
+            a.join("01.flac"),
+            flac_with(&tags, Some((3, "image/jpeg", JPEG))),
+        )
+        .unwrap();
         // Not in any saved index yet, so this text is all there is to go by.
         let spelled = format!("{}{}", text(&a), std::path::MAIN_SEPARATOR);
         // As text: PathBuf equality would ignore the separator, and the id hashes the text.
-        assert_eq!(text(&ensure_within_roots(&spelled, &lib.ctx.roots).unwrap()), text(&a));
+        assert_eq!(
+            text(&ensure_within_roots(&spelled, &lib.ctx.roots).unwrap()),
+            text(&a)
+        );
         assert_eq!(inspect(&lib.ctx, &spelled).unwrap().folder, text(&a));
         let index = rescan(&lib.ctx, &spelled).unwrap();
         assert_eq!(index.albums[0].folder, text(&a));
@@ -1082,22 +1317,39 @@ mod tests {
         let (a, b) = (lib.folder("A"), lib.folder("B"));
         let file = a.join("01. x.flac");
         std::fs::write(&file, flac_with(&tags, Some((3, "image/jpeg", JPEG)))).unwrap();
-        std::fs::write(b.join("01. y.flac"), flac_with(&tags, Some((3, "image/png", PNG)))).unwrap();
+        std::fs::write(
+            b.join("01. y.flac"),
+            flac_with(&tags, Some((3, "image/png", PNG))),
+        )
+        .unwrap();
         lib.scan();
         let version = |i: &LibraryIndex, folder: &Path| {
-            i.albums.iter().find(|x| Path::new(&x.folder) == folder).unwrap().cover_version.clone()
+            i.albums
+                .iter()
+                .find(|x| Path::new(&x.folder) == folder)
+                .unwrap()
+                .cover_version
+                .clone()
         };
         let index = lib.index();
         let (a0, b0) = (version(&index, &a), version(&index, &b));
         assert!(a0.is_some());
 
         // Same format and same cached file name, so only the version can tell them apart.
-        std::fs::write(&file, flac_with(&tags, Some((3, "image/jpeg", &[0xff, 0xd8, 0xff, 0xe0, 9])))).unwrap();
+        std::fs::write(
+            &file,
+            flac_with(&tags, Some((3, "image/jpeg", &[0xff, 0xd8, 0xff, 0xe0, 9]))),
+        )
+        .unwrap();
         let index = rescan(&lib.ctx, &text(&a)).unwrap();
         let a1 = version(&index, &a);
         assert!(a1.is_some());
         assert_ne!(a1, a0, "the webview would keep showing the old image");
-        assert_eq!(version(&index, &b), b0, "other albums keep their cached thumbnail");
+        assert_eq!(
+            version(&index, &b),
+            b0,
+            "other albums keep their cached thumbnail"
+        );
 
         let again = rescan(&lib.ctx, &text(&a)).unwrap();
         assert_eq!(version(&again, &a), a1, "the same image needs no reload");
@@ -1117,7 +1369,12 @@ mod tests {
         scan_all(&lib.ctx, |p| {
             // The last report: the scan has read everything and has yet to save it.
             if p.scanned == p.total && refresher.is_none() {
-                let tags = [("TITLE", "x"), ("ARTIST", "Nuevo"), ("ALBUM", "V"), ("TRACKNUMBER", "1")];
+                let tags = [
+                    ("TITLE", "x"),
+                    ("ARTIST", "Nuevo"),
+                    ("ALBUM", "V"),
+                    ("TRACKNUMBER", "1"),
+                ];
                 std::fs::write(&file, flac_with(&tags, None)).unwrap();
                 let (ctx, folder) = (lib.ctx.clone(), text(&folder));
                 refresher = Some(std::thread::spawn(move || rescan(&ctx, &folder)));
@@ -1165,18 +1422,42 @@ mod tests {
         track(&zed, "01. z.flac", "Zed", "Z", "1");
         lib.scan();
         let scanned_at = lib.index().scanned_at;
-        let artists = |i: &LibraryIndex| i.albums.iter().map(|a| a.artist.clone()).collect::<Vec<_>>();
+        let artists = |i: &LibraryIndex| {
+            i.albums
+                .iter()
+                .map(|a| a.artist.clone())
+                .collect::<Vec<_>>()
+        };
         assert_eq!(artists(&lib.index()), vec!["Abba", "Pixies", "Zed"]);
 
         // A change of artist moves the album to where a scan would put it.
-        std::fs::write(&p1, flac_with(&[("TITLE", "y"), ("ARTIST", "Zzz"), ("ALBUM", "D"), ("TRACKNUMBER", "1")], None)).unwrap();
+        std::fs::write(
+            &p1,
+            flac_with(
+                &[
+                    ("TITLE", "y"),
+                    ("ARTIST", "Zzz"),
+                    ("ALBUM", "D"),
+                    ("TRACKNUMBER", "1"),
+                ],
+                None,
+            ),
+        )
+        .unwrap();
         // A file the scan would see but this refresh must not, in another folder.
         track(&abba, "02. new.flac", "Abba", "V", "2");
         let index = rescan(&lib.ctx, &text(&pixies)).unwrap();
         assert_eq!(artists(&index), vec!["Abba", "Zed", "Zzz"]);
-        assert_eq!(index.albums[0].tracks.len(), 1, "other folders are not reread");
+        assert_eq!(
+            index.albums[0].tracks.len(),
+            1,
+            "other folders are not reread"
+        );
         assert_eq!(index, lib.index(), "the result is what got saved");
-        assert_eq!(index.scanned_at, scanned_at, "the library was not scanned as a whole");
+        assert_eq!(
+            index.scanned_at, scanned_at,
+            "the library was not scanned as a whole"
+        );
 
         // A track added to the folder shows up, sorted by its number.
         track(&pixies, "00. first.flac", "Zzz", "D", "0");
@@ -1197,16 +1478,37 @@ mod tests {
         let b = lib.folder("B");
         let t = track(&b, "01.flac", "Bbb", "B", "1");
         let index = rescan(&lib.ctx, &text(&b)).unwrap();
-        assert_eq!(index.albums.iter().map(|x| x.artist.as_str()).collect::<Vec<_>>(), vec!["Aaa", "Bbb", "Ccc"]);
+        assert_eq!(
+            index
+                .albums
+                .iter()
+                .map(|x| x.artist.as_str())
+                .collect::<Vec<_>>(),
+            vec!["Aaa", "Bbb", "Ccc"]
+        );
 
         std::fs::remove_file(&t).unwrap();
         let index = rescan(&lib.ctx, &text(&b)).unwrap();
-        assert_eq!(index.albums.iter().map(|x| x.artist.as_str()).collect::<Vec<_>>(), vec!["Aaa", "Ccc"]);
+        assert_eq!(
+            index
+                .albums
+                .iter()
+                .map(|x| x.artist.as_str())
+                .collect::<Vec<_>>(),
+            vec!["Aaa", "Ccc"]
+        );
 
         // The same when the folder itself is gone.
         std::fs::remove_dir_all(&a).unwrap();
         let index = rescan(&lib.ctx, &text(&a)).unwrap();
-        assert_eq!(index.albums.iter().map(|x| x.artist.as_str()).collect::<Vec<_>>(), vec!["Ccc"]);
+        assert_eq!(
+            index
+                .albums
+                .iter()
+                .map(|x| x.artist.as_str())
+                .collect::<Vec<_>>(),
+            vec!["Ccc"]
+        );
     }
 
     #[test]
@@ -1216,11 +1518,18 @@ mod tests {
         track(&a, "01.flac", "Aaa", "A", "1");
         lib.scan();
         let before = lib.index().albums[0].clone();
-        let spelled = format!("{}{}", text(&lib.root.join("album")), std::path::MAIN_SEPARATOR);
+        let spelled = format!(
+            "{}{}",
+            text(&lib.root.join("album")),
+            std::path::MAIN_SEPARATOR
+        );
         if cfg!(windows) {
             let index = rescan(&lib.ctx, &spelled).unwrap();
             assert_eq!(index.albums.len(), 1, "no duplicate album");
-            assert_eq!(index.albums[0].folder, before.folder, "the saved spelling stays");
+            assert_eq!(
+                index.albums[0].folder, before.folder,
+                "the saved spelling stays"
+            );
             assert_eq!(index.albums[0].id, before.id);
         }
     }
@@ -1240,7 +1549,12 @@ mod tests {
         let lib = Lib::new();
         let a = lib.folder("A");
         let t = a.join("01.flac");
-        let tags = [("TITLE", "t"), ("ARTIST", "Aaa"), ("ALBUM", "A"), ("TRACKNUMBER", "1")];
+        let tags = [
+            ("TITLE", "t"),
+            ("ARTIST", "Aaa"),
+            ("ALBUM", "A"),
+            ("TRACKNUMBER", "1"),
+        ];
         std::fs::write(&t, flac_with(&tags, Some((3, "image/jpeg", JPEG)))).unwrap();
         lib.scan();
         let id = lib.index().albums[0].id.clone();
@@ -1255,7 +1569,18 @@ mod tests {
         assert_eq!(std::fs::read(&cached).unwrap(), PNG);
 
         // Same extension, new bytes.
-        std::fs::write(&t, flac_with(&tags, Some((3, "image/png", &[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 7])))).unwrap();
+        std::fs::write(
+            &t,
+            flac_with(
+                &tags,
+                Some((
+                    3,
+                    "image/png",
+                    &[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 7],
+                )),
+            ),
+        )
+        .unwrap();
         rescan(&lib.ctx, &text(&a)).unwrap();
         assert_eq!(std::fs::read(&cached).unwrap().last(), Some(&7));
 
@@ -1280,8 +1605,16 @@ mod tests {
         let a = lib.folder("A");
         let b = lib.folder("B");
         let tags = [("TITLE", "t"), ("ARTIST", "Aaa"), ("ALBUM", "A")];
-        std::fs::write(a.join("01.flac"), flac_with(&tags, Some((3, "image/jpeg", JPEG)))).unwrap();
-        std::fs::write(b.join("01.flac"), flac_with(&tags, Some((3, "image/jpeg", JPEG)))).unwrap();
+        std::fs::write(
+            a.join("01.flac"),
+            flac_with(&tags, Some((3, "image/jpeg", JPEG))),
+        )
+        .unwrap();
+        std::fs::write(
+            b.join("01.flac"),
+            flac_with(&tags, Some((3, "image/jpeg", JPEG))),
+        )
+        .unwrap();
         lib.scan();
         assert_eq!(lib.covers().len(), 2);
         std::fs::remove_file(a.join("01.flac")).unwrap();
@@ -1313,8 +1646,18 @@ mod tests {
 
         let got = inspect(&lib.ctx, &text(&a)).unwrap();
         assert_eq!(got.folder, text(&a));
-        assert_eq!(got.cue, Some(CueInfo { file_name: "a.CUE".into(), text: "FILE \"x.flac\" WAVE".into() }));
-        assert_eq!(got.flacs.len(), 1, "only readable FLAC directly in the folder");
+        assert_eq!(
+            got.cue,
+            Some(CueInfo {
+                file_name: "a.CUE".into(),
+                text: "FILE \"x.flac\" WAVE".into()
+            })
+        );
+        assert_eq!(
+            got.flacs.len(),
+            1,
+            "only readable FLAC directly in the folder"
+        );
         let f = &got.flacs[0];
         assert_eq!(f.path, text(&a.join("image.flac")));
         assert_eq!(f.size_bytes, image.len() as u64);
@@ -1344,7 +1687,11 @@ mod tests {
     fn cue_text_is_decoded_from_the_usual_encodings() {
         assert_eq!(decode_cue("TITLE \"Café\"".as_bytes()), "TITLE \"Café\"");
         assert_eq!(decode_cue(b"\xef\xbb\xbfTITLE"), "TITLE");
-        assert_eq!(decode_cue(b"Caf\xe9 \x93x\x94"), "Café \u{201c}x\u{201d}", "Windows-1252");
+        assert_eq!(
+            decode_cue(b"Caf\xe9 \x93x\x94"),
+            "Café \u{201c}x\u{201d}",
+            "Windows-1252"
+        );
         assert_eq!(decode_cue(b"\xff\xfeA\x00\xe9\x00"), "Aé");
         assert_eq!(decode_cue(b"\xfe\xff\x00A\x00\xe9"), "Aé");
     }
@@ -1355,17 +1702,35 @@ mod tests {
     fn staging_validates_the_signature_and_the_size() {
         let lib = Lib::new();
         let dir = &lib.ctx.staged_dir;
-        assert_eq!(stage_cover(dir, JPEG).unwrap(), StagedCover { mime: "image/jpeg".into(), bytes: JPEG.len() as u64 });
+        assert_eq!(
+            stage_cover(dir, JPEG).unwrap(),
+            StagedCover {
+                mime: "image/jpeg".into(),
+                bytes: JPEG.len() as u64
+            }
+        );
         assert_eq!(stage_cover(dir, PNG).unwrap().mime, "image/png");
-        assert_eq!(std::fs::read(dir.join(STAGED_FILE)).unwrap(), PNG, "the latest wins");
+        assert_eq!(
+            std::fs::read(dir.join(STAGED_FILE)).unwrap(),
+            PNG,
+            "the latest wins"
+        );
 
         assert!(stage_cover(dir, b"GIF89a").is_err());
         assert!(stage_cover(dir, b"").is_err());
         let mut big = vec![0u8; flac::MAX_PICTURE_BYTES as usize + 1];
         big[..3].copy_from_slice(&[0xff, 0xd8, 0xff]);
         assert!(stage_cover(dir, &big).is_err());
-        assert_eq!(std::fs::read(dir.join(STAGED_FILE)).unwrap(), PNG, "a refused image changes nothing");
-        assert_eq!(names_in(dir), vec![STAGED_FILE], "no temporary file remains");
+        assert_eq!(
+            std::fs::read(dir.join(STAGED_FILE)).unwrap(),
+            PNG,
+            "a refused image changes nothing"
+        );
+        assert_eq!(
+            names_in(dir),
+            vec![STAGED_FILE],
+            "no temporary file remains"
+        );
     }
 
     #[test]
@@ -1379,7 +1744,12 @@ mod tests {
         // Only one track carries tag changes; the other is listed by nobody.
         let result = apply_edit(
             &lib.ctx,
-            &edit_of(&a, vec![set_track(&t1, &[("TITLE", "Nuevo")])], Some(CoverSource::Staged), false),
+            &edit_of(
+                &a,
+                vec![set_track(&t1, &[("TITLE", "Nuevo")])],
+                Some(CoverSource::Staged),
+                false,
+            ),
         )
         .unwrap();
         assert_eq!((result.written, result.failed.len()), (2, 0));
@@ -1389,14 +1759,24 @@ mod tests {
             assert_eq!(meta.pictures.len(), 1);
         }
         assert_eq!(flac::read_file(&t1).unwrap().tag("TITLE"), Some("Nuevo"));
-        assert_eq!(flac::read_file(&t2).unwrap().tag("TITLE"), Some("02. b.flac"));
+        assert_eq!(
+            flac::read_file(&t2).unwrap().tag("TITLE"),
+            Some("02. b.flac")
+        );
         assert!(!lib.ctx.staged_dir.join(STAGED_FILE).exists());
         // The index shows the new title and the new cover.
         let album = &result.index.albums[0];
         assert_eq!(album.tracks[0].title, "Nuevo");
-        assert_eq!(std::fs::read(album.cover_path.as_ref().unwrap()).unwrap(), JPEG);
+        assert_eq!(
+            std::fs::read(album.cover_path.as_ref().unwrap()).unwrap(),
+            JPEG
+        );
         // There is nothing staged any more.
-        let err = apply_edit(&lib.ctx, &edit_of(&a, vec![], Some(CoverSource::Staged), false)).unwrap_err();
+        let err = apply_edit(
+            &lib.ctx,
+            &edit_of(&a, vec![], Some(CoverSource::Staged), false),
+        )
+        .unwrap_err();
         assert!(err.contains("imagen preparada"), "{err}");
     }
 
@@ -1411,20 +1791,49 @@ mod tests {
         let fake = lib.base.join("fake.jpg");
         std::fs::write(&fake, b"GIF89a....").unwrap();
         let cover = |p: &Path| Some(CoverSource::File { path: text(p) });
-        assert!(apply_edit(&lib.ctx, &edit_of(&a, vec![set_track(&t, &[("TITLE", "x")])], cover(&fake), false)).is_err());
+        assert!(apply_edit(
+            &lib.ctx,
+            &edit_of(
+                &a,
+                vec![set_track(&t, &[("TITLE", "x")])],
+                cover(&fake),
+                false
+            )
+        )
+        .is_err());
         let mut big = vec![0u8; flac::MAX_PICTURE_BYTES as usize + 1];
         big[..3].copy_from_slice(&[0xff, 0xd8, 0xff]);
         let huge = lib.base.join("huge.jpg");
         std::fs::write(&huge, &big).unwrap();
-        assert!(apply_edit(&lib.ctx, &edit_of(&a, vec![set_track(&t, &[("TITLE", "x")])], cover(&huge), false)).is_err());
-        assert!(apply_edit(&lib.ctx, &edit_of(&a, vec![], cover(&lib.base.join("nope.jpg")), false)).is_err());
-        assert_eq!(std::fs::read(&t).unwrap(), before, "a bad image stops the edit before the first write");
+        assert!(apply_edit(
+            &lib.ctx,
+            &edit_of(
+                &a,
+                vec![set_track(&t, &[("TITLE", "x")])],
+                cover(&huge),
+                false
+            )
+        )
+        .is_err());
+        assert!(apply_edit(
+            &lib.ctx,
+            &edit_of(&a, vec![], cover(&lib.base.join("nope.jpg")), false)
+        )
+        .is_err());
+        assert_eq!(
+            std::fs::read(&t).unwrap(),
+            before,
+            "a bad image stops the edit before the first write"
+        );
 
         let good = lib.base.join("good.png");
         std::fs::write(&good, PNG).unwrap();
         let result = apply_edit(&lib.ctx, &edit_of(&a, vec![], cover(&good), false)).unwrap();
         assert_eq!(result.written, 1);
-        assert_eq!(flac::read_file(&t).unwrap().cover().unwrap().mime, "image/png");
+        assert_eq!(
+            flac::read_file(&t).unwrap().cover().unwrap().mime,
+            "image/png"
+        );
         assert!(good.exists(), "the file the user chose stays");
     }
 
@@ -1435,21 +1844,44 @@ mod tests {
         track(&a, "01. a.flac", "Aaa", "A", "1");
         let png = lib.base.join("p.png");
         std::fs::write(&png, PNG).unwrap();
-        let edit = edit_of(&a, vec![], Some(CoverSource::File { path: text(&png) }), true);
+        let edit = edit_of(
+            &a,
+            vec![],
+            Some(CoverSource::File { path: text(&png) }),
+            true,
+        );
         apply_edit(&lib.ctx, &edit).unwrap();
         assert_eq!(std::fs::read(a.join("folder.png")).unwrap(), PNG);
 
         // A second time with another image: the existing one stays.
         let jpg = lib.base.join("j.jpg");
         std::fs::write(&jpg, JPEG).unwrap();
-        apply_edit(&lib.ctx, &edit_of(&a, vec![], Some(CoverSource::File { path: text(&jpg) }), true)).unwrap();
+        apply_edit(
+            &lib.ctx,
+            &edit_of(
+                &a,
+                vec![],
+                Some(CoverSource::File { path: text(&jpg) }),
+                true,
+            ),
+        )
+        .unwrap();
         assert_eq!(std::fs::read(a.join("folder.png")).unwrap(), PNG);
         assert!(!a.join("folder.jpg").exists());
 
         // Without the flag nothing is created.
         let b = lib.folder("B");
         track(&b, "01. a.flac", "Bbb", "B", "1");
-        apply_edit(&lib.ctx, &edit_of(&b, vec![], Some(CoverSource::File { path: text(&jpg) }), false)).unwrap();
+        apply_edit(
+            &lib.ctx,
+            &edit_of(
+                &b,
+                vec![],
+                Some(CoverSource::File { path: text(&jpg) }),
+                false,
+            ),
+        )
+        .unwrap();
         assert!(!b.join("folder.jpg").exists());
         // With the flag but no image there is nothing to write.
         apply_edit(&lib.ctx, &edit_of(&b, vec![], None, true)).unwrap();
@@ -1460,17 +1892,30 @@ mod tests {
     fn any_folder_or_cover_file_blocks_the_folder_image() {
         let lib = Lib::new();
         let cover = CoverImage::from_bytes(JPEG.to_vec()).unwrap();
-        for existing in ["folder.jpg", "FOLDER.PNG", "cover.jpg", "Cover.webp", "folder.gif"] {
+        for existing in [
+            "folder.jpg",
+            "FOLDER.PNG",
+            "cover.jpg",
+            "Cover.webp",
+            "folder.gif",
+        ] {
             let dir = lib.folder(existing);
             std::fs::write(dir.join(existing), b"mine").unwrap();
-            assert_eq!(write_folder_image(&dir, &cover).unwrap(), None, "{existing}");
+            assert_eq!(
+                write_folder_image(&dir, &cover).unwrap(),
+                None,
+                "{existing}"
+            );
             assert_eq!(std::fs::read(dir.join(existing)).unwrap(), b"mine");
             assert_eq!(names_in(&dir), vec![existing.to_string()]);
         }
         // A name that only resembles one does not count.
         let dir = lib.folder("other");
         std::fs::write(dir.join("folder art.jpg"), b"x").unwrap();
-        assert_eq!(write_folder_image(&dir, &cover).unwrap(), Some(dir.join("folder.jpg")));
+        assert_eq!(
+            write_folder_image(&dir, &cover).unwrap(),
+            Some(dir.join("folder.jpg"))
+        );
         assert_eq!(std::fs::read(dir.join("folder.jpg")).unwrap(), JPEG);
     }
 
@@ -1510,7 +1955,10 @@ mod tests {
         assert_eq!(std::fs::read(&broken).unwrap(), b"not a flac");
         // The index reflects what did get written.
         let album = &result.index.albums[0];
-        assert_eq!(album.tracks.iter().filter(|t| t.album == "Nuevo").count(), 2);
+        assert_eq!(
+            album.tracks.iter().filter(|t| t.album == "Nuevo").count(),
+            2
+        );
     }
 
     #[test]
@@ -1520,7 +1968,12 @@ mod tests {
         let broken = a.join("01. a.flac");
         std::fs::write(&broken, b"not a flac").unwrap();
         stage_cover(&lib.ctx.staged_dir, JPEG).unwrap();
-        let edit = edit_of(&a, vec![set_track(&broken, &[("TITLE", "x")])], Some(CoverSource::Staged), false);
+        let edit = edit_of(
+            &a,
+            vec![set_track(&broken, &[("TITLE", "x")])],
+            Some(CoverSource::Staged),
+            false,
+        );
         let result = apply_edit(&lib.ctx, &edit).unwrap();
         assert_eq!(result.failed.len(), 1, "{:?}", result.failed);
     }
@@ -1532,7 +1985,11 @@ mod tests {
         track(&a, "01. a.flac", "Aaa", "A", "1");
         std::fs::write(a.join("02. b.flac"), b"not a flac").unwrap();
         stage_cover(&lib.ctx.staged_dir, JPEG).unwrap();
-        let result = apply_edit(&lib.ctx, &edit_of(&a, vec![], Some(CoverSource::Staged), false)).unwrap();
+        let result = apply_edit(
+            &lib.ctx,
+            &edit_of(&a, vec![], Some(CoverSource::Staged), false),
+        )
+        .unwrap();
         assert_eq!((result.written, result.failed.len()), (1, 1));
         assert!(lib.ctx.staged_dir.join(STAGED_FILE).exists());
     }
@@ -1547,7 +2004,11 @@ mod tests {
             &edit_of(
                 &a,
                 vec![
-                    TrackEdit { path: text(&t), set: BTreeMap::new(), remove: Vec::new() },
+                    TrackEdit {
+                        path: text(&t),
+                        set: BTreeMap::new(),
+                        remove: Vec::new(),
+                    },
                     set_track(&t, &[("TITLE", "01. a.flac")]),
                 ],
                 None,
@@ -1563,7 +2024,16 @@ mod tests {
         let lib = Lib::new();
         let a = lib.folder("A");
         let t = track(&a, "01. a.flac", "Aaa", "A", "1");
-        let edit = edit_of(&a, vec![TrackEdit { path: text(&t), set: BTreeMap::new(), remove: vec!["artist".into()] }], None, false);
+        let edit = edit_of(
+            &a,
+            vec![TrackEdit {
+                path: text(&t),
+                set: BTreeMap::new(),
+                remove: vec!["artist".into()],
+            }],
+            None,
+            false,
+        );
         assert_eq!(apply_edit(&lib.ctx, &edit).unwrap().written, 1);
         assert_eq!(flac::read_file(&t).unwrap().tag("ARTIST"), None);
     }
@@ -1571,7 +2041,11 @@ mod tests {
     #[test]
     fn an_edit_of_a_missing_folder_is_an_error() {
         let lib = Lib::new();
-        let err = apply_edit(&lib.ctx, &edit_of(&lib.root.join("nope"), vec![], None, false)).unwrap_err();
+        let err = apply_edit(
+            &lib.ctx,
+            &edit_of(&lib.root.join("nope"), vec![], None, false),
+        )
+        .unwrap_err();
         assert!(err.contains("no existe"), "{err}");
     }
 
@@ -1594,10 +2068,17 @@ mod tests {
         let index = set_aside(&lib.ctx, &text(&a), &text(&image)).unwrap();
         assert!(!image.exists());
         assert_eq!(std::fs::read(aside.join("image.flac")).unwrap(), b"older");
-        assert_eq!(std::fs::read(aside.join("image (2).flac")).unwrap(), b"older too");
+        assert_eq!(
+            std::fs::read(aside.join("image (2).flac")).unwrap(),
+            b"older too"
+        );
         assert_eq!(std::fs::read(aside.join("image (3).flac")).unwrap(), moved);
         assert!(keep.exists());
-        assert_eq!(index.albums[0].tracks.len(), 1, "the set-aside file leaves the album");
+        assert_eq!(
+            index.albums[0].tracks.len(),
+            1,
+            "the set-aside file leaves the album"
+        );
     }
 
     #[test]
@@ -1614,7 +2095,10 @@ mod tests {
         assert!(note.exists());
         let err = set_aside(&lib.ctx, &text(&a), &text(&a.join("gone.flac"))).unwrap_err();
         assert!(err.contains("no existe"), "{err}");
-        assert!(!a.join(library::ASIDE_DIR).exists(), "no folder is created for nothing");
+        assert!(
+            !a.join(library::ASIDE_DIR).exists(),
+            "no folder is created for nothing"
+        );
     }
 
     #[test]
@@ -1623,8 +2107,14 @@ mod tests {
         let dir = lib.folder("names");
         assert_eq!(reserve_free_name(&dir, "x").unwrap(), dir.join("x"));
         assert_eq!(reserve_free_name(&dir, "x").unwrap(), dir.join("x (2)"));
-        assert_eq!(reserve_free_name(&dir, "a.b.flac").unwrap(), dir.join("a.b.flac"));
-        assert_eq!(reserve_free_name(&dir, "a.b.flac").unwrap(), dir.join("a.b (2).flac"));
+        assert_eq!(
+            reserve_free_name(&dir, "a.b.flac").unwrap(),
+            dir.join("a.b.flac")
+        );
+        assert_eq!(
+            reserve_free_name(&dir, "a.b.flac").unwrap(),
+            dir.join("a.b (2).flac")
+        );
     }
 
     // ------------------------------------------------------------ add track
@@ -1637,15 +2127,27 @@ mod tests {
         let source = lib.base.join("download.flac");
         let source_bytes = flac_with(&[("TITLE", "wrong"), ("ENCODER", "x")], None);
         std::fs::write(&source, &source_bytes).unwrap();
-        let set = set_of(&[("title", "Last Nite: Live?"), ("TRACKNUMBER", "13/14"), ("ARTIST", "Aaa"), ("ALBUM", "A")]);
+        let set = set_of(&[
+            ("title", "Last Nite: Live?"),
+            ("TRACKNUMBER", "13/14"),
+            ("ARTIST", "Aaa"),
+            ("ALBUM", "A"),
+        ]);
         let index = add_track(&lib.ctx, &text(&a), &text(&source), &set).unwrap();
         let target = a.join("13. Last Nite_ Live_.flac");
         let meta = flac::read_file(&target).unwrap();
         assert_eq!(meta.tag("TITLE"), Some("Last Nite: Live?"));
         assert_eq!(meta.tag("TRACKNUMBER"), Some("13/14"));
         assert_eq!(meta.tag("ENCODER"), Some("x"), "tags not mentioned stay");
-        assert!(flac::same_audio(&source, &target).unwrap(), "the audio is the same");
-        assert_eq!(std::fs::read(&source).unwrap(), source_bytes, "the source stays intact");
+        assert!(
+            flac::same_audio(&source, &target).unwrap(),
+            "the audio is the same"
+        );
+        assert_eq!(
+            std::fs::read(&source).unwrap(),
+            source_bytes,
+            "the source stays intact"
+        );
         assert_eq!(index.albums[0].tracks.len(), 2);
         assert_eq!(index.albums[0].tracks[1].track_number, Some(13));
         assert_eq!(names_in(&a).len(), 2, "no temporary file remains");
@@ -1659,7 +2161,13 @@ mod tests {
         std::fs::write(&existing, b"mine").unwrap();
         let source = lib.base.join("s.flac");
         std::fs::write(&source, flac_with(&[], None)).unwrap();
-        let err = add_track(&lib.ctx, &text(&a), &text(&source), &set_of(&[("TITLE", "Song"), ("TRACKNUMBER", "7")])).unwrap_err();
+        let err = add_track(
+            &lib.ctx,
+            &text(&a),
+            &text(&source),
+            &set_of(&[("TITLE", "Song"), ("TRACKNUMBER", "7")]),
+        )
+        .unwrap_err();
         assert!(err.contains("no se sobrescribe"), "{err}");
         assert_eq!(std::fs::read(&existing).unwrap(), b"mine");
         assert_eq!(names_in(&a), vec!["07. Song.flac"]);
@@ -1672,17 +2180,61 @@ mod tests {
         let bad = lib.base.join("fake.flac");
         std::fs::write(&bad, b"RIFF....").unwrap();
         let set = set_of(&[("TITLE", "Song"), ("TRACKNUMBER", "1")]);
-        assert!(add_track(&lib.ctx, &text(&a), &text(&bad), &set).unwrap_err().contains("no sirve"));
-        assert!(add_track(&lib.ctx, &text(&a), &text(&lib.base.join("gone.flac")), &set).is_err());
+        assert!(add_track(&lib.ctx, &text(&a), &text(&bad), &set)
+            .unwrap_err()
+            .contains("no sirve"));
+        assert!(add_track(
+            &lib.ctx,
+            &text(&a),
+            &text(&lib.base.join("gone.flac")),
+            &set
+        )
+        .is_err());
         let good = lib.base.join("good.flac");
         std::fs::write(&good, flac_with(&[], None)).unwrap();
-        assert!(add_track(&lib.ctx, &text(&a), &text(&good), &set_of(&[("TITLE", "x")])).unwrap_err().contains("TRACKNUMBER"));
-        assert!(add_track(&lib.ctx, &text(&a), &text(&good), &set_of(&[("TRACKNUMBER", "1")])).unwrap_err().contains("TITLE"));
-        assert!(add_track(&lib.ctx, &text(&a), &text(&good), &set_of(&[("TITLE", "   "), ("TRACKNUMBER", "1")])).is_err());
-        assert!(add_track(&lib.ctx, &text(&a), &text(&good), &set_of(&[("TITLE", "..."), ("TRACKNUMBER", "1")])).is_err());
+        assert!(add_track(
+            &lib.ctx,
+            &text(&a),
+            &text(&good),
+            &set_of(&[("TITLE", "x")])
+        )
+        .unwrap_err()
+        .contains("TRACKNUMBER"));
+        assert!(add_track(
+            &lib.ctx,
+            &text(&a),
+            &text(&good),
+            &set_of(&[("TRACKNUMBER", "1")])
+        )
+        .unwrap_err()
+        .contains("TITLE"));
+        assert!(add_track(
+            &lib.ctx,
+            &text(&a),
+            &text(&good),
+            &set_of(&[("TITLE", "   "), ("TRACKNUMBER", "1")])
+        )
+        .is_err());
+        assert!(add_track(
+            &lib.ctx,
+            &text(&a),
+            &text(&good),
+            &set_of(&[("TITLE", "..."), ("TRACKNUMBER", "1")])
+        )
+        .is_err());
         // A bad tag name fails while writing, and the temporary file goes away.
-        assert!(add_track(&lib.ctx, &text(&a), &text(&good), &set_of(&[("TITLE", "x"), ("TRACKNUMBER", "1"), ("A=B", "y")])).is_err());
-        assert!(add_track(&lib.ctx, &text(&lib.root.join("nope")), &text(&good), &set).unwrap_err().contains("no existe"));
+        assert!(add_track(
+            &lib.ctx,
+            &text(&a),
+            &text(&good),
+            &set_of(&[("TITLE", "x"), ("TRACKNUMBER", "1"), ("A=B", "y")])
+        )
+        .is_err());
+        assert!(
+            add_track(&lib.ctx, &text(&lib.root.join("nope")), &text(&good), &set)
+                .unwrap_err()
+                .contains("no existe")
+        );
         assert!(names_in(&a).is_empty(), "{:?}", names_in(&a));
     }
 
@@ -1695,7 +2247,13 @@ mod tests {
         let mut perms = std::fs::metadata(&source).unwrap().permissions();
         perms.set_readonly(true);
         std::fs::set_permissions(&source, perms.clone()).unwrap();
-        add_track(&lib.ctx, &text(&a), &text(&source), &set_of(&[("TITLE", "Song"), ("TRACKNUMBER", "2")])).unwrap();
+        add_track(
+            &lib.ctx,
+            &text(&a),
+            &text(&source),
+            &set_of(&[("TITLE", "Song"), ("TRACKNUMBER", "2")]),
+        )
+        .unwrap();
         let target = a.join("02. Song.flac");
         assert!(!std::fs::metadata(&target).unwrap().permissions().readonly());
         #[allow(clippy::permissions_set_readonly_false)]
@@ -1706,14 +2264,26 @@ mod tests {
     #[test]
     fn titles_become_valid_windows_file_names() {
         assert_eq!(sanitize_title("Plain Song"), "Plain Song");
-        assert_eq!(sanitize_title(r#"a<b>c:d"e/f\g|h?i*j"#), "a_b_c_d_e_f_g_h_i_j");
+        assert_eq!(
+            sanitize_title(r#"a<b>c:d"e/f\g|h?i*j"#),
+            "a_b_c_d_e_f_g_h_i_j"
+        );
         assert_eq!(sanitize_title("tab\there"), "tab_here");
         assert_eq!(sanitize_title("  Trailing dots...  "), "Trailing dots");
         assert_eq!(sanitize_title("Ñandú, señor"), "Ñandú, señor");
         assert_eq!(sanitize_title("..."), "");
-        assert_eq!(sanitize_title(&"x".repeat(500)).chars().count(), MAX_TITLE_CHARS);
-        assert_eq!(track_file_name(&set_of(&[("TITLE", "S"), ("TRACKNUMBER", "3")])).unwrap(), "03. S.flac");
-        assert_eq!(track_file_name(&set_of(&[("Title", "S"), ("tracknumber", "103")])).unwrap(), "103. S.flac");
+        assert_eq!(
+            sanitize_title(&"x".repeat(500)).chars().count(),
+            MAX_TITLE_CHARS
+        );
+        assert_eq!(
+            track_file_name(&set_of(&[("TITLE", "S"), ("TRACKNUMBER", "3")])).unwrap(),
+            "03. S.flac"
+        );
+        assert_eq!(
+            track_file_name(&set_of(&[("Title", "S"), ("tracknumber", "103")])).unwrap(),
+            "103. S.flac"
+        );
     }
 
     // ------------------------------------------------------------ split
@@ -1722,39 +2292,74 @@ mod tests {
     fn engine_lines_are_interpreted() {
         assert_eq!(
             interpret_split_line(r#"{"ev":"split-progress","percent":42.5,"text":"Pista 3"}"#),
-            SplitLine::Progress(SplitProgress { percent: 42.5, text: "Pista 3".into() })
+            SplitLine::Progress(SplitProgress {
+                percent: 42.5,
+                text: "Pista 3".into()
+            })
         );
         assert_eq!(
             interpret_split_line(r#"{"ev":"split-progress","percent":140}"#),
-            SplitLine::Progress(SplitProgress { percent: 100.0, text: String::new() })
+            SplitLine::Progress(SplitProgress {
+                percent: 100.0,
+                text: String::new()
+            })
         );
         assert_eq!(
             interpret_split_line(r#"{"ev":"split-progress","percent":-3,"text":"x"}"#),
-            SplitLine::Progress(SplitProgress { percent: 0.0, text: "x".into() })
+            SplitLine::Progress(SplitProgress {
+                percent: 0.0,
+                text: "x".into()
+            })
         );
-        assert_eq!(interpret_split_line(r#"{"ev":"split-progress","text":"x"}"#), SplitLine::Other);
         assert_eq!(
-            interpret_split_line(r#"{"ev":"split-done","tracks":12,"keepDir":"k","cuePath":"c","pcmVerified":true}"#),
+            interpret_split_line(r#"{"ev":"split-progress","text":"x"}"#),
+            SplitLine::Other
+        );
+        assert_eq!(
+            interpret_split_line(
+                r#"{"ev":"split-done","tracks":12,"keepDir":"k","cuePath":"c","pcmVerified":true}"#
+            ),
             SplitLine::Done
         );
-        assert_eq!(interpret_split_line(r#"{"ev":"error","text":"Imagen truncada"}"#), SplitLine::Error("Imagen truncada".into()));
-        assert_eq!(interpret_split_line(r#"{"ev":"stopped"}"#), SplitLine::Stopped);
+        assert_eq!(
+            interpret_split_line(r#"{"ev":"error","text":"Imagen truncada"}"#),
+            SplitLine::Error("Imagen truncada".into())
+        );
+        assert_eq!(
+            interpret_split_line(r#"{"ev":"stopped"}"#),
+            SplitLine::Stopped
+        );
         assert_eq!(interpret_split_line("CUETools 2.2.6"), SplitLine::Other);
         assert_eq!(interpret_split_line("   "), SplitLine::Other);
-        assert_eq!(interpret_split_line(r#"{"ev":"read","position":1}"#), SplitLine::Other);
+        assert_eq!(
+            interpret_split_line(r#"{"ev":"read","position":1}"#),
+            SplitLine::Other
+        );
     }
 
     #[test]
     fn split_command_line_follows_the_contract() {
         let cue = Path::new(r"C:\M\a b.cue");
-        let base = vec!["split".to_string(), "--cue".to_string(), r"C:\M\a b.cue".to_string()];
+        let base = vec![
+            "split".to_string(),
+            "--cue".to_string(),
+            r"C:\M\a b.cue".to_string(),
+        ];
         assert_eq!(split_args(cue, None, true), base);
-        assert_eq!(split_args(cue, Some("  "), true), base, "a blank template is no template");
+        assert_eq!(
+            split_args(cue, Some("  "), true),
+            base,
+            "a blank template is no template"
+        );
         let mut with_cover_off = base.clone();
         with_cover_off.push("--no-cover".to_string());
         assert_eq!(split_args(cue, None, false), with_cover_off);
         let mut full = base.clone();
-        full.extend(["--track-template".to_string(), "%tracknumber%. %title%".to_string(), "--no-cover".to_string()]);
+        full.extend([
+            "--track-template".to_string(),
+            "%tracknumber%. %title%".to_string(),
+            "--no-cover".to_string(),
+        ]);
         assert_eq!(split_args(cue, Some("%tracknumber%. %title%"), false), full);
     }
 
@@ -1762,17 +2367,40 @@ mod tests {
     fn split_outcome_requires_a_clean_announced_finish() {
         assert_eq!(split_outcome(true, false, None, "", Some(0)), Ok(()));
         // A recovered error followed by a clean finish is a success.
-        assert_eq!(split_outcome(true, false, Some("transitorio".into()), "", Some(0)), Ok(()));
+        assert_eq!(
+            split_outcome(true, false, Some("transitorio".into()), "", Some(0)),
+            Ok(())
+        );
         // The engine's text wins over anything else.
-        assert_eq!(split_outcome(false, false, Some("Imagen truncada".into()), "ruido", Some(1)), Err("Imagen truncada".into()));
-        assert_eq!(split_outcome(false, true, None, "", Some(0)).unwrap_err(), "La separación se canceló.");
-        assert_eq!(split_outcome(false, false, None, "  falla nativa  ", Some(3)).unwrap_err(), "falla nativa");
+        assert_eq!(
+            split_outcome(
+                false,
+                false,
+                Some("Imagen truncada".into()),
+                "ruido",
+                Some(1)
+            ),
+            Err("Imagen truncada".into())
+        );
+        assert_eq!(
+            split_outcome(false, true, None, "", Some(0)).unwrap_err(),
+            "La separación se canceló."
+        );
+        assert_eq!(
+            split_outcome(false, false, None, "  falla nativa  ", Some(3)).unwrap_err(),
+            "falla nativa"
+        );
         // Exit 0 without split-done is not a success: nothing says the swap happened.
-        assert!(split_outcome(false, false, None, "", Some(0)).unwrap_err().contains("Some(0)"));
+        assert!(split_outcome(false, false, None, "", Some(0))
+            .unwrap_err()
+            .contains("Some(0)"));
         // Neither is split-done with a failing exit code.
         assert!(split_outcome(true, false, None, "", Some(2)).is_err());
         // A blank error text falls through to the next source.
-        assert_eq!(split_outcome(false, false, Some("  ".into()), "stderr", Some(1)).unwrap_err(), "stderr");
+        assert_eq!(
+            split_outcome(false, false, Some("  ".into()), "stderr", Some(1)).unwrap_err(),
+            "stderr"
+        );
     }
 
     #[test]
@@ -1788,7 +2416,10 @@ mod tests {
         let a = lib.folder("A");
         let cue = a.join("x.cue");
         std::fs::write(&cue, "x").unwrap();
-        assert_eq!(split_paths(&lib.ctx, &text(&cue)).unwrap(), (cue.clone(), a.clone()));
+        assert_eq!(
+            split_paths(&lib.ctx, &text(&cue)).unwrap(),
+            (cue.clone(), a.clone())
+        );
         assert!(split_paths(&lib.ctx, &text(&a.join("gone.cue"))).is_err());
         let not_cue = a.join("x.txt");
         std::fs::write(&not_cue, "x").unwrap();
@@ -1819,24 +2450,38 @@ mod tests {
         fn a_successful_run_reports_progress_and_frees_the_slot() {
             let lib = Lib::new();
             let runner = SplitRunner::default();
-            let cmd = script(&lib, "ok.cmd", &[
-                r#"echo {"ev":"split-progress","percent":10,"text":"a"}"#,
-                "echo ruido sin formato",
-                r#"echo {"ev":"split-progress","percent":90,"text":"b"}"#,
-                r#"echo {"ev":"split-done","tracks":2,"keepDir":"k","cuePath":"c","pcmVerified":true}"#,
-                "exit /b 0",
-            ]);
+            let cmd = script(
+                &lib,
+                "ok.cmd",
+                &[
+                    r#"echo {"ev":"split-progress","percent":10,"text":"a"}"#,
+                    "echo ruido sin formato",
+                    r#"echo {"ev":"split-progress","percent":90,"text":"b"}"#,
+                    r#"echo {"ev":"split-done","tracks":2,"keepDir":"k","cuePath":"c","pcmVerified":true}"#,
+                    "exit /b 0",
+                ],
+            );
             let mut seen = Vec::new();
             runner.run(cmd, |p| seen.push(p)).unwrap();
             assert_eq!(
                 seen,
                 vec![
-                    SplitProgress { percent: 10.0, text: "a".into() },
-                    SplitProgress { percent: 90.0, text: "b".into() }
+                    SplitProgress {
+                        percent: 10.0,
+                        text: "a".into()
+                    },
+                    SplitProgress {
+                        percent: 90.0,
+                        text: "b".into()
+                    }
                 ]
             );
             // The slot is free again: another run starts.
-            let again = script(&lib, "ok2.cmd", &[r#"echo {"ev":"split-done"}"#, "exit /b 0"]);
+            let again = script(
+                &lib,
+                "ok2.cmd",
+                &[r#"echo {"ev":"split-done"}"#, "exit /b 0"],
+            );
             runner.run(again, |_| {}).unwrap();
         }
 
@@ -1844,11 +2489,22 @@ mod tests {
         fn a_failing_engine_returns_its_text_and_frees_the_slot() {
             let lib = Lib::new();
             let runner = SplitRunner::default();
-            let cmd = script(&lib, "bad.cmd", &[r#"echo {"ev":"error","text":"Imagen truncada"}"#, "exit /b 1"]);
+            let cmd = script(
+                &lib,
+                "bad.cmd",
+                &[
+                    r#"echo {"ev":"error","text":"Imagen truncada"}"#,
+                    "exit /b 1",
+                ],
+            );
             assert_eq!(runner.run(cmd, |_| {}), Err("Imagen truncada".to_string()));
             let cmd = script(&lib, "stderr.cmd", &["echo falla nativa 1>&2", "exit /b 3"]);
             assert_eq!(runner.run(cmd, |_| {}), Err("falla nativa".to_string()));
-            let cmd = script(&lib, "ok.cmd", &[r#"echo {"ev":"split-done"}"#, "exit /b 0"]);
+            let cmd = script(
+                &lib,
+                "ok.cmd",
+                &[r#"echo {"ev":"split-done"}"#, "exit /b 0"],
+            );
             runner.run(cmd, |_| {}).unwrap();
         }
 
@@ -1856,9 +2512,15 @@ mod tests {
         fn an_engine_that_cannot_start_is_an_error_and_keeps_the_slot_free() {
             let lib = Lib::new();
             let runner = SplitRunner::default();
-            let err = runner.run(Command::new(lib.base.join("no-existe.exe")), |_| {}).unwrap_err();
+            let err = runner
+                .run(Command::new(lib.base.join("no-existe.exe")), |_| {})
+                .unwrap_err();
             assert!(err.contains("No se pudo lanzar"), "{err}");
-            let cmd = script(&lib, "ok.cmd", &[r#"echo {"ev":"split-done"}"#, "exit /b 0"]);
+            let cmd = script(
+                &lib,
+                "ok.cmd",
+                &[r#"echo {"ev":"split-done"}"#, "exit /b 0"],
+            );
             runner.run(cmd, |_| {}).unwrap();
         }
 
@@ -1867,12 +2529,16 @@ mod tests {
             let lib = Lib::new();
             let runner = Arc::new(SplitRunner::default());
             // Waits for a line on stdin and says what it read.
-            let cmd = script(&lib, "wait.cmd", &[
-                r#"echo {"ev":"split-progress","percent":1,"text":"esperando"}"#,
-                "set /p LINE=",
-                r#"if "%LINE%"=="stop" (echo {"ev":"stopped"}) else (echo {"ev":"error","text":"linea inesperada"})"#,
-                "exit /b 1",
-            ]);
+            let cmd = script(
+                &lib,
+                "wait.cmd",
+                &[
+                    r#"echo {"ev":"split-progress","percent":1,"text":"esperando"}"#,
+                    "set /p LINE=",
+                    r#"if "%LINE%"=="stop" (echo {"ev":"stopped"}) else (echo {"ev":"error","text":"linea inesperada"})"#,
+                    "exit /b 1",
+                ],
+            );
             let (started_tx, started_rx) = mpsc::channel();
             let (result_tx, result_rx) = mpsc::channel();
             {
@@ -1884,13 +2550,24 @@ mod tests {
                     let _ = result_tx.send(result);
                 });
             }
-            started_rx.recv_timeout(WATCHDOG).expect("the fake engine started");
+            started_rx
+                .recv_timeout(WATCHDOG)
+                .expect("the fake engine started");
 
-            let second = script(&lib, "second.cmd", &[r#"echo {"ev":"split-done"}"#, "exit /b 0"]);
-            assert_eq!(runner.run(second, |_| {}), Err("Ya hay una separación en curso.".to_string()));
+            let second = script(
+                &lib,
+                "second.cmd",
+                &[r#"echo {"ev":"split-done"}"#, "exit /b 0"],
+            );
+            assert_eq!(
+                runner.run(second, |_| {}),
+                Err("Ya hay una separación en curso.".to_string())
+            );
 
             runner.cancel();
-            let result = result_rx.recv_timeout(WATCHDOG).expect("the engine received the stop");
+            let result = result_rx
+                .recv_timeout(WATCHDOG)
+                .expect("the engine received the stop");
             assert_eq!(result, Err("La separación se canceló.".to_string()));
 
             // With nothing running, cancel does nothing and does not complain.
@@ -1911,7 +2588,9 @@ mod tests {
             std::thread::spawn(move || {
                 let _ = tx.send(runner.run(cmd, |_| {}));
             });
-            rx.recv_timeout(WATCHDOG).expect("the engine must not block on stderr").unwrap();
+            rx.recv_timeout(WATCHDOG)
+                .expect("the engine must not block on stderr")
+                .unwrap();
         }
     }
 
@@ -1925,7 +2604,11 @@ mod tests {
         let value = serde_json::json!({ "main": { "x": 1, "y": 2 } });
         layout_save(&path, &value).unwrap();
         assert_eq!(layout_load(&path), Some(value));
-        assert_eq!(names_in(path.parent().unwrap()), vec!["player-layout.json"], "no temporary file remains");
+        assert_eq!(
+            names_in(path.parent().unwrap()),
+            vec!["player-layout.json"],
+            "no temporary file remains"
+        );
         std::fs::write(&path, "{not json").unwrap();
         assert_eq!(layout_load(&path), None, "invalid JSON");
     }
@@ -1955,7 +2638,9 @@ mod tests {
         let over = serde_json::Value::String("x".repeat(MAX_LAYOUT_BYTES - 1));
         let err = layout_save(&path, &over).unwrap_err();
         assert!(err.contains("64 KiB"), "{err}");
-        assert!(matches!(layout_load(&path), Some(serde_json::Value::String(s)) if s.len() == MAX_LAYOUT_BYTES - 2));
+        assert!(
+            matches!(layout_load(&path), Some(serde_json::Value::String(s)) if s.len() == MAX_LAYOUT_BYTES - 2)
+        );
     }
 
     // ------------------------------------------------------------ JSON contract
@@ -1978,9 +2663,17 @@ mod tests {
             r#"{"folder":"f","tracks":[],"cover":{"kind":"file","path":"C:\\x.jpg"},"writeFolderImage":false}"#,
         )
         .unwrap();
-        assert_eq!(file.cover, Some(CoverSource::File { path: r"C:\x.jpg".into() }));
+        assert_eq!(
+            file.cover,
+            Some(CoverSource::File {
+                path: r"C:\x.jpg".into()
+            })
+        );
 
-        let none: AlbumEdit = serde_json::from_str(r#"{"folder":"f","tracks":[],"cover":null,"writeFolderImage":false}"#).unwrap();
+        let none: AlbumEdit = serde_json::from_str(
+            r#"{"folder":"f","tracks":[],"cover":null,"writeFolderImage":false}"#,
+        )
+        .unwrap();
         assert_eq!(none.cover, None);
     }
 
@@ -1988,7 +2681,10 @@ mod tests {
     fn results_serialize_in_camel_case_like_the_contract() {
         let inspection = serde_json::to_value(AlbumInspection {
             folder: "f".into(),
-            cue: Some(CueInfo { file_name: "a.cue".into(), text: "t".into() }),
+            cue: Some(CueInfo {
+                file_name: "a.cue".into(),
+                text: "t".into(),
+            }),
             flacs: vec![FlacInspection {
                 path: "p".into(),
                 size_bytes: 7,
@@ -2009,18 +2705,29 @@ mod tests {
         let result = serde_json::to_value(AlbumApplyResult {
             index: library::empty_index(),
             written: 1,
-            failed: vec![FailedFile { path: "p".into(), error: "e".into() }],
+            failed: vec![FailedFile {
+                path: "p".into(),
+                error: "e".into(),
+            }],
         })
         .unwrap();
         assert_eq!(result["written"], 1);
         assert_eq!(result["failed"][0]["error"], "e");
         assert!(result["index"]["scannedAt"].is_string());
         assert_eq!(
-            serde_json::to_value(StagedCover { mime: "image/png".into(), bytes: 3 }).unwrap(),
+            serde_json::to_value(StagedCover {
+                mime: "image/png".into(),
+                bytes: 3
+            })
+            .unwrap(),
             serde_json::json!({ "mime": "image/png", "bytes": 3 })
         );
         assert_eq!(
-            serde_json::to_value(SplitProgress { percent: 5.0, text: "t".into() }).unwrap(),
+            serde_json::to_value(SplitProgress {
+                percent: 5.0,
+                text: "t".into()
+            })
+            .unwrap(),
             serde_json::json!({ "percent": 5.0, "text": "t" })
         );
     }

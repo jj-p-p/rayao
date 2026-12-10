@@ -82,14 +82,30 @@ struct ButtonSpec {
 #[cfg_attr(not(windows), allow(dead_code))]
 fn button_specs(playing: bool) -> [ButtonSpec; 3] {
     let center = if playing {
-        ButtonSpec { id: BUTTON_TOGGLE, glyph: Glyph::Pause, tip: "Pausar" }
+        ButtonSpec {
+            id: BUTTON_TOGGLE,
+            glyph: Glyph::Pause,
+            tip: "Pausar",
+        }
     } else {
-        ButtonSpec { id: BUTTON_TOGGLE, glyph: Glyph::Play, tip: "Reproducir" }
+        ButtonSpec {
+            id: BUTTON_TOGGLE,
+            glyph: Glyph::Play,
+            tip: "Reproducir",
+        }
     };
     [
-        ButtonSpec { id: BUTTON_PREVIOUS, glyph: Glyph::Previous, tip: "Anterior" },
+        ButtonSpec {
+            id: BUTTON_PREVIOUS,
+            glyph: Glyph::Previous,
+            tip: "Anterior",
+        },
         center,
-        ButtonSpec { id: BUTTON_NEXT, glyph: Glyph::Next, tip: "Siguiente" },
+        ButtonSpec {
+            id: BUTTON_NEXT,
+            glyph: Glyph::Next,
+            tip: "Siguiente",
+        },
     ]
 }
 
@@ -203,7 +219,10 @@ struct ThumbState {
 #[cfg_attr(not(windows), allow(dead_code))]
 impl ThumbState {
     const fn new() -> Self {
-        Self { playing: false, shown: None }
+        Self {
+            playing: false,
+            shown: None,
+        }
     }
 
     /// The value the toolbar must be updated to, if it exists and is out of date.
@@ -249,7 +268,11 @@ fn reconcile(state: &Cell<ThumbState>, bar: &impl ThumbBar) -> Result<(), String
 
 /// The UI changed the play state. Without buttons this only remembers it.
 #[cfg_attr(not(windows), allow(dead_code))]
-fn change_playing(state: &Cell<ThumbState>, playing: bool, bar: &impl ThumbBar) -> Result<(), String> {
+fn change_playing(
+    state: &Cell<ThumbState>,
+    playing: bool,
+    bar: &impl ThumbBar,
+) -> Result<(), String> {
     record_playing(state, playing);
     reconcile(state, bar)
 }
@@ -267,7 +290,9 @@ fn publish_buttons(state: &Cell<ThumbState>, bar: &impl ThumbBar) -> Result<(), 
     let added = bar.add(playing);
     let updated = bar.update(playing);
     if let (Err(add_err), Err(update_err)) = (&added, &updated) {
-        return Err(format!("ThumbBarAddButtons: {add_err}; ThumbBarUpdateButtons: {update_err}"));
+        return Err(format!(
+            "ThumbBarAddButtons: {add_err}; ThumbBarUpdateButtons: {update_err}"
+        ));
     }
     mark_shown(state, playing);
     reconcile(state, bar)
@@ -395,7 +420,8 @@ mod ffi {
         pub colors: [u32; 1],
     }
 
-    pub type ThumbBarButtonsFn = unsafe extern "system" fn(*mut c_void, Hwnd, u32, *const ThumbButton) -> Hresult;
+    pub type ThumbBarButtonsFn =
+        unsafe extern "system" fn(*mut c_void, Hwnd, u32, *const ThumbButton) -> Hresult;
 
     /// `ITaskbarList3Vtbl` slot by slot: IUnknown (0-2), ITaskbarList (3-7),
     /// ITaskbarList2 (8), ITaskbarList3 (9-20). Slots we never call stay as `usize`
@@ -426,7 +452,8 @@ mod ffi {
         pub set_thumbnail_clip: usize,
     }
 
-    pub type SubclassProc = unsafe extern "system" fn(Hwnd, u32, usize, isize, usize, usize) -> isize;
+    pub type SubclassProc =
+        unsafe extern "system" fn(Hwnd, u32, usize, isize, usize, usize) -> isize;
 
     #[link(name = "user32")]
     extern "system" {
@@ -447,7 +474,13 @@ mod ffi {
             section: *mut c_void,
             offset: u32,
         ) -> Hbitmap;
-        pub fn CreateBitmap(width: i32, height: i32, planes: u32, bit_count: u32, bits: *const c_void) -> Hbitmap;
+        pub fn CreateBitmap(
+            width: i32,
+            height: i32,
+            planes: u32,
+            bit_count: u32,
+            bits: *const c_void,
+        ) -> Hbitmap;
         pub fn DeleteObject(object: Hgdiobj) -> Bool;
     }
 
@@ -465,7 +498,12 @@ mod ffi {
 
     #[link(name = "comctl32")]
     extern "system" {
-        pub fn SetWindowSubclass(hwnd: Hwnd, proc_: SubclassProc, id: usize, ref_data: usize) -> Bool;
+        pub fn SetWindowSubclass(
+            hwnd: Hwnd,
+            proc_: SubclassProc,
+            id: usize,
+            ref_data: usize,
+        ) -> Bool;
         pub fn RemoveWindowSubclass(hwnd: Hwnd, proc_: SubclassProc, id: usize) -> Bool;
         pub fn DefSubclassProc(hwnd: Hwnd, msg: u32, wparam: usize, lparam: isize) -> isize;
     }
@@ -529,12 +567,14 @@ mod win {
                 )
             };
             check(hr).map_err(|e| format!("CoCreateInstance(TaskbarList): {e}"))?;
-            let object = NonNull::new(out).ok_or("CoCreateInstance(TaskbarList) devolvió un puntero nulo")?;
+            let object = NonNull::new(out)
+                .ok_or("CoCreateInstance(TaskbarList) devolvió un puntero nulo")?;
             // SAFETY: just created above, and this is its only owner.
             let list = unsafe { Self::from_raw(object) };
             // Wrapped before HrInit so a failure here still releases the object.
             // SAFETY: `object` is live; HrInit takes only the interface pointer.
-            check(unsafe { (list.vtbl().hr_init)(list.object.as_ptr()) }).map_err(|e| format!("HrInit: {e}"))?;
+            check(unsafe { (list.vtbl().hr_init)(list.object.as_ptr()) })
+                .map_err(|e| format!("HrInit: {e}"))?;
             Ok(list)
         }
 
@@ -544,15 +584,32 @@ mod win {
             unsafe { &**(self.object.as_ptr() as *const *const ffi::ITaskbarList3Vtbl) }
         }
 
-        pub(super) fn add_buttons(&self, hwnd: Hwnd, buttons: &[ffi::ThumbButton; 3]) -> Result<(), String> {
+        pub(super) fn add_buttons(
+            &self,
+            hwnd: Hwnd,
+            buttons: &[ffi::ThumbButton; 3],
+        ) -> Result<(), String> {
             // SAFETY: `object` is live and `buttons` holds the count passed, for the
             // whole call. The icons stay ours; the taskbar makes its own copies.
-            check(unsafe { (self.vtbl().thumb_bar_add_buttons)(self.object.as_ptr(), hwnd, 3, buttons.as_ptr()) })
+            check(unsafe {
+                (self.vtbl().thumb_bar_add_buttons)(self.object.as_ptr(), hwnd, 3, buttons.as_ptr())
+            })
         }
 
-        pub(super) fn update_buttons(&self, hwnd: Hwnd, buttons: &[ffi::ThumbButton; 3]) -> Result<(), String> {
+        pub(super) fn update_buttons(
+            &self,
+            hwnd: Hwnd,
+            buttons: &[ffi::ThumbButton; 3],
+        ) -> Result<(), String> {
             // SAFETY: as in `add_buttons`.
-            check(unsafe { (self.vtbl().thumb_bar_update_buttons)(self.object.as_ptr(), hwnd, 3, buttons.as_ptr()) })
+            check(unsafe {
+                (self.vtbl().thumb_bar_update_buttons)(
+                    self.object.as_ptr(),
+                    hwnd,
+                    3,
+                    buttons.as_ptr(),
+                )
+            })
         }
     }
 
@@ -577,7 +634,12 @@ mod win {
     impl Icons {
         pub(super) fn create(size: u32) -> Result<Self, String> {
             // Fields fill in one by one so Drop frees whatever was made before a failure.
-            let mut icons = Self { previous: null_mut(), play: null_mut(), pause: null_mut(), next: null_mut() };
+            let mut icons = Self {
+                previous: null_mut(),
+                play: null_mut(),
+                pause: null_mut(),
+                next: null_mut(),
+            };
             icons.previous = create_icon(Glyph::Previous, size)?;
             icons.play = create_icon(Glyph::Play, size)?;
             icons.pause = create_icon(Glyph::Pause, size)?;
@@ -631,8 +693,16 @@ mod win {
         let info = bitmap_info(size);
         let mut bits: *mut c_void = null_mut();
         // SAFETY: `info` and `bits` outlive the call; no DC or section is needed.
-        let handle =
-            unsafe { ffi::CreateDIBSection(null_mut(), &info, ffi::DIB_RGB_COLORS, &mut bits, null_mut(), 0) };
+        let handle = unsafe {
+            ffi::CreateDIBSection(
+                null_mut(),
+                &info,
+                ffi::DIB_RGB_COLORS,
+                &mut bits,
+                null_mut(),
+                0,
+            )
+        };
         if handle.is_null() {
             return Err("CreateDIBSection falló".into());
         }
@@ -652,7 +722,15 @@ mod win {
         let zeros = vec![0u8; mask_len(size)];
         // SAFETY: `zeros` has the word-aligned length GDI reads for this size, and
         // GDI copies it during the call.
-        let handle = unsafe { ffi::CreateBitmap(size as i32, size as i32, 1, 1, zeros.as_ptr() as *const c_void) };
+        let handle = unsafe {
+            ffi::CreateBitmap(
+                size as i32,
+                size as i32,
+                1,
+                1,
+                zeros.as_ptr() as *const c_void,
+            )
+        };
         if handle.is_null() {
             return Err("CreateBitmap falló".into());
         }
@@ -662,7 +740,13 @@ mod win {
     pub(super) fn create_icon(glyph: Glyph, size: u32) -> Result<Hicon, String> {
         let color = create_color_bitmap(size, &rgba_to_bgra(&rasterize(glyph, size)))?;
         let mask = create_mask_bitmap(size)?;
-        let info = ffi::IconInfo { f_icon: 1, x_hotspot: 0, y_hotspot: 0, hbm_mask: mask.0, hbm_color: color.0 };
+        let info = ffi::IconInfo {
+            f_icon: 1,
+            x_hotspot: 0,
+            y_hotspot: 0,
+            hbm_mask: mask.0,
+            hbm_color: color.0,
+        };
         // SAFETY: `info` is valid for the call. It copies both bitmaps, which are
         // still ours and get deleted when they go out of scope.
         let icon = unsafe { ffi::CreateIconIndirect(&info) };
@@ -715,11 +799,13 @@ mod win {
 
     impl ThumbBar for ComBar<'_> {
         fn add(&self, playing: bool) -> Result<(), String> {
-            self.list.add_buttons(self.host.hwnd, &thumb_buttons(&self.host.icons, playing))
+            self.list
+                .add_buttons(self.host.hwnd, &thumb_buttons(&self.host.icons, playing))
         }
 
         fn update(&self, playing: bool) -> Result<(), String> {
-            self.list.update_buttons(self.host.hwnd, &thumb_buttons(&self.host.icons, playing))
+            self.list
+                .update_buttons(self.host.hwnd, &thumb_buttons(&self.host.icons, playing))
         }
     }
 
@@ -816,7 +902,14 @@ mod win {
             return Err("RegisterWindowMessageW falló".into());
         }
 
-        let host = Rc::new(Host { hwnd, button_created, icons, list: RefCell::new(None), on_action, log });
+        let host = Rc::new(Host {
+            hwnd,
+            button_created,
+            icons,
+            list: RefCell::new(None),
+            on_action,
+            log,
+        });
         HOST.with(|slot| *slot.borrow_mut() = Some(host.clone()));
         // SAFETY: `hwnd` is live and belongs to this thread; the procedure takes
         // its data from HOST, so there is no reference data to keep alive.
@@ -847,7 +940,9 @@ mod win {
                 return;
             }
             let Some(host) = current_host() else { return };
-            let result = host.bar().and_then(|bar| change_playing(state, playing, &bar));
+            let result = host
+                .bar()
+                .and_then(|bar| change_playing(state, playing, &bar));
             if let Err(e) = result {
                 (host.log)(&format!("no se pudo actualizar el botón central: {e}"));
             }
@@ -872,7 +967,10 @@ mod win {
 
     pub(super) fn install(app: &tauri::AppHandle) {
         let Some(window) = app.get_webview_window("main") else {
-            log_failure(app, "no existe la ventana principal; la app sigue sin botones");
+            log_failure(
+                app,
+                "no existe la ventana principal; la app sigue sin botones",
+            );
             return;
         };
         // `hwnd()` returns a type from Tauri's own `windows` dependency, which this
@@ -880,7 +978,10 @@ mod win {
         let hwnd: Hwnd = match window.hwnd() {
             Ok(handle) => handle.0 as Hwnd,
             Err(e) => {
-                log_failure(app, &format!("no se obtuvo el HWND: {e}; la app sigue sin botones"));
+                log_failure(
+                    app,
+                    &format!("no se obtuvo el HWND: {e}; la app sigue sin botones"),
+                );
                 return;
             }
         };
@@ -924,7 +1025,10 @@ mod tests {
 
     #[test]
     fn button_ids_translate_to_actions() {
-        assert_eq!(action_for_button(BUTTON_PREVIOUS), Some(ThumbAction::Previous));
+        assert_eq!(
+            action_for_button(BUTTON_PREVIOUS),
+            Some(ThumbAction::Previous)
+        );
         assert_eq!(action_for_button(BUTTON_TOGGLE), Some(ThumbAction::Toggle));
         assert_eq!(action_for_button(BUTTON_NEXT), Some(ThumbAction::Next));
         assert_eq!(action_for_button(0), None);
@@ -964,17 +1068,29 @@ mod tests {
     #[test]
     fn center_button_offers_the_opposite_of_the_current_state() {
         let playing = button_specs(true)[1];
-        assert_eq!((playing.id, playing.glyph, playing.tip), (BUTTON_TOGGLE, Glyph::Pause, "Pausar"));
+        assert_eq!(
+            (playing.id, playing.glyph, playing.tip),
+            (BUTTON_TOGGLE, Glyph::Pause, "Pausar")
+        );
         let paused = button_specs(false)[1];
-        assert_eq!((paused.id, paused.glyph, paused.tip), (BUTTON_TOGGLE, Glyph::Play, "Reproducir"));
+        assert_eq!(
+            (paused.id, paused.glyph, paused.tip),
+            (BUTTON_TOGGLE, Glyph::Play, "Reproducir")
+        );
     }
 
     #[test]
     fn side_buttons_do_not_depend_on_the_state() {
         for playing in [false, true] {
             let [left, _, right] = button_specs(playing);
-            assert_eq!((left.id, left.glyph, left.tip), (BUTTON_PREVIOUS, Glyph::Previous, "Anterior"));
-            assert_eq!((right.id, right.glyph, right.tip), (BUTTON_NEXT, Glyph::Next, "Siguiente"));
+            assert_eq!(
+                (left.id, left.glyph, left.tip),
+                (BUTTON_PREVIOUS, Glyph::Previous, "Anterior")
+            );
+            assert_eq!(
+                (right.id, right.glyph, right.tip),
+                (BUTTON_NEXT, Glyph::Next, "Siguiente")
+            );
         }
     }
 
@@ -998,7 +1114,9 @@ mod tests {
             for glyph in [Glyph::Previous, Glyph::Play, Glyph::Pause, Glyph::Next] {
                 let pixels = rasterize(glyph, size);
                 assert_eq!(pixels.len(), (size * size * 4) as usize);
-                assert!(pixels.chunks_exact(4).all(|p| p[0] == 255 && p[1] == 255 && p[2] == 255));
+                assert!(pixels
+                    .chunks_exact(4)
+                    .all(|p| p[0] == 255 && p[1] == 255 && p[2] == 255));
             }
         }
         assert!(rasterize(Glyph::Play, 0).is_empty());
@@ -1008,7 +1126,11 @@ mod tests {
     fn every_glyph_is_opaque_inside_and_clear_at_the_corners() {
         for glyph in [Glyph::Previous, Glyph::Play, Glyph::Pause, Glyph::Next] {
             let pixels = rasterize(glyph, 16);
-            assert_eq!(pixels.chunks_exact(4).map(|p| p[3]).max(), Some(255), "{glyph:?}");
+            assert_eq!(
+                pixels.chunks_exact(4).map(|p| p[3]).max(),
+                Some(255),
+                "{glyph:?}"
+            );
             for (x, y) in [(0, 0), (15, 0), (0, 15), (15, 15)] {
                 assert_eq!(alpha(&pixels, 16, x, y), 0, "{glyph:?} corner {x},{y}");
             }
@@ -1022,7 +1144,10 @@ mod tests {
         assert_eq!(alpha(&p, 16, 2, 8), 0);
         assert_eq!(alpha(&p, 16, 15, 8), 0);
         let column = |x| (0..16).filter(|&y| alpha(&p, 16, x, y) > 0).count();
-        assert!(column(5) > column(11), "wider at the base than near the tip");
+        assert!(
+            column(5) > column(11),
+            "wider at the base than near the tip"
+        );
     }
 
     #[test]
@@ -1082,7 +1207,10 @@ mod tests {
 
     #[test]
     fn bgra_swaps_red_and_blue_only() {
-        assert_eq!(rgba_to_bgra(&[1, 2, 3, 4, 5, 6, 7, 8]), vec![3, 2, 1, 4, 7, 6, 5, 8]);
+        assert_eq!(
+            rgba_to_bgra(&[1, 2, 3, 4, 5, 6, 7, 8]),
+            vec![3, 2, 1, 4, 7, 6, 5, 8]
+        );
     }
 
     #[test]
@@ -1148,7 +1276,10 @@ mod tests {
         let state = fresh();
         let bar = FakeBar::default();
         change_playing(&state, true, &bar).unwrap();
-        assert!(bar.calls.borrow().is_empty(), "no buttons yet, nothing to call");
+        assert!(
+            bar.calls.borrow().is_empty(),
+            "no buttons yet, nothing to call"
+        );
 
         publish_buttons(&state, &bar).unwrap();
         assert_eq!(*bar.calls.borrow(), vec![("add", true), ("update", true)]);
@@ -1162,7 +1293,10 @@ mod tests {
         publish_buttons(&state, &bar).unwrap();
         change_playing(&state, true, &bar).unwrap();
         change_playing(&state, true, &bar).unwrap();
-        assert_eq!(*bar.calls.borrow(), vec![("add", false), ("update", false), ("update", true)]);
+        assert_eq!(
+            *bar.calls.borrow(),
+            vec![("add", false), ("update", false), ("update", true)]
+        );
     }
 
     #[test]
@@ -1205,7 +1339,10 @@ mod tests {
         record_playing(&state, true);
 
         let err = publish_buttons(&state, &bar).unwrap_err();
-        assert!(err.contains("ThumbBarAddButtons") && err.contains("ThumbBarUpdateButtons"), "{err}");
+        assert!(
+            err.contains("ThumbBarAddButtons") && err.contains("ThumbBarUpdateButtons"),
+            "{err}"
+        );
         assert_eq!(state.get().shown, None);
         assert!(state.get().playing, "the wish survives the failure");
 
@@ -1222,10 +1359,22 @@ mod tests {
 
         // Buttons existed, Explorer restarted, and the UI calls during the add:
         // that must only be remembered, then applied once the add is done.
-        let bar = FakeBar { during_add: Some((&state, true)), ..FakeBar::default() };
+        let bar = FakeBar {
+            during_add: Some((&state, true)),
+            ..FakeBar::default()
+        };
         publish_buttons(&state, &bar).unwrap();
-        assert_eq!(*bar.calls.borrow(), vec![("add", false), ("update", false), ("update", true)]);
-        assert_eq!(state.get(), ThumbState { playing: true, shown: Some(true) });
+        assert_eq!(
+            *bar.calls.borrow(),
+            vec![("add", false), ("update", false), ("update", true)]
+        );
+        assert_eq!(
+            state.get(),
+            ThumbState {
+                playing: true,
+                shown: Some(true)
+            }
+        );
     }
 
     #[test]
@@ -1236,7 +1385,11 @@ mod tests {
 
         bar.update_fails.set(true);
         assert!(change_playing(&state, true, &bar).is_err());
-        assert_eq!(state.get().shown, Some(false), "the toolbar still shows the old state");
+        assert_eq!(
+            state.get().shown,
+            Some(false),
+            "the toolbar still shows the old state"
+        );
 
         bar.update_fails.set(false);
         change_playing(&state, true, &bar).unwrap();
@@ -1338,7 +1491,12 @@ mod win_tests {
         static SEEN: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
     }
 
-    unsafe extern "system" fn recording_proc(hwnd: Hwnd, msg: u32, wparam: usize, lparam: isize) -> isize {
+    unsafe extern "system" fn recording_proc(
+        hwnd: Hwnd,
+        msg: u32,
+        wparam: usize,
+        lparam: isize,
+    ) -> isize {
         SEEN.with(|seen| seen.borrow_mut().push(msg));
         // SAFETY: forwards the arguments received.
         unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
@@ -1389,8 +1547,12 @@ mod win_tests {
         let actions: Actions = Rc::default();
         let logs: Logs = Rc::default();
         let (a, l) = (actions.clone(), logs.clone());
-        attach(hwnd, Box::new(move |x| a.borrow_mut().push(x)), Box::new(move |m| l.borrow_mut().push(m.to_string())))
-            .expect("attach");
+        attach(
+            hwnd,
+            Box::new(move |x| a.borrow_mut().push(x)),
+            Box::new(move |m| l.borrow_mut().push(m.to_string())),
+        )
+        .expect("attach");
         (actions, logs)
     }
 
@@ -1445,10 +1607,19 @@ mod win_tests {
         assert_eq!(size_of::<ITaskbarList3Vtbl>(), 21 * slot);
         assert_eq!(offset_of!(ITaskbarList3Vtbl, release), 2 * slot);
         assert_eq!(offset_of!(ITaskbarList3Vtbl, hr_init), 3 * slot);
-        assert_eq!(offset_of!(ITaskbarList3Vtbl, mark_fullscreen_window), 8 * slot);
+        assert_eq!(
+            offset_of!(ITaskbarList3Vtbl, mark_fullscreen_window),
+            8 * slot
+        );
         assert_eq!(offset_of!(ITaskbarList3Vtbl, set_progress_value), 9 * slot);
-        assert_eq!(offset_of!(ITaskbarList3Vtbl, thumb_bar_add_buttons), 15 * slot);
-        assert_eq!(offset_of!(ITaskbarList3Vtbl, thumb_bar_update_buttons), 16 * slot);
+        assert_eq!(
+            offset_of!(ITaskbarList3Vtbl, thumb_bar_add_buttons),
+            15 * slot
+        );
+        assert_eq!(
+            offset_of!(ITaskbarList3Vtbl, thumb_bar_update_buttons),
+            16 * slot
+        );
         assert_eq!(offset_of!(ITaskbarList3Vtbl, set_thumbnail_clip), 20 * slot);
     }
 
@@ -1463,8 +1634,14 @@ mod win_tests {
     #[test]
     fn guids_are_the_ones_in_the_sdk() {
         assert_eq!(size_of::<ffi::Guid>(), 16);
-        assert_eq!(guid_text(ffi::CLSID_TASKBAR_LIST), "56FDF344-FD6D-11D0-958A-006097C9A090");
-        assert_eq!(guid_text(ffi::IID_ITASKBAR_LIST3), "EA1AFB91-9E28-4B86-90E9-9E9F8A5EEFAF");
+        assert_eq!(
+            guid_text(ffi::CLSID_TASKBAR_LIST),
+            "56FDF344-FD6D-11D0-958A-006097C9A090"
+        );
+        assert_eq!(
+            guid_text(ffi::IID_ITASKBAR_LIST3),
+            "EA1AFB91-9E28-4B86-90E9-9E9F8A5EEFAF"
+        );
     }
 
     #[test]
@@ -1510,7 +1687,12 @@ mod win_tests {
         0
     }
 
-    unsafe extern "system" fn fake_add(this: *mut c_void, _: Hwnd, count: u32, buttons: *const ThumbButton) -> i32 {
+    unsafe extern "system" fn fake_add(
+        this: *mut c_void,
+        _: Hwnd,
+        count: u32,
+        buttons: *const ThumbButton,
+    ) -> i32 {
         // SAFETY: the wrapper passes a live array of `count` buttons, and `this` as above.
         unsafe {
             let fake = &mut *(this as *mut FakeCom);
@@ -1519,7 +1701,12 @@ mod win_tests {
         0
     }
 
-    unsafe extern "system" fn fake_update(this: *mut c_void, _: Hwnd, count: u32, buttons: *const ThumbButton) -> i32 {
+    unsafe extern "system" fn fake_update(
+        this: *mut c_void,
+        _: Hwnd,
+        count: u32,
+        buttons: *const ThumbButton,
+    ) -> i32 {
         // SAFETY: as in `fake_add`.
         unsafe {
             let fake = &mut *(this as *mut FakeCom);
@@ -1554,15 +1741,23 @@ mod win_tests {
 
     #[test]
     fn the_wrapper_calls_the_right_slots_and_releases_once() {
-        let mut fake = FakeCom { vtbl: &FAKE_VTBL, released: 0, added: vec![], updated: vec![] };
+        let mut fake = FakeCom {
+            vtbl: &FAKE_VTBL,
+            released: 0,
+            added: vec![],
+            updated: vec![],
+        };
         let icons = Icons::create(16).expect("icons");
         let buttons = thumb_buttons(&icons, true);
         {
             let object = NonNull::new(&mut fake as *mut FakeCom as *mut c_void).unwrap();
             // SAFETY: `fake` outlives the wrapper and starts with a vtable pointer.
             let list = unsafe { TaskbarList::from_raw(object) };
-            list.add_buttons(null_mut(), &buttons).expect("the fake add succeeds");
-            let err = list.update_buttons(null_mut(), &buttons).expect_err("the fake update fails");
+            list.add_buttons(null_mut(), &buttons)
+                .expect("the fake add succeeds");
+            let err = list
+                .update_buttons(null_mut(), &buttons)
+                .expect_err("the fake update fails");
             assert!(err.contains("0x80070057"), "{err}");
         }
         assert_eq!(fake.added, vec![(3, BUTTON_TOGGLE)]);
@@ -1586,7 +1781,10 @@ mod win_tests {
             assert_eq!(button.dw_mask, 0xE, "icon, tooltip and flags are valid");
             assert_eq!(button.dw_flags, ffi::THBF_ENABLED);
         }
-        assert_eq!(playing.map(|b| b.i_id), [BUTTON_PREVIOUS, BUTTON_TOGGLE, BUTTON_NEXT]);
+        assert_eq!(
+            playing.map(|b| b.i_id),
+            [BUTTON_PREVIOUS, BUTTON_TOGGLE, BUTTON_NEXT]
+        );
     }
 
     // ------------------------------------------------ the real system
@@ -1594,7 +1792,8 @@ mod win_tests {
     #[test]
     fn the_real_taskbar_list_is_created_and_survives_the_calls() {
         init_com();
-        let list = TaskbarList::create().expect("the GUIDs resolve to a real ITaskbarList3 and HrInit works");
+        let list = TaskbarList::create()
+            .expect("the GUIDs resolve to a real ITaskbarList3 and HrInit works");
         let hwnd = message_window();
         let icons = Icons::create(16).expect("icons");
         let buttons = thumb_buttons(&icons, false);
@@ -1617,9 +1816,20 @@ mod win_tests {
     fn a_click_reaches_the_sink_and_the_original_procedure() {
         let hwnd = message_window();
         let (actions, _) = attached(hwnd);
-        send(hwnd, ffi::WM_COMMAND, ((THBN_CLICKED as usize) << 16) | BUTTON_TOGGLE as usize);
-        send(hwnd, ffi::WM_COMMAND, ((THBN_CLICKED as usize) << 16) | BUTTON_NEXT as usize);
-        assert_eq!(*actions.borrow(), vec![ThumbAction::Toggle, ThumbAction::Next]);
+        send(
+            hwnd,
+            ffi::WM_COMMAND,
+            ((THBN_CLICKED as usize) << 16) | BUTTON_TOGGLE as usize,
+        );
+        send(
+            hwnd,
+            ffi::WM_COMMAND,
+            ((THBN_CLICKED as usize) << 16) | BUTTON_NEXT as usize,
+        );
+        assert_eq!(
+            *actions.borrow(),
+            vec![ThumbAction::Toggle, ThumbAction::Next]
+        );
         assert_eq!(seen(ffi::WM_COMMAND), 2);
         destroy(hwnd);
     }
@@ -1640,18 +1850,30 @@ mod win_tests {
     fn the_button_created_message_publishes_with_the_remembered_state() {
         let hwnd = message_window();
         let (_, logs) = attached(hwnd);
-        assert!(logs.borrow().is_empty(), "hidden window: no attempt until the message arrives");
+        assert!(
+            logs.borrow().is_empty(),
+            "hidden window: no attempt until the message arrives"
+        );
         assert_eq!(state_for_tests().shown, None);
 
         let created = button_created_message();
         apply_playing(true);
-        assert_eq!(state_for_tests().shown, None, "still no buttons, only remembered");
+        assert_eq!(
+            state_for_tests().shown,
+            None,
+            "still no buttons, only remembered"
+        );
         send(hwnd, created, 0);
 
         // Either the buttons went out with the remembered state, or it was logged.
         let state = state_for_tests();
         assert!(state.playing);
-        assert_ne!(state.shown == Some(true), logs.borrow().len() == 1, "{state:?} {:?}", logs.borrow());
+        assert_ne!(
+            state.shown == Some(true),
+            logs.borrow().len() == 1,
+            "{state:?} {:?}",
+            logs.borrow()
+        );
         assert_eq!(seen(created), 1, "the message still reaches the window");
         destroy(hwnd);
     }
@@ -1668,7 +1890,13 @@ mod win_tests {
         assert_eq!(seen(ffi::WM_NCDESTROY), 1);
         // Calls after the window is gone are remembered, not fatal.
         apply_playing(false);
-        assert_eq!(state_for_tests(), ThumbState { playing: false, shown: None });
+        assert_eq!(
+            state_for_tests(),
+            ThumbState {
+                playing: false,
+                shown: None
+            }
+        );
     }
 
     #[test]
@@ -1676,7 +1904,13 @@ mod win_tests {
         apply_playing(true);
         let hwnd = message_window();
         let _ = attached(hwnd);
-        assert_eq!(state_for_tests(), ThumbState { playing: true, shown: None });
+        assert_eq!(
+            state_for_tests(),
+            ThumbState {
+                playing: true,
+                shown: None
+            }
+        );
         destroy(hwnd);
     }
 
@@ -1703,8 +1937,11 @@ mod win_tests {
             assert_eq!(info.f_icon, 1, "an icon, not a cursor");
 
             let mut bitmap = Bitmap::default();
-            let written =
-                GetObjectW(info.hbm_color, size_of::<Bitmap>() as i32, &mut bitmap as *mut Bitmap as *mut c_void);
+            let written = GetObjectW(
+                info.hbm_color,
+                size_of::<Bitmap>() as i32,
+                &mut bitmap as *mut Bitmap as *mut c_void,
+            );
             assert!(written > 0);
             assert_eq!((bitmap.width, bitmap.height), (size as i32, size as i32));
             assert_eq!(bitmap.bits_pixel, 32);
@@ -1732,7 +1969,10 @@ mod win_tests {
     #[test]
     fn the_real_icon_has_the_rasterized_size_and_pixels() {
         let icon = create_icon(Glyph::Pause, 24).expect("icon");
-        assert_eq!(icon_pixels(icon, 24), rgba_to_bgra(&rasterize(Glyph::Pause, 24)));
+        assert_eq!(
+            icon_pixels(icon, 24),
+            rgba_to_bgra(&rasterize(Glyph::Pause, 24))
+        );
         // SAFETY: `icon` is live and nothing uses it afterwards.
         assert_ne!(unsafe { DestroyIcon(icon) }, 0, "DestroyIcon");
     }
@@ -1741,7 +1981,11 @@ mod win_tests {
     fn each_glyph_gets_its_own_icon() {
         let icons = Icons::create(16).expect("icons");
         for glyph in [Glyph::Previous, Glyph::Play, Glyph::Pause, Glyph::Next] {
-            assert_eq!(icon_pixels(icons.get(glyph), 16), rgba_to_bgra(&rasterize(glyph, 16)), "{glyph:?}");
+            assert_eq!(
+                icon_pixels(icons.get(glyph), 16),
+                rgba_to_bgra(&rasterize(glyph, 16)),
+                "{glyph:?}"
+            );
         }
     }
 

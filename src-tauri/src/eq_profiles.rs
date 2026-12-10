@@ -80,7 +80,11 @@ impl EqProfiles {
             })
             .collect();
         let global = self.global.map(|g| g.normalized("Global"));
-        EqProfiles { by_album, presets, global }
+        EqProfiles {
+            by_album,
+            presets,
+            global,
+        }
     }
 }
 
@@ -128,7 +132,10 @@ pub fn export_apo(path: &Path, text: &str) -> Result<(), String> {
 
 /// Reads a `.txt` APO / Peace file (bounded) for the importer.
 pub fn read_import(path: &Path) -> Result<String, String> {
-    let ext = path.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase());
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase());
     if ext.as_deref() != Some("txt") {
         return Err("Solo se importan archivos .txt de Equalizer APO o Peace.".into());
     }
@@ -152,13 +159,23 @@ mod tests {
     }
 
     fn profile(v: f64) -> EqProfile {
-        EqProfile { name: "p".into(), preamp: v, bands: vec![v; BAND_COUNT], source: None }
+        EqProfile {
+            name: "p".into(),
+            preamp: v,
+            bands: vec![v; BAND_COUNT],
+            source: None,
+        }
     }
 
     #[test]
     fn normalized_clamps_pads_and_names() {
-        let p = EqProfile { name: "  ".into(), preamp: 40.0, bands: vec![f64::NAN, -30.0, 3.14321], source: Some("weird".into()) }
-            .normalized("Fallback");
+        let p = EqProfile {
+            name: "  ".into(),
+            preamp: 40.0,
+            bands: vec![f64::NAN, -30.0, 3.14321],
+            source: Some("weird".into()),
+        }
+        .normalized("Fallback");
         assert_eq!(p.name, "Fallback");
         assert_eq!(p.preamp, MAX_DB);
         assert_eq!(p.bands.len(), BAND_COUNT);
@@ -209,7 +226,10 @@ mod tests {
         assert_eq!(a.preamp, MAX_DB);
         assert_eq!(a.bands.len(), BAND_COUNT);
         assert_eq!(a.name, "Álbum");
-        assert_eq!(loaded.presets["Rock"].name, "Rock", "preset name follows its key");
+        assert_eq!(
+            loaded.presets["Rock"].name, "Rock",
+            "preset name follows its key"
+        );
         let _ = std::fs::remove_dir_all(&d);
     }
 
