@@ -203,3 +203,23 @@ cannot be covered by automated tests because they need a human to answer the dia
 | 7 | Library, open the folder of an album | The folder opens in Explorer |
 | 8 | Skins, "Ver en el museo" | The default browser opens skins.webamp.org |
 | 9 | Open the Milkdrop window and let it cycle for a minute | Visuals draw; `frontend.log` has no CSP violation lines |
+
+## 12. Security hardening of the engine (2026-12-10)
+
+Offline checks live in `pnpm engine:selftest`. These steps cover what needs the real
+network or a real drive. Run the optional network check with
+`$env:RAYAO_SELFTEST_NET='1'; engine\bin\Release\RayaoEngine.exe selftest`: its
+`F-01 (red)` line must pass (the AccurateRip pass over a synthetic album, over https).
+
+| Step | What to do | Passed if |
+|---|---|---|
+| AccurateRip over https | Start a capture (Wireshark, or the proxy of your choice) and run `lookup` on a disc | No plain-HTTP request to `www.accuraterip.com`; port 443 traffic appears; `drive.offsetKnown` and `accurateRip.found` are as before |
+| CTDB stays http | Same capture, `db.cuetools.net` | Requests still go over port 80 (CTDB has no TLS): this is why `verification` never calls a CTDB-only result verified |
+| Verify, disc known to both databases | `verify --cue <rip>` of a disc with AccurateRip and CTDB entries | `done.verification == "accuraterip"` and `accurate: true` |
+| Verify, disc only in CTDB | `verify --cue <rip>` of a disc AccurateRip does not know (`accurateRip.found: false`, `ctdb.found: true` in `lookup`) | `verification == "ctdb-only"` and `accurate: false` |
+| Repair, AccurateRip knows the disc | On a damaged disc (section 8) with a recoverable CTDB entry, let the automatic repair run | `repair-start`, then the status "Comprobando el resultado con AccurateRip...", then `done.repaired: true`, `done.verification == "repaired-accuraterip"`, `accurate: true`, `failedSectors` still the original count; the `.log` ends with the matching RAYAO line |
+| Repair, AccurateRip does not know the disc | Same, with a disc AccurateRip lacks | `verification == "repaired-ctdb-only"`, `accurate: false` |
+| Unread sectors, no repair | Section 8 with `autoRepair: false` | `verification == "failed-sectors"`, `accurate: false`, and the `.log` ends with the "NO está completa" warning naming the tracks |
+| Cover | `lookup` and `rip` on a disc with MusicBrainz metadata | `coverThumb` present; the rip embeds the cover. With a forged `coverUrl` (edit the request JSON to `https://evil.example/x.jpg` or `file:///C:/Windows/win.ini`) the rip finishes and the status says "Sin carátula: ..." |
+| Cue confinement | Edit a copy of a rip's `.cue`, set a `FILE` line to an absolute path of a scratch file, run `verify --cue ... --retag` and `repair --cue ...` | Both fail with "El cue nombra un archivo que Rayao no sigue"; the scratch file is untouched and no `_rayao_reparando` folder appears |
+| Freedb | Rip and verify a disc | Works; `engine\bin\Release` has no `Freedb.dll` |

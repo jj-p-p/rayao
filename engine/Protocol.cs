@@ -260,6 +260,8 @@ namespace Rayao.Engine
         public string status;
         /// <summary>Human-readable reason when nothing was repaired.</summary>
         public string repairStatus;
+        /// <summary>See Verdict.cs: "repaired-accuraterip", "repaired-ctdb-only", "repaired-unconfirmed" or "not-repaired".</summary>
+        public string verification;
         public string cuePath;
         /// <summary>Always false after an attempt: the parity either fixed it or it cannot.</summary>
         public bool canRepair = false;
@@ -317,6 +319,8 @@ namespace Rayao.Engine
         public bool canRepair;
         public bool repaired;
         public string repairStatus;
+        /// <summary>See Verdict.cs: which source, if any, confirms this copy.</summary>
+        public string verification;
         public double elapsedSeconds;
         /// <summary>Files whose tags could not be written (still locked after the retries). Audio is intact.</summary>
         public List<string> untaggedFiles = new List<string>();

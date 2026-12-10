@@ -66,6 +66,32 @@ mirrored in `src/engine.ts`.
 Shared structures: `DriveDto`, `TocDto`, `TrackDto`, `ReleaseDto`, `DbStatusDto`,
 `DbEntryDto`, `TrackResultDto`, `RipDone`, `RipRequest`.
 
+### Verification state (`verification`)
+
+`done` (rip, verify, and a rip's automatic repair) and `repair-done` carry a `verification`
+string. It says which source vouches for the copy, because the two databases are not equally
+trustworthy: AccurateRip is fetched over https (authenticated); CUETools DB (CTDB) only
+answers over plain http, so anyone on the network path can forge its answers and its repair
+parity. The UI must not show "verified" or "accurate" for anything that rests on CTDB alone.
+`accurate` stays in the protocol and is now true only for the two `*accuraterip` values.
+
+| `verification` | Meaning | Show as |
+|---|---|---|
+| `accuraterip` | AccurateRip has the disc and every track matches. | Verified. |
+| `ctdb-only` | Only CTDB matches (AccurateRip has no entry, or does not match). Unauthenticated. | Matches CTDB only: not independently confirmed. |
+| `unverified` | No database confirms the copy. | Not verified. |
+| `failed-sectors` | The drive could not read `failedSectors` sectors and nothing repaired them. Never accurate, whatever the databases say. The `.log` carries the same warning. | Incomplete. |
+| `repaired-accuraterip` | Repaired from CTDB parity; the repaired files, read back from disk, match AccurateRip. | Repaired and verified. |
+| `repaired-ctdb-only` | Repaired from CTDB parity; AccurateRip has no entry for the disc, so only CTDB vouches for it. | Repaired, confirmed only by CTDB (unauthenticated). |
+| `repaired-unconfirmed` | Repaired, but AccurateRip knows the disc and the result does not match it (or it could not be asked). | Repaired, not confirmed: do not trust it. |
+| `not-repaired` | `repair` ran and changed nothing (`repair-done` only). | Nothing repaired. |
+
+After an automatic repair, `done.failedSectors` keeps the count from the original read,
+`done.repaired` is true, and `done.verification` is the repair's value. `done.accurate` is
+true only for `repaired-accuraterip`. `ctdbAccurate` is unchanged and informational. A
+consumer that does not know the field keeps working: `accurate` is the conservative reading
+of it.
+
 ### Control through stdin
 
 The shell writes `stop` or `pause` (toggles) to the engine's stdin, which calls
@@ -82,8 +108,10 @@ The shell writes `stop` or `pause` (toggles) to the engine's stdin, which calls
 4. **Databases.** `UseCUEToolsDB` and `UseAccurateRip` query CTDB and AccurateRip with the
    TOC. `databases` event.
 5. **Metadata and cover art.** The metadata edited in the UI (`ReleaseDto`) is copied to
-   the `CUESheet`. If there is a `coverUrl` and the user allows it, it is downloaded via
-   CTDB and embedded as the cover.
+   the `CUESheet`. If there is a `coverUrl` and the user allows it, the engine downloads it
+   itself (`CoverFetch`): https only, Cover Art Archive and archive.org hosts, every
+   redirect hop validated, at most 12 MiB, JPEG/PNG/WebP signature required. Anything else
+   is refused and the rip goes on without a cover.
 6. **Paths.** The template `outDir\<folderTemplate>.cue` is assembled and CUETools resolves
    `%artist%`, `%album%`, `%year%`, etc. `trackTemplate` names each track. `output` event.
 7. **Test & Copy** (optional). `TestBeforeCopy` reads the whole disc one more time and
@@ -111,8 +139,9 @@ The shell writes `stop` or `pause` (toggles) to the engine's stdin, which calls
 3. Rayao answers the selection event with the **highest-confidence** entry that has errors
    relative to our rip and is recoverable (`hasErrors && canRecover`). If there is none,
    nothing is written and the status is reported.
-4. CUESheet rewrites the audio applying the parity, and verifies the repaired result again
-   with AccurateRip.
+4. CUESheet rewrites the audio applying the parity. The engine then reads the repaired files
+   back from the staging folder and runs its own AccurateRip-only pass (`CheckAccurateRip`),
+   before the swap. That result, not CTDB, decides `verification` (see above).
 5. Non-destructive file swap: only the files that the `.cue` names are moved, plus the
    `.cue` itself and its `.accurip`/`.m3u` siblings (the physical rip's `.log` and
    `folder.jpg` stay). The originals go to a new backup folder, `original (con errores)` or

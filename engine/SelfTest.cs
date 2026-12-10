@@ -65,6 +65,14 @@ namespace Rayao.Engine
                         && req.meta.tracks[0].title == "t";
                 });
 
+            Check("La solicitud de rip ignora '$type': el JSON no elige que tipo se instancia",
+                () =>
+                {
+                    var req = Program.ParseRipRequest("{\"$type\":\"System.Diagnostics.ProcessStartInfo, System\",\"drive\":\"I\",\"meta\":{\"$type\":\"System.IO.FileInfo, mscorlib\",\"artist\":\"A\",\"tracks\":[]}}");
+                    return req.GetType() == typeof(RipRequest) && req.drive == "I" && req.meta.GetType() == typeof(ReleaseDto) && req.meta.artist == "A"
+                        && JsonConvert.DefaultSettings == null;
+                });
+
             Check("Los DTO se serializan con el discriminador ev",
                 () =>
                 {
@@ -225,11 +233,615 @@ namespace Rayao.Engine
                 () => Commands.ExtractPath("El proceso no puede obtener acceso al archivo 'C:\\x\\09. Pista.flac' porque está en uso.") == "C:\\x\\09. Pista.flac"
                     && Commands.ExtractPath("sin comillas") == "sin comillas");
 
+            RunCueFileChecks();
+            RunCoverFetchChecks();
+            RunNetworkChecks();
+            RunVerdictChecks();
             RunSplitChecks();
+            RunFinalChecks();
 
             Console.Error.WriteLine("selftest: {0} ok, {1} fallidas", _passed, _failed);
             Out.Emit(new { ev = "result", passed = _passed, failed = _failed });
             return _failed == 0 ? 0 : 1;
+        }
+
+        // ------------------------------------------------- cue FILE confinement (F-05)
+
+        private static string CueWith(string dir, string cueName, params string[] fileNames)
+        {
+            string cue = Path.Combine(dir, cueName);
+            string text = "";
+            for (int i = 0; i < fileNames.Length; i++)
+                text += "FILE \"" + fileNames[i] + "\" WAVE\r\n  TRACK 0" + (i + 1) + " AUDIO\r\n    INDEX 01 00:00:00\r\n";
+            File.WriteAllText(cue, text);
+            return cue;
+        }
+
+        /// <summary>root\album (the cue's folder, with a.flac) and root\outside, plus root\x.flac above the album.</summary>
+        private static bool WithHostileLayout(Func<string, string, string, bool> body)
+        {
+            return WithTempDir(root =>
+            {
+                string album = Path.Combine(root, "album"), outside = Path.Combine(root, "outside");
+                Directory.CreateDirectory(album);
+                Directory.CreateDirectory(outside);
+                File.WriteAllText(Path.Combine(root, "x.flac"), "ajeno");
+                File.WriteAllText(Path.Combine(outside, "win.ini"), "ajeno");
+                File.WriteAllText(Path.Combine(outside, "y.flac"), "ajeno");
+                File.WriteAllText(Path.Combine(album, "a.flac"), "propio");
+                return body(root, album, outside);
+            });
+        }
+
+        private static string[] HostileCueNames(string outside)
+        {
+            return new[]
+            {
+                Path.Combine(outside, "win.ini"),   // absolute
+                @"..\x.flac", "../x.flac",          // up and out
+                "a.flac:ads", "a.flac::$DATA",      // alternate data stream
+                @"\\127.0.0.1\c$\x.flac",           // UNC
+                @"\x.flac", "C:x.flac",             // rooted without a drive, drive-relative
+                @"sub\..\..\x.flac",                // out through a subfolder
+            };
+        }
+
+        private static void RunCueFileChecks()
+        {
+            Check("F-05: CueAudioFiles rechaza FILE absolutos, con '..', flujos ':' y UNC (el archivo ajeno existe)",
+                () => WithHostileLayout((root, album, outside) =>
+                {
+                    foreach (var name in HostileCueNames(outside))
+                    {
+                        string cue = CueWith(album, "Album.cue", name);
+                        try { Commands.CueAudioFiles(cue); return Fail("aceptó " + name); }
+                        catch (UnsafeCueFileException) { }
+                    }
+                    return true;
+                }));
+
+            Check("F-05: AlbumFiles con un FILE hostil se niega y no mueve ni crea nada",
+                () => WithHostileLayout((root, album, outside) =>
+                {
+                    string cue = CueWith(album, "Album.cue", "a.flac", Path.Combine(outside, "y.flac"));
+                    var before = Snapshot(root);
+                    try { Commands.AlbumFiles(cue); return Fail("no se negó"); }
+                    catch (UnsafeCueFileException) { }
+                    return Snapshot(root).SequenceEqual(before);
+                }));
+
+            Check("F-05: un FILE normal, en subcarpeta o con el WAV ya convertido a FLAC, resuelve dentro de la carpeta",
+                () => WithHostileLayout((root, album, outside) =>
+                {
+                    Directory.CreateDirectory(Path.Combine(album, "CD2"));
+                    File.WriteAllText(Path.Combine(album, "CD2", "b.flac"), "x");
+                    File.WriteAllText(Path.Combine(album, "c.flac"), "x");
+                    string cue = CueWith(album, "Album.cue", "a.flac", @"CD2\b.flac", "c.wav");
+                    var files = Commands.CueAudioFiles(cue);
+                    return files.Count == 3
+                        && files[0] == Path.Combine(album, "a.flac")
+                        && files[1] == Path.Combine(album, "CD2", "b.flac")
+                        && files[2] == Path.Combine(album, "c.flac");
+                }));
+
+            Check("F-05: una junction dentro de la carpeta que apunta afuera no se sigue",
+                () => WithHostileLayout((root, album, outside) =>
+                {
+                    string link = Path.Combine(album, "link");
+                    if (!MakeJunction(link, outside)) return Fail("no se pudo crear la junction");
+                    string cue = CueWith(album, "Album.cue", @"link\y.flac");
+                    try { Commands.CueAudioFiles(cue); return Fail("siguió la junction"); }
+                    catch (UnsafeCueFileException) { }
+                    // The link itself is not the problem: where it leads is.
+                    return File.ReadAllText(Path.Combine(outside, "y.flac")) == "ajeno";
+                }));
+
+            Check("F-05: SwapInPlace no mueve un archivo de fuera de la carpeta aunque la lista lo incluya",
+                () => WithHostileLayout((root, album, outside) =>
+                {
+                    string staging = Path.Combine(album, "_rayao_reparando");
+                    Directory.CreateDirectory(staging);
+                    File.WriteAllText(Path.Combine(staging, "a.flac"), "nuevo");
+                    var before = Snapshot(root);
+                    var list = new List<string> { Path.Combine(album, "a.flac"), Path.Combine(outside, "y.flac") };
+                    try { Commands.SwapInPlace(album, staging, list); return Fail("movió"); }
+                    catch (UnsafeCueFileException) { }
+                    return Snapshot(root).SequenceEqual(before);
+                }));
+
+            Check("F-05: una línea FILE que el motor no sabe leer se rechaza en vez de ignorarse",
+                () => WithHostileLayout((root, album, outside) =>
+                {
+                    string cue = Path.Combine(album, "Album.cue");
+                    File.WriteAllText(cue, "FILE \"a.flac\"\r\n  TRACK 01 AUDIO\r\n");
+                    try { Commands.CueAudioFiles(cue); return Fail("CueAudioFiles aceptó la línea"); }
+                    catch (UnsafeCueFileException) { }
+                    try { Commands.ReadCueLayout(cue); return Fail("ReadCueLayout aceptó la línea"); }
+                    catch (UnsafeCueFileException) { }
+                    return true;
+                }));
+
+            Check("F-05: repair con un cue hostil se niega antes de abrir nada y deja las dos carpetas intactas",
+                () => WithHostileLayout((root, album, outside) =>
+                {
+                    string cue = CueWith(album, "Album.cue", "a.flac", Path.Combine(outside, "y.flac"));
+                    var before = Snapshot(root);
+                    try { Commands.Repair(cue, null, emitDone: false); return Fail("repair no se negó"); }
+                    catch (UnsafeCueFileException) { }
+                    return Snapshot(root).SequenceEqual(before);
+                }));
+
+            Check("F-05: verify --retag con un cue hostil se niega y no escribe etiquetas en el archivo ajeno",
+                () => WithHostileLayout((root, album, outside) =>
+                {
+                    string cue = CueWith(album, "Album.cue", Path.Combine(outside, "y.flac"));
+                    var before = Snapshot(root);
+                    try { Commands.Verify(cue, retag: true); return Fail("verify no se negó"); }
+                    catch (UnsafeCueFileException) { }
+                    return Snapshot(root).SequenceEqual(before);
+                }));
+
+            Check("F-05: split con un cue que nombra una imagen absoluta se niega sin tocar nada",
+                () => WithHostileLayout((root, album, outside) =>
+                {
+                    string cue = Path.Combine(album, "Album.cue");
+                    File.WriteAllText(cue, "FILE \"" + Path.Combine(outside, "y.flac") + "\" WAVE\r\n  TRACK 01 AUDIO\r\n    INDEX 01 00:00:00\r\n  TRACK 02 AUDIO\r\n    INDEX 01 00:02:00\r\n");
+                    var before = Snapshot(root);
+                    try { Commands.Split(cue, null, true, null); return Fail("split no se negó"); }
+                    catch (UnsafeCueFileException) { }
+                    return Snapshot(root).SequenceEqual(before);
+                }));
+        }
+
+        // --------------------------------------- verdict: sources and failed sectors (F-01b, F-18)
+
+        private static void RunVerdictChecks()
+        {
+            Check("F-18/F-01: Verdict.Compute cubre la tabla completa de fuentes, sectores fallidos y reparacion",
+                () =>
+                {
+                    var rows = new object[][]
+                    {
+                        // failed, ar, ctdbMatch, repaired, expected
+                        new object[] { 3, ArState.Match, false, false, "failed-sectors" },
+                        new object[] { 3, ArState.Match, true, false, "failed-sectors" },
+                        new object[] { 1, ArState.NoEntry, true, false, "failed-sectors" },
+                        new object[] { 0, ArState.Match, false, false, "accuraterip" },
+                        new object[] { 0, ArState.Match, true, false, "accuraterip" },
+                        new object[] { 0, ArState.NoEntry, true, false, "ctdb-only" },
+                        new object[] { 0, ArState.Mismatch, true, false, "ctdb-only" },
+                        new object[] { 0, ArState.Unreachable, true, false, "ctdb-only" },
+                        new object[] { 0, ArState.NoEntry, false, false, "unverified" },
+                        new object[] { 0, ArState.Mismatch, false, false, "unverified" },
+                        new object[] { 5, ArState.Match, true, true, "repaired-accuraterip" },
+                        new object[] { 5, ArState.NoEntry, true, true, "repaired-ctdb-only" },
+                        new object[] { 5, ArState.Mismatch, true, true, "repaired-unconfirmed" },
+                        new object[] { 5, ArState.Unreachable, true, true, "repaired-unconfirmed" },
+                    };
+                    foreach (var r in rows)
+                    {
+                        string got = Verdict.Compute((int)r[0], (ArState)r[1], (bool)r[2], (bool)r[3]);
+                        if (got != (string)r[4]) return Fail(string.Join(",", r) + " -> " + got);
+                    }
+                    return true;
+                });
+
+            Check("F-18/F-01: solo AccurateRip hace 'accurate'; CTDB solo, sectores fallidos y no verificado nunca",
+                () => Verdict.IsAccurate("accuraterip") && Verdict.IsAccurate("repaired-accuraterip")
+                    && !Verdict.IsAccurate("ctdb-only") && !Verdict.IsAccurate("repaired-ctdb-only")
+                    && !Verdict.IsAccurate("repaired-unconfirmed") && !Verdict.IsAccurate("failed-sectors")
+                    && !Verdict.IsAccurate("unverified") && !Verdict.IsAccurate("not-repaired") && !Verdict.IsAccurate(null));
+
+            Check("F-01: ArStateFrom distingue coincidencia, discrepancia, sin entrada y base inalcanzable",
+                () => Verdict.ArStateFrom(null, true) == ArState.Match
+                    && Verdict.ArStateFrom(null, false) == ArState.Mismatch
+                    && Verdict.ArStateFrom("disk not present in database", false) == ArState.NoEntry
+                    && Verdict.ArStateFrom("database access error: The remote name could not be resolved", false) == ArState.Unreachable);
+
+            Check("F-18: un rip con sectores fallidos nunca sale accurate aunque AccurateRip diga que coincide",
+                () =>
+                {
+                    var done = new RipDone { failedSectors = 3 };
+                    Verdict.ApplyRip(done, ArState.Match, ctdbMatch: true);
+                    return !done.accurate && done.verification == "failed-sectors";
+                });
+
+            Check("F-01: ApplyRip marca 'accurate' solo con AccurateRip y deja ctdb-only distinguible",
+                () =>
+                {
+                    var ar = new RipDone(); Verdict.ApplyRip(ar, ArState.Match, false);
+                    var ctdb = new RipDone(); Verdict.ApplyRip(ctdb, ArState.NoEntry, true);
+                    var none = new RipDone(); Verdict.ApplyRip(none, ArState.NoEntry, false);
+                    return ar.accurate && ar.verification == "accuraterip"
+                        && !ctdb.accurate && ctdb.verification == "ctdb-only"
+                        && !none.accurate && none.verification == "unverified";
+                });
+
+            Check("F-18/F-01: tras reparar, accurate depende de la re-verificacion con AccurateRip, no de CTDB",
+                () =>
+                {
+                    var confirmed = new RipDone { failedSectors = 4 }; Verdict.ApplyRip(confirmed, ArState.NoEntry, false);
+                    Verdict.ApplyRepair(confirmed, "repaired-accuraterip");
+                    var ctdbOnly = new RipDone { failedSectors = 4 }; Verdict.ApplyRip(ctdbOnly, ArState.NoEntry, false);
+                    Verdict.ApplyRepair(ctdbOnly, "repaired-ctdb-only");
+                    var failedRepair = new RipDone { failedSectors = 4 }; Verdict.ApplyRip(failedRepair, ArState.NoEntry, false);
+                    Verdict.ApplyRepair(failedRepair, null);
+                    return confirmed.accurate && confirmed.verification == "repaired-accuraterip" && confirmed.failedSectors == 4
+                        && !ctdbOnly.accurate && ctdbOnly.verification == "repaired-ctdb-only"
+                        && !failedRepair.accurate && failedRepair.verification == "failed-sectors";
+                });
+
+            Check("F-01/F-18: el protocolo lleva 'verification' en done y en repair-done",
+                () =>
+                {
+                    var done = JsonConvert.DeserializeObject<Dictionary<string, object>>(JsonConvert.SerializeObject(new RipDone { verification = "ctdb-only" }));
+                    var rep = JsonConvert.DeserializeObject<Dictionary<string, object>>(JsonConvert.SerializeObject(new RepairDone { verification = "repaired-ctdb-only" }));
+                    return (string)done["verification"] == "ctdb-only" && (string)rep["verification"] == "repaired-ctdb-only"
+                        && (string)done["ev"] == "done" && (string)rep["ev"] == "repair-done";
+                });
+
+            Check("F-18: AppendLogNote deja el log original y agrega la nota en UTF-8 con BOM",
+                () => WithTempDir(dir =>
+                {
+                    string log = Path.Combine(dir, "Album.log");
+                    File.WriteAllText(log, "Registro original con ñ y acentos: lectura\r\n", new System.Text.UTF8Encoding(true));
+                    string original = Session.ReadTextSafe(log);
+                    string note = Verdict.LogNote("failed-sectors", 7, new[] { 2 });
+                    string returned = Commands.AppendLogNote(log, original, note);
+                    byte[] raw = File.ReadAllBytes(log);
+                    string onDisk = Session.ReadTextSafe(log);
+                    return raw[0] == 0xEF && raw[1] == 0xBB && raw[2] == 0xBF
+                        && onDisk == returned && onDisk.StartsWith("Registro original con ñ y acentos") && onDisk.Contains("NO está completa");
+                }));
+
+            if (Environment.GetEnvironmentVariable("RAYAO_SELFTEST_NET") == "1")
+                Check("F-01 (red): CheckAccurateRip lee los archivos del disco y consulta AccurateRip por https",
+                    () => WithAlbum((cue, dir, pcm) =>
+                    {
+                        var check = Commands.CheckAccurateRip(cue);
+                        return check.tracks.Count == 3 && (check.state == ArState.NoEntry || check.state == ArState.Mismatch)
+                            ? true : Fail("estado " + check.state + ", pistas " + check.tracks.Count);
+                    }));
+
+            Check("F-18: la nota del log nombra los sectores y las pistas, y distingue CTDB solo de AccurateRip",
+                () =>
+                {
+                    string failed = Verdict.LogNote("failed-sectors", 7, new[] { 2, 5 });
+                    string ctdb = Verdict.LogNote("ctdb-only", 0, new int[0]);
+                    string ar = Verdict.LogNote("accuraterip", 0, new int[0]);
+                    return failed.Contains("7") && failed.Contains("2, 5") && failed.Contains("NO está completa")
+                        && ctdb.Contains("sin autenticar") && !ctdb.Contains("NO está completa")
+                        && ar.Contains("AccurateRip") && !ar.Contains("sin autenticar");
+                });
+        }
+
+        // ---------------------------------------------- transport security (F-01a)
+
+        /// <summary>Runs after every other check, so "was it ever loaded" covers all of them.</summary>
+        private static void RunFinalChecks()
+        {
+            Check("F-16: Freedb.dll (gnudb por http) no se distribuye y ningun camino del motor lo carga",
+                () =>
+                {
+                    string dir = AppDomain.CurrentDomain.BaseDirectory;
+                    if (Directory.GetFiles(dir, "Freedb*.dll", SearchOption.AllDirectories).Length > 0) return Fail("Freedb.dll sigue en " + dir);
+                    // Open, encode, split, the AccurateRip pass and the rest ran without it.
+                    return !AppDomain.CurrentDomain.GetAssemblies().Any(a => a.GetName().Name == "Freedb");
+                });
+        }
+
+        private static void RunNetworkChecks()
+        {
+
+            NetSecurity.Initialize();
+
+            Check("F-01: las URL de AccurateRip que usa el DLL salen por https (WebRequest.Create)",
+                () =>
+                {
+                    var map = new Dictionary<string, string>
+                    {
+                        { "http://www.accuraterip.com/accuraterip/DriveOffsets.bin", "https://www.accuraterip.com/accuraterip/DriveOffsets.bin" },
+                        { "http://www.accuraterip.com/accuraterip/a/f/9/dBAR-013-0001afb7-000bd8ba-0e0ba601.bin", "https://www.accuraterip.com/accuraterip/a/f/9/dBAR-013-0001afb7-000bd8ba-0e0ba601.bin" },
+                    };
+                    foreach (var kv in map)
+                    {
+                        var req = System.Net.WebRequest.Create(kv.Key);
+                        if (!(req is System.Net.HttpWebRequest) || req.RequestUri.AbsoluteUri != kv.Value) return Fail(kv.Key + " -> " + req.RequestUri);
+                    }
+                    return true;
+                });
+
+            Check("F-01: la reescritura no toca otros hosts, ni hosts que solo empiezan igual",
+                () =>
+                {
+                    foreach (var url in new[] { "http://db.cuetools.net/lookup2.php?version=3&ctdb=1", "http://www.accuraterip.com.evil.example/accuraterip/DriveOffsets.bin",
+                                                "http://evil.example/www.accuraterip.com/", "http://coverartarchive.org/x" })
+                    {
+                        var req = System.Net.WebRequest.Create(url);
+                        if (req.RequestUri.AbsoluteUri != new Uri(url).AbsoluteUri) return Fail(url + " -> " + req.RequestUri);
+                    }
+                    return NetSecurity.UpgradeAccurateRip(new Uri("http://www.accuraterip.com:8080/x")).Scheme == "http";
+                });
+
+            Check("F-01: TLS 1.2 o mas, sin protocolos viejos, y ningun callback de validacion de certificados",
+                () =>
+                {
+                    var p = System.Net.ServicePointManager.SecurityProtocol;
+                    if ((p & System.Net.SecurityProtocolType.Tls12) == 0) return Fail("sin TLS 1.2: " + p);
+                    if ((p & (System.Net.SecurityProtocolType.Ssl3 | System.Net.SecurityProtocolType.Tls | System.Net.SecurityProtocolType.Tls11)) != 0) return Fail("protocolos viejos: " + p);
+                    return System.Net.ServicePointManager.ServerCertificateValidationCallback == null;
+                });
+
+            Check("F-01: ningun DLL de CUETools distribuido ni el motor tocan la validacion de certificados",
+                () =>
+                {
+                    string dir = AppDomain.CurrentDomain.BaseDirectory;
+                    var needle = System.Text.Encoding.ASCII.GetBytes("ServerCertificateValidationCallback");
+                    foreach (var file in Directory.GetFiles(dir, "*.dll", SearchOption.AllDirectories))
+                        if (IndexOf(File.ReadAllBytes(file), needle) >= 0) return Fail("lo menciona " + file);
+                    // The engine's own assembly must not assign it either (this check lives in the same assembly,
+                    // so the name is built at run time to avoid matching itself).
+                    string exe = System.Reflection.Assembly.GetEntryAssembly().Location;
+                    string name = "ServerCertificate" + "ValidationCallback";
+                    var bytes = File.ReadAllBytes(exe);
+                    int first = IndexOf(bytes, System.Text.Encoding.ASCII.GetBytes(name));
+                    // A reference to the property appears once in the metadata when the code reads it
+                    // (the check above); setting it would add a second reference in the IL.
+                    return first < 0 || IndexOf(bytes, System.Text.Encoding.ASCII.GetBytes("set_" + name)) < 0;
+                });
+        }
+
+        private static int IndexOf(byte[] haystack, byte[] needle)
+        {
+            for (int i = 0; i + needle.Length <= haystack.Length; i++)
+            {
+                int j = 0;
+                while (j < needle.Length && haystack[i + j] == needle[j]) j++;
+                if (j == needle.Length) return i;
+            }
+            return -1;
+        }
+
+        // ------------------------------------------------------ cover fetch (F-04)
+
+        private sealed class FakeServer : IDisposable
+        {
+            private readonly System.Net.HttpListener _listener = new System.Net.HttpListener();
+            private readonly Thread _thread;
+            public readonly string Root;
+            public long BytesSent;
+            public int Requests;
+
+            public FakeServer(Action<System.Net.HttpListenerContext, FakeServer> handler)
+            {
+                var probe = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+                probe.Start();
+                int port = ((System.Net.IPEndPoint)probe.LocalEndpoint).Port;
+                probe.Stop();
+                Root = "http://127.0.0.1:" + port + "/";
+                _listener.Prefixes.Add(Root);
+                _listener.Start();
+                _thread = new Thread(() =>
+                {
+                    while (_listener.IsListening)
+                    {
+                        System.Net.HttpListenerContext ctx;
+                        try { ctx = _listener.GetContext(); } catch { return; }
+                        Interlocked.Increment(ref Requests);
+                        // One thread per request: a handler that never answers must not block the next.
+                        var worker = new Thread(() =>
+                        {
+                            try { handler(ctx, this); } catch { }
+                            try { ctx.Response.Close(); } catch { }
+                        }) { IsBackground = true };
+                        worker.Start();
+                    }
+                }) { IsBackground = true };
+                _thread.Start();
+            }
+
+            public void Dispose() { try { _listener.Close(); } catch { } }
+        }
+
+        /// <summary>Accepts only the fake server's loopback host: stands in for the allowlist.</summary>
+        private static Uri LoopbackOnly(string url)
+        {
+            var u = new Uri(url);
+            if (u.Host != "127.0.0.1") throw new FetchRefusedException("host fuera de la lista: " + u.Host);
+            return u;
+        }
+
+        private static readonly byte[] JpegBytes = { 0xFF, 0xD8, 0xFF, 0xE0, 0, 0x10, (byte)'J', (byte)'F', (byte)'I', (byte)'F', 0, 1, 2, 3 };
+        private static readonly byte[] WebpBytes = { (byte)'R', (byte)'I', (byte)'F', (byte)'F', 8, 0, 0, 0, (byte)'W', (byte)'E', (byte)'B', (byte)'P', (byte)'V', (byte)'P', (byte)'8', (byte)' ' };
+
+        private static bool Refused(Action action, out string message)
+        {
+            message = null;
+            try { action(); return false; }
+            catch (FetchRefusedException ex) { message = ex.Message; return true; }
+        }
+
+        private static void RunCoverFetchChecks()
+        {
+            Check("F-04: ValidateCoverUrl rechaza file:, link-local, IP literales, localhost, hosts ajenos y trucos de sufijo",
+                () =>
+                {
+                    var bad = new[]
+                    {
+                        @"file:///C:/Windows/win.ini", "file://server/share/x.jpg", "http://169.254.169.254/latest/meta-data/",
+                        "https://169.254.169.254/", "https://evil.example/x.jpg", "https://archive.org.evil.example/x.jpg",
+                        "https://evilarchive.org/x.jpg", "https://coverartarchive.org@evil.example/x.jpg", "https://evil.example/@archive.org",
+                        "https://127.0.0.1/x.jpg", "https://localhost/x.jpg", "https://[::1]/x.jpg", "https://10.0.0.5/x.jpg",
+                        "https://coverartarchive.org:8443/x.jpg", "https://user:pw@archive.org/x.jpg", "ftp://archive.org/x.jpg",
+                        "https://notarchive.org/x.jpg", "https://archive.org./x.jpg", "javascript:alert(1)", "//archive.org/x.jpg",
+                        "", "   ", "no es una url", "/relativa/x.jpg", "https://xn--archive.org.evil.example/",
+                    };
+                    foreach (var url in bad)
+                    {
+                        string why;
+                        if (!Refused(() => CoverFetch.ValidateCoverUrl(url), out why)) return Fail("aceptó " + url);
+                    }
+                    string none;
+                    return Refused(() => CoverFetch.ValidateCoverUrl(null), out none);
+                });
+
+            Check("F-04: ValidateCoverUrl acepta Cover Art Archive y archive.org y siempre devuelve https",
+                () =>
+                {
+                    var good = new Dictionary<string, string>
+                    {
+                        { "https://coverartarchive.org/release/8f4991ca-76e7-480e-ae01-13fc13974b40/front-1200", "https://coverartarchive.org/release/8f4991ca-76e7-480e-ae01-13fc13974b40/front-1200" },
+                        { "http://coverartarchive.org/release/x/front-500", "https://coverartarchive.org/release/x/front-500" },
+                        { "https://archive.org/download/mbid-x/mbid-x-1.jpg", "https://archive.org/download/mbid-x/mbid-x-1.jpg" },
+                        { "https://ia800000.us.archive.org/1/items/mbid-x/mbid-x-1_thumb250.jpg?cnt=0", "https://ia800000.us.archive.org/1/items/mbid-x/mbid-x-1_thumb250.jpg?cnt=0" },
+                        { "HTTPS://CoverArtArchive.org/a", "https://coverartarchive.org/a" },
+                    };
+                    foreach (var kv in good)
+                    {
+                        var u = CoverFetch.ValidateCoverUrl(kv.Key);
+                        if (u.AbsoluteUri != kv.Value) return Fail(kv.Key + " -> " + u.AbsoluteUri);
+                    }
+                    return true;
+                });
+
+            Check("F-04: LooksLikeImage solo admite JPEG, PNG y WebP por sus primeros bytes",
+                () => CoverFetch.LooksLikeImage(JpegBytes) && CoverFetch.LooksLikeImage(CoverBytes) && CoverFetch.LooksLikeImage(WebpBytes)
+                    && !CoverFetch.LooksLikeImage(System.Text.Encoding.ASCII.GetBytes("<html><body>hola</body></html>"))
+                    && !CoverFetch.LooksLikeImage(new byte[0]) && !CoverFetch.LooksLikeImage(null)
+                    && !CoverFetch.LooksLikeImage(new byte[] { (byte)'R', (byte)'I', (byte)'F', (byte)'F', 8, 0, 0, 0, (byte)'W', (byte)'A', (byte)'V', (byte)'E' })
+                    && !CoverFetch.LooksLikeImage(new byte[] { (byte)'G', (byte)'I', (byte)'F', (byte)'8', (byte)'9', (byte)'a' }));
+
+            Check("F-04: Fetch descarga una imagen valida y sigue una redireccion permitida",
+                () =>
+                {
+                    using (var srv = new FakeServer((ctx, s) =>
+                    {
+                        if (ctx.Request.Url.AbsolutePath == "/start") { ctx.Response.StatusCode = 302; ctx.Response.RedirectLocation = "/final.png"; return; }
+                        ctx.Response.ContentType = "image/png";
+                        ctx.Response.OutputStream.Write(CoverBytes, 0, CoverBytes.Length);
+                    }))
+                    {
+                        var got = CoverFetch.Fetch(srv.Root + "start", LoopbackOnly);
+                        return got.SequenceEqual(CoverBytes);
+                    }
+                });
+
+            Check("F-04: Fetch corta una respuesta de mas de 12 MiB sin Content-Length y no la entrega",
+                () =>
+                {
+                    using (var srv = new FakeServer((ctx, s) =>
+                    {
+                        ctx.Response.SendChunked = true;
+                        ctx.Response.ContentType = "image/png";
+                        var block = new byte[1024 * 1024];
+                        Array.Copy(CoverBytes, block, CoverBytes.Length);
+                        for (int i = 0; i < 40; i++)
+                        {
+                            ctx.Response.OutputStream.Write(block, 0, block.Length);
+                            Interlocked.Add(ref s.BytesSent, block.Length);
+                        }
+                    }))
+                    {
+                        string why;
+                        if (!Refused(() => CoverFetch.Fetch(srv.Root + "big.png", LoopbackOnly), out why)) return Fail("entregó la respuesta");
+                        return why.Contains("12");
+                    }
+                });
+
+            Check("F-04: Fetch rechaza antes de leer cuando Content-Length ya supera el limite",
+                () =>
+                {
+                    using (var srv = new FakeServer((ctx, s) =>
+                    {
+                        ctx.Response.ContentType = "image/png";
+                        ctx.Response.ContentLength64 = 64L * 1024 * 1024;
+                        ctx.Response.OutputStream.Write(CoverBytes, 0, CoverBytes.Length);
+                    }))
+                    {
+                        string why;
+                        return Refused(() => CoverFetch.Fetch(srv.Root + "big.png", LoopbackOnly), out why);
+                    }
+                });
+
+            Check("F-04: Fetch rechaza una redireccion a un host fuera de la lista sin pedirlo",
+                () =>
+                {
+                    using (var srv = new FakeServer((ctx, s) =>
+                    {
+                        ctx.Response.StatusCode = 302;
+                        ctx.Response.RedirectLocation = "http://169.254.169.254/latest/meta-data/";
+                    }))
+                    {
+                        string why;
+                        return Refused(() => CoverFetch.Fetch(srv.Root + "r", LoopbackOnly), out why) && why.Contains("169.254.169.254");
+                    }
+                });
+
+            Check("F-04: Fetch corta un bucle de redirecciones",
+                () =>
+                {
+                    using (var srv = new FakeServer((ctx, s) =>
+                    {
+                        ctx.Response.StatusCode = 302;
+                        ctx.Response.RedirectLocation = "/again" + s.Requests;
+                    }))
+                    {
+                        string why;
+                        return Refused(() => CoverFetch.Fetch(srv.Root + "loop", LoopbackOnly), out why) && srv.Requests <= 8;
+                    }
+                });
+
+            Check("F-04: Fetch rechaza un cuerpo que no es imagen aunque diga image/jpeg",
+                () =>
+                {
+                    using (var srv = new FakeServer((ctx, s) =>
+                    {
+                        ctx.Response.ContentType = "image/jpeg";
+                        var body = System.Text.Encoding.ASCII.GetBytes("<html>no soy una imagen</html>");
+                        ctx.Response.OutputStream.Write(body, 0, body.Length);
+                    }))
+                    {
+                        string why;
+                        return Refused(() => CoverFetch.Fetch(srv.Root + "x.jpg", LoopbackOnly), out why);
+                    }
+                });
+
+            Check("F-04: Fetch tiene plazo total: un servidor que gotea bytes no lo retiene",
+                () =>
+                {
+                    using (var srv = new FakeServer((ctx, s) =>
+                    {
+                        ctx.Response.SendChunked = true;
+                        ctx.Response.ContentType = "image/png";
+                        ctx.Response.OutputStream.Write(CoverBytes, 0, CoverBytes.Length);
+                        ctx.Response.OutputStream.Flush();
+                        for (int i = 0; i < 100; i++) { Thread.Sleep(100); ctx.Response.OutputStream.WriteByte(1); ctx.Response.OutputStream.Flush(); }
+                    }))
+                    {
+                        var clock = System.Diagnostics.Stopwatch.StartNew();
+                        string why;
+                        bool refused = Refused(() => CoverFetch.Fetch(srv.Root + "slow.png", LoopbackOnly, deadlineMs: 800), out why);
+                        return refused && clock.ElapsedMilliseconds < 5000;
+                    }
+                });
+        }
+
+        private static bool MakeJunction(string link, string target)
+        {
+            var info = new System.Diagnostics.ProcessStartInfo("cmd.exe", "/c mklink /J \"" + link + "\" \"" + target + "\"")
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+            };
+            using (var p = System.Diagnostics.Process.Start(info))
+            {
+                p.StandardOutput.ReadToEnd();
+                p.StandardError.ReadToEnd();
+                p.WaitForExit();
+                return p.ExitCode == 0 && Directory.Exists(link);
+            }
         }
 
         // ---------------------------------------------------------------- split
@@ -723,7 +1335,7 @@ namespace Rayao.Engine
                     string inner = Path.Combine(sub, "Album.cue");
                     File.WriteAllText(inner, File.ReadAllText(cue).Replace("\"Album.flac\"", "\"..\\Album.flac\""), new System.Text.UTF8Encoding(true));
                     string message = RefusalLeavesAlbumIntact(inner, dir);
-                    return message != null && message.Contains("fuera de su carpeta") ? true : Fail(message);
+                    return message != null && message.Contains("sale de la carpeta del cue") ? true : Fail(message);
                 }));
 
             Check("split niega una plantilla que daría el mismo nombre a dos pistas",

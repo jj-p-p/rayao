@@ -164,7 +164,7 @@ Vendored third-party components:
 
 - `vendor/cuetools/` holds the CUETools 2.2.6 release DLLs that the engine uses
   (CUETools.Processor, Codecs, CDImage, AccurateRip, CTDB, Ripper, Parity, Compression and
-  others), plus TagLibSharp, Newtonsoft.Json, DeviceId and Freedb, and in `plugins/` the
+  others), plus TagLibSharp, Newtonsoft.Json and DeviceId, and in `plugins/` the
   Bwg.* libraries and the Flake FLAC encoder. The only license file shipped there is
   `vendor/cuetools/License.txt`: the CUETools GPL notice (version 2 or, at your option, any
   later version) followed by the notices of the components bundled with the original

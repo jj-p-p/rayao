@@ -176,11 +176,10 @@ namespace Rayao.Engine
                 {
                     try
                     {
-                        using (var ms = new MemoryStream())
-                        {
-                            if (ctdb.FetchFile(r.coverThumbUrl, ms) && ms.Length > 0)
-                                r.coverThumb = "data:image/jpeg;base64," + Convert.ToBase64String(ms.ToArray());
-                        }
+                        // The URL comes from the (unauthenticated) CTDB answer: CoverFetch allowlists,
+                        // caps and sniffs it; a refusal just leaves the release without a thumbnail.
+                        var bytes = CoverFetch.Fetch(r.coverThumbUrl);
+                        r.coverThumb = "data:" + CoverFetch.MimeOf(bytes) + ";base64," + Convert.ToBase64String(bytes);
                     }
                     catch { }
                 }
