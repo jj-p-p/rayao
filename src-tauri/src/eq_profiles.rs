@@ -6,7 +6,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub const BAND_COUNT: usize = 10;
 pub const MIN_DB: f64 = -12.0;
@@ -117,9 +117,26 @@ pub fn save(path: &Path, profiles: &EqProfiles) -> Result<(), String> {
     std::fs::rename(&tmp, path).map_err(|e| e.to_string())
 }
 
-/// Writes an exported APO config; refuses to overwrite (non-destructive default).
-pub fn export_apo(path: &Path, text: &str) -> Result<(), String> {
-    if path.exists() {
+/// Where an export goes: the path the user chose in the save dialog, with `.txt`
+/// added when the name has no extension. The bool says the name was changed, in which
+/// case the dialog never asked about replacing that file.
+pub fn apo_target(chosen: &Path) -> Result<(PathBuf, bool), String> {
+    match chosen.extension().and_then(|e| e.to_str()) {
+        None => {
+            let mut name = chosen.as_os_str().to_os_string();
+            name.push(".txt");
+            Ok((PathBuf::from(name), true))
+        }
+        Some(e) if e.eq_ignore_ascii_case("txt") => Ok((chosen.to_path_buf(), false)),
+        Some(_) => Err("La configuración de Equalizer APO debe guardarse como .txt.".into()),
+    }
+}
+
+/// Writes an exported APO config. An existing file is replaced only with
+/// `overwrite`, which the caller sets only when the native save dialog already asked
+/// the user about that very file.
+pub fn export_apo(path: &Path, text: &str, overwrite: bool) -> Result<(), String> {
+    if !overwrite && path.exists() {
         return Err(format!("Ya existe {}; elige otro nombre.", path.display()));
     }
     if let Some(dir) = path.parent() {
@@ -127,7 +144,29 @@ pub fn export_apo(path: &Path, text: &str) -> Result<(), String> {
             return Err(format!("La carpeta no existe: {}", dir.display()));
         }
     }
-    std::fs::write(path, text).map_err(|e| e.to_string())
+    if overwrite {
+        save_text(path, text)
+    } else {
+        // create_new: even a file that appears after the check is never replaced.
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(path)
+            .map_err(|e| e.to_string())?;
+        f.write_all(text.as_bytes()).map_err(|e| e.to_string())
+    }
+}
+
+/// Atomic replace of `path` with `text` (temp file in the same folder, then rename).
+fn save_text(path: &Path, text: &str) -> Result<(), String> {
+    let mut tmp = path.as_os_str().to_os_string();
+    tmp.push(".rayao-tmp");
+    let tmp = PathBuf::from(tmp);
+    std::fs::write(&tmp, text).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, path).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        e.to_string()
+    })
 }
 
 /// Reads a `.txt` APO / Peace file (bounded) for the importer.
@@ -237,12 +276,33 @@ mod tests {
     fn export_refuses_to_overwrite_and_needs_an_existing_folder() {
         let d = tmp_dir("export");
         let f = d.join("config.txt");
-        export_apo(&f, "Preamp: -1 dB\n").unwrap();
+        export_apo(&f, "Preamp: -1 dB\n", false).unwrap();
         assert_eq!(std::fs::read_to_string(&f).unwrap(), "Preamp: -1 dB\n");
-        let err = export_apo(&f, "x").unwrap_err();
+        let err = export_apo(&f, "x", false).unwrap_err();
         assert!(err.contains("Ya existe"));
-        assert!(export_apo(&d.join("missing").join("config.txt"), "x").is_err());
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), "Preamp: -1 dB\n");
+        assert!(export_apo(&d.join("missing").join("config.txt"), "x", true).is_err());
+        // Replacing is possible only when the dialog confirmed it.
+        export_apo(&f, "Preamp: -2 dB\n", true).unwrap();
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), "Preamp: -2 dB\n");
+        assert!(!d.join("config.txt.rayao-tmp").exists());
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn export_target_is_a_txt_file() {
+        let (p, changed) = apo_target(Path::new(r"C:\x\config")).unwrap();
+        assert_eq!(p, PathBuf::from(r"C:\x\config.txt"));
+        assert!(
+            changed,
+            "an added extension means the dialog did not vet that name"
+        );
+        let (p, changed) = apo_target(Path::new(r"C:\x\Config.TXT")).unwrap();
+        assert_eq!(p, PathBuf::from(r"C:\x\Config.TXT"));
+        assert!(!changed);
+        for bad in [r"C:\x\run.bat", r"C:\x\a.exe", r"C:\x\a.lnk"] {
+            assert!(apo_target(Path::new(bad)).is_err(), "{bad}");
+        }
     }
 
     #[test]

@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { open } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { Icon } from "../../components/Icon.tsx";
 import { skinsApi, type SkinInfo } from "./api.ts";
@@ -147,9 +146,8 @@ export function SkinGallery({ open: isOpen, onClose, onApply, onApplyDefault, de
 
   async function importFile() {
     try {
-      const chosen = await open({ multiple: false, title: "Importar skin de Winamp", filters: [{ name: "Skin de Winamp", extensions: ["wsz", "zip"] }] });
-      if (typeof chosen !== "string" || !chosen) return;
-      const info = await skinsApi.import(chosen);
+      const info = await skinsApi.import();
+      if (!info) return;
       await refreshInstalled();
       await apply(info);
     } catch (err) {

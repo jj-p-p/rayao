@@ -371,7 +371,7 @@ test("una portada nueva incluye todas las pistas aunque sus etiquetas no cambien
   eq(edit.cover, { kind: "staged" });
   eq(edit.writeFolderImage, true);
   eq(editHasChanges(edit), true);
-  eq(buildEdit(draftFromAlbum(twoTracks()), { kind: "file", path: "C:\\c.jpg" }, false).writeFolderImage, false);
+  eq(buildEdit(draftFromAlbum(twoTracks()), { kind: "staged" }, false).writeFolderImage, false);
 });
 
 test("una pista bloqueada no se escribe ni recibe propuestas", () => {

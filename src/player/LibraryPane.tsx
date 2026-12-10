@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
-import { open } from "@tauri-apps/plugin-dialog";
 import { Icon } from "../components/Icon.tsx";
 import { albumDuration, contextMenuPoint, coverSrc, filterAlbums, formatTime, groupByArtist } from "./library.ts";
 import { centeredScrollTop } from "./lrc.ts";
@@ -13,7 +12,10 @@ interface Props {
   roots: string[];
   selectedAlbumId: string | null;
   onScan: () => void;
+  /** Removing a folder; adding one goes through `onAddRoot`. */
   onRootsChange: (roots: string[]) => void;
+  /** The shell opens the folder picker and adds the chosen folder. */
+  onAddRoot: () => void;
   onPlayAlbum: (album: Album) => void;
   onQueueAlbum: (album: Album) => void;
   /** Right click, menu key or Shift+F10 on an album row. */
@@ -37,15 +39,6 @@ export function LibraryPane(props: Props) {
     const top = row.getBoundingClientRect().top - list.getBoundingClientRect().top + list.scrollTop;
     if (top < list.scrollTop || top + row.offsetHeight > list.scrollTop + list.clientHeight) list.scrollTop = centeredScrollTop(top, row.offsetHeight, list.clientHeight, list.scrollHeight);
   }, [selectedAlbumId]);
-
-  async function addRoot() {
-    try {
-      const chosen = await open({ directory: true, multiple: false, title: "Carpeta de música" });
-      if (typeof chosen === "string" && chosen && !roots.includes(chosen)) props.onRootsChange([...roots, chosen]);
-    } catch {
-      // cancelado
-    }
-  }
 
   return (
     <aside className="library card">
@@ -74,7 +67,7 @@ export function LibraryPane(props: Props) {
               </li>
             ))}
           </ul>
-          <button className="btn" onClick={addRoot}>
+          <button className="btn" onClick={props.onAddRoot}>
             <Icon name="folder" /> Agregar carpeta
           </button>
         </div>

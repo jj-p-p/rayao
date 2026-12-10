@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { convertFileSrc } from "@tauri-apps/api/core";
-import { open } from "@tauri-apps/plugin-dialog";
 import { Icon } from "../../components/Icon.tsx";
 import { coverSrc, findAlbumByFolder } from "../library.ts";
 import type { Album, LibraryIndex } from "../types.ts";
@@ -30,7 +29,7 @@ interface Props {
   client?: MusicBrainzClient;
 }
 
-type CoverChoice = { kind: "file"; path: string; preview: string; label: string } | { kind: "staged"; preview: string; label: string };
+type CoverChoice = { kind: "staged"; preview: string; label: string };
 
 interface Confirm {
   title: string;
@@ -124,7 +123,7 @@ export function AlbumEditor({ album: initialAlbum, start, currentPath, onBeforeS
     [],
   );
 
-  const coverEdit: CoverEdit = cover ? (cover.kind === "file" ? { kind: "file", path: cover.path } : { kind: "staged" }) : null;
+  const coverEdit: CoverEdit = cover ? { kind: "staged" } : null;
   const edit = useMemo(() => buildEdit(draft, coverEdit, saveCoverFile), [draft, cover, saveCoverFile]); // eslint-disable-line react-hooks/exhaustive-deps
   const changed = editHasChanges(edit);
   const summary = useMemo(() => summarizeEdit(edit), [edit]);
@@ -220,10 +219,11 @@ export function AlbumEditor({ album: initialAlbum, start, currentPath, onBeforeS
   async function chooseCoverFile() {
     setError(null);
     try {
-      const chosen = await open({ multiple: false, title: "Elegir portada", filters: [{ name: "Imagen JPEG o PNG", extensions: ["jpg", "jpeg", "png"] }] });
-      if (typeof chosen !== "string" || !chosen) return;
+      const staged = await albumApi.coverPick();
+      if (!staged) return;
+      const bytes = await albumApi.coverStaged();
       setPreviewFailed(false);
-      setCover({ kind: "file", path: chosen, preview: convertFileSrc(chosen), label: chosen.split(/[\\/]/).pop() ?? chosen });
+      setCover({ kind: "staged", preview: setPreviewBlob(bytes, staged.mime), label: "Imagen elegida" });
     } catch (err) {
       setError("No se pudo elegir la imagen: " + errorText(err));
     }
@@ -438,10 +438,9 @@ export function AlbumEditor({ album: initialAlbum, start, currentPath, onBeforeS
   async function addMissing(track: MissingTrack) {
     setError(null);
     try {
-      const chosen = await open({ multiple: false, title: `Archivo FLAC para la pista ${track.number}`, filters: [{ name: "FLAC", extensions: ["flac"] }] });
-      if (typeof chosen !== "string" || !chosen) return;
       setBusy("add");
-      await adoptIndex(await albumApi.addTrack(folder, chosen, addTrackTags(draft, track, sheet)));
+      const index = await albumApi.addTrack(folder, track.number, addTrackTags(draft, track, sheet));
+      if (index) await adoptIndex(index);
     } catch (err) {
       setError(`No se pudo agregar la pista ${track.number}: ` + errorText(err));
     } finally {

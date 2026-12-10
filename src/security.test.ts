@@ -1,0 +1,88 @@
+// Checks on the security surface that live outside Rust: the webview capability file,
+// the URLs the UI opens, what the IPC bridges send, and the Content-Security-Policy.
+//
+// Run from the repo root with
+//   node --test src/security.test.ts
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { MUSEUM_SITE, museumUrl } from "./player/skins/museum.ts";
+
+const root = new URL("..", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
+const read = (rel: string) => readFileSync(join(root, rel), "utf8");
+
+interface PermissionObject {
+  identifier: string;
+  allow?: Array<{ url?: string; path?: string }>;
+}
+const capability = JSON.parse(read("src-tauri/capabilities/default.json")) as { permissions: Array<string | PermissionObject> };
+
+function sourceFiles(dir: string): string[] {
+  const out: string[] = [];
+  for (const name of readdirSync(dir)) {
+    const full = join(dir, name);
+    if (statSync(full).isDirectory()) out.push(...sourceFiles(full));
+    else if (/\.(ts|tsx)$/.test(name) && !/\.test\.ts$/.test(name)) out.push(full);
+  }
+  return out;
+}
+
+/** Whether `url` matches a Tauri URL scope pattern (`*` matches anything). */
+function matches(pattern: string, url: string): boolean {
+  const re = new RegExp("^" + pattern.split("*").map((p) => p.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*") + "$");
+  return re.test(url);
+}
+
+test("the webview cannot open arbitrary paths", () => {
+  const ids = capability.permissions.map((p) => (typeof p === "string" ? p : p.identifier));
+  assert.ok(!ids.includes("opener:allow-open-path"), "opener:allow-open-path must not be granted to the webview");
+  for (const p of capability.permissions) {
+    if (typeof p === "object") {
+      for (const rule of p.allow ?? []) assert.notEqual(rule.path, "**", `${p.identifier} allows every path`);
+    }
+  }
+});
+
+test("every URL the frontend opens is on the opener allowlist", () => {
+  const perm = capability.permissions.find((p): p is PermissionObject => typeof p === "object" && p.identifier === "opener:allow-open-url");
+  if (!perm) throw new Error("opener:allow-open-url must be configured");
+  const patterns = (perm.allow ?? []).map((r) => r.url ?? "");
+
+  // Known call sites: the expression passed to openUrl and the URL it produces.
+  const known: Record<string, string> = {
+    MUSEUM_SITE: MUSEUM_SITE,
+    "s.museumUrl": museumUrl("0123456789abcdef0123456789abcdef"),
+  };
+  let calls = 0;
+  for (const file of sourceFiles(join(root, "src"))) {
+    for (const m of readFileSync(file, "utf8").matchAll(/\bopenUrl\(([^)]*)\)/g)) {
+      calls++;
+      const expr = m[1].trim();
+      const url = known[expr];
+      assert.ok(url, `${file}: openUrl(${expr}) is not registered in this test; add its URL here and to the capability allowlist`);
+      const href = new URL(url).href;
+      assert.ok(
+        patterns.some((p) => matches(p, href)),
+        `${href} (from openUrl(${expr})) is not covered by the opener allowlist`,
+      );
+    }
+  }
+  assert.ok(calls > 0, "the scan found no openUrl calls: the pattern is stale");
+  // The museum entries must be exactly the https skins.webamp.org prefix.
+  assert.ok(patterns.includes("https://skins.webamp.org/*"));
+  assert.ok(!patterns.some((p) => p.startsWith("http://skins.webamp.org")));
+});
+
+test("the IPC bridges never let the webview name a path to read or write", () => {
+  const bridged = ["eq_export_apo", "eq_import_file", "playlist_write", "playlist_read", "skins_import", "album_cover_pick", "library_root_add"];
+  const sources = ["src/player/api.ts", "src/player/skins/api.ts", "src/player/album/api.ts"].map(read).join("\n");
+  for (const command of bridged) {
+    const call = new RegExp(`invoke<[^>]*(?:<[^>]*>)?[^>]*>\\("${command}"([^)]*)\\)`).exec(sources);
+    if (!call) throw new Error(`${command} is not invoked from a bridge`);
+    assert.ok(!/\bpath\b|\boverwrite\b/.test(call[1]), `${command} must not take a path or an overwrite flag from the webview: ${call[1]}`);
+  }
+  assert.ok(!/read_skin_file/.test(sources), "read_skin_file was removed");
+  assert.ok(!/"album_add_track"[^)]*source/.test(sources), "album_add_track must not take a source path");
+});

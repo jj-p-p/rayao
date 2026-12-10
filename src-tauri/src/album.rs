@@ -51,7 +51,7 @@ pub struct AlbumCtx {
 /// `std::path::absolute` comes first because on Windows it is the very conversion
 /// the OS applies when opening a path, including what a textual comparison would
 /// miss: `/` as a separator and the trailing dots and spaces of the last segment.
-fn comparable(path: &Path) -> Option<Vec<String>> {
+pub(crate) fn comparable(path: &Path) -> Option<Vec<String>> {
     if !path.is_absolute() {
         return None;
     }
@@ -402,11 +402,36 @@ fn read_image_file(path: &Path) -> io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
-/// An image the user picked on disk; it may live outside the library roots.
-fn load_cover_file(path: &str) -> Result<CoverImage, String> {
-    let bytes =
-        read_image_file(Path::new(path)).map_err(|e| format!("No se pudo leer la imagen: {e}"))?;
-    cover_from_bytes(bytes)
+/// `album_cover_pick`: validates an image the user picked in a native dialog (it may
+/// live outside the library) and stages it like a downloaded one.
+pub fn stage_cover_file(staged_dir: &Path, path: &Path) -> Result<StagedCover, String> {
+    let bytes = read_image_file(path).map_err(|e| format!("No se pudo leer la imagen: {e}"))?;
+    stage_cover(staged_dir, &bytes)
+}
+
+/// The staged image as the UI previews it.
+pub fn staged_cover_bytes(staged_dir: &Path) -> Result<Vec<u8>, String> {
+    read_image_file(&staged_dir.join(STAGED_FILE))
+        .map_err(|_| "No hay ninguna imagen preparada.".to_string())
+}
+
+/// A folder inside the library that may be handed to the shell to open: it must exist
+/// and be a directory, so a path to an executable or shortcut can never be launched.
+pub fn ensure_openable_folder(path: &str, roots: &[String]) -> Result<PathBuf, String> {
+    let folder = ensure_within_roots(path, roots)?;
+    if !folder.is_dir() {
+        return Err(format!("No es una carpeta: {path}"));
+    }
+    Ok(folder)
+}
+
+/// A FLAC file of the library (inside a root, with the `.flac` extension, existing).
+pub fn ensure_library_flac(path: &str, roots: &[String]) -> Result<PathBuf, String> {
+    let file = ensure_within_roots(path, roots)?;
+    if !has_extension(&file, "flac") || !file.is_file() {
+        return Err(format!("No es un archivo FLAC de la biblioteca: {path}"));
+    }
+    Ok(file)
 }
 
 /// Creates `folder.jpg` or `folder.png` unless the folder already has an image
@@ -455,7 +480,6 @@ pub struct TrackEdit {
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum CoverSource {
     Staged,
-    File { path: String },
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq)]
@@ -500,7 +524,6 @@ pub fn apply_edit(ctx: &AlbumCtx, edit: &AlbumEdit) -> Result<AlbumApplyResult, 
     let cover = match &edit.cover {
         None => None,
         Some(CoverSource::Staged) => Some(load_staged_cover(&ctx.staged_dir)?),
-        Some(CoverSource::File { path }) => Some(load_cover_file(path)?),
     };
 
     let mut written = 0;
@@ -1780,55 +1803,45 @@ mod tests {
         assert!(err.contains("imagen preparada"), "{err}");
     }
 
+    fn staged(lib: &Lib, image: &Path) -> Option<CoverSource> {
+        stage_cover_file(&lib.ctx.staged_dir, image).unwrap();
+        Some(CoverSource::Staged)
+    }
+
     #[test]
-    fn a_cover_file_may_live_outside_the_roots_but_is_validated_the_same() {
+    fn a_picked_cover_file_is_validated_like_a_downloaded_one() {
         let lib = Lib::new();
         let a = lib.folder("A");
         let t = track(&a, "01. a.flac", "Aaa", "A", "1");
         let before = std::fs::read(&t).unwrap();
+        let dir = &lib.ctx.staged_dir;
 
         // The signature decides, not the extension.
         let fake = lib.base.join("fake.jpg");
         std::fs::write(&fake, b"GIF89a....").unwrap();
-        let cover = |p: &Path| Some(CoverSource::File { path: text(p) });
-        assert!(apply_edit(
-            &lib.ctx,
-            &edit_of(
-                &a,
-                vec![set_track(&t, &[("TITLE", "x")])],
-                cover(&fake),
-                false
-            )
-        )
-        .is_err());
+        assert!(stage_cover_file(dir, &fake).is_err());
         let mut big = vec![0u8; flac::MAX_PICTURE_BYTES as usize + 1];
         big[..3].copy_from_slice(&[0xff, 0xd8, 0xff]);
         let huge = lib.base.join("huge.jpg");
         std::fs::write(&huge, &big).unwrap();
-        assert!(apply_edit(
-            &lib.ctx,
-            &edit_of(
-                &a,
-                vec![set_track(&t, &[("TITLE", "x")])],
-                cover(&huge),
-                false
-            )
-        )
-        .is_err());
-        assert!(apply_edit(
-            &lib.ctx,
-            &edit_of(&a, vec![], cover(&lib.base.join("nope.jpg")), false)
-        )
-        .is_err());
-        assert_eq!(
-            std::fs::read(&t).unwrap(),
-            before,
-            "a bad image stops the edit before the first write"
+        assert!(stage_cover_file(dir, &huge).is_err());
+        assert!(stage_cover_file(dir, &lib.base.join("nope.jpg")).is_err());
+        assert!(
+            !dir.join(STAGED_FILE).exists(),
+            "a bad image is never staged"
         );
+        assert_eq!(std::fs::read(&t).unwrap(), before);
 
         let good = lib.base.join("good.png");
         std::fs::write(&good, PNG).unwrap();
-        let result = apply_edit(&lib.ctx, &edit_of(&a, vec![], cover(&good), false)).unwrap();
+        let staged = stage_cover_file(dir, &good).unwrap();
+        assert_eq!(staged.mime, "image/png");
+        assert_eq!(staged_cover_bytes(dir).unwrap(), PNG);
+        let result = apply_edit(
+            &lib.ctx,
+            &edit_of(&a, vec![], Some(CoverSource::Staged), false),
+        )
+        .unwrap();
         assert_eq!(result.written, 1);
         assert_eq!(
             flac::read_file(&t).unwrap().cover().unwrap().mime,
@@ -1838,50 +1851,66 @@ mod tests {
     }
 
     #[test]
+    fn the_webview_cannot_name_a_cover_file_in_an_edit() {
+        let parsed = serde_json::from_str::<AlbumEdit>(
+            r#"{"folder":"f","tracks":[],"cover":{"kind":"file","path":"C:\x.jpg"},"writeFolderImage":false}"#,
+        );
+        assert!(parsed.is_err());
+    }
+
+    #[test]
+    fn only_a_real_folder_inside_the_roots_may_be_opened() {
+        let lib = Lib::new();
+        let a = lib.folder("A");
+        let exe = a.join("run.exe");
+        std::fs::write(&exe, b"MZ").unwrap();
+        let ok = ensure_openable_folder(&text(&a), &lib.ctx.roots).unwrap();
+        assert!(ok.is_dir());
+        assert!(ensure_openable_folder(&text(&exe), &lib.ctx.roots).is_err());
+        assert!(ensure_openable_folder(&text(&a.join("missing")), &lib.ctx.roots).is_err());
+        let outside = std::env::temp_dir();
+        assert!(ensure_openable_folder(&text(&outside), &lib.ctx.roots).is_err());
+        assert!(ensure_openable_folder(r"C:\Windows\System32\calc.exe", &lib.ctx.roots).is_err());
+        assert!(ensure_openable_folder(&text(&a.join("..\\..")), &lib.ctx.roots).is_err());
+    }
+
+    #[test]
+    fn only_flac_files_inside_the_roots_are_library_files() {
+        let lib = Lib::new();
+        let a = lib.folder("A");
+        let t = track(&a, "01. a.flac", "Aaa", "A", "1");
+        let txt = a.join("notes.txt");
+        std::fs::write(&txt, b"x").unwrap();
+        assert!(ensure_library_flac(&text(&t), &lib.ctx.roots).is_ok());
+        assert!(ensure_library_flac(&text(&txt), &lib.ctx.roots).is_err());
+        assert!(ensure_library_flac(&text(&a), &lib.ctx.roots).is_err());
+        assert!(ensure_library_flac(&text(&a.join("gone.flac")), &lib.ctx.roots).is_err());
+        let outside = lib.base.parent().unwrap().join("outside.flac");
+        assert!(ensure_library_flac(&text(&outside), &lib.ctx.roots).is_err());
+    }
+
+    #[test]
     fn folder_image_is_created_only_when_none_exists() {
         let lib = Lib::new();
         let a = lib.folder("A");
         track(&a, "01. a.flac", "Aaa", "A", "1");
         let png = lib.base.join("p.png");
         std::fs::write(&png, PNG).unwrap();
-        let edit = edit_of(
-            &a,
-            vec![],
-            Some(CoverSource::File { path: text(&png) }),
-            true,
-        );
+        let edit = edit_of(&a, vec![], staged(&lib, &png), true);
         apply_edit(&lib.ctx, &edit).unwrap();
         assert_eq!(std::fs::read(a.join("folder.png")).unwrap(), PNG);
 
         // A second time with another image: the existing one stays.
         let jpg = lib.base.join("j.jpg");
         std::fs::write(&jpg, JPEG).unwrap();
-        apply_edit(
-            &lib.ctx,
-            &edit_of(
-                &a,
-                vec![],
-                Some(CoverSource::File { path: text(&jpg) }),
-                true,
-            ),
-        )
-        .unwrap();
+        apply_edit(&lib.ctx, &edit_of(&a, vec![], staged(&lib, &jpg), true)).unwrap();
         assert_eq!(std::fs::read(a.join("folder.png")).unwrap(), PNG);
         assert!(!a.join("folder.jpg").exists());
 
         // Without the flag nothing is created.
         let b = lib.folder("B");
         track(&b, "01. a.flac", "Bbb", "B", "1");
-        apply_edit(
-            &lib.ctx,
-            &edit_of(
-                &b,
-                vec![],
-                Some(CoverSource::File { path: text(&jpg) }),
-                false,
-            ),
-        )
-        .unwrap();
+        apply_edit(&lib.ctx, &edit_of(&b, vec![], staged(&lib, &jpg), false)).unwrap();
         assert!(!b.join("folder.jpg").exists());
         // With the flag but no image there is nothing to write.
         apply_edit(&lib.ctx, &edit_of(&b, vec![], None, true)).unwrap();
@@ -2658,17 +2687,6 @@ mod tests {
         assert!(edit.write_folder_image);
         assert_eq!(edit.tracks[0].set["TITLE"], "x");
         assert_eq!(edit.tracks[0].remove, vec!["GENRE"]);
-
-        let file: AlbumEdit = serde_json::from_str(
-            r#"{"folder":"f","tracks":[],"cover":{"kind":"file","path":"C:\\x.jpg"},"writeFolderImage":false}"#,
-        )
-        .unwrap();
-        assert_eq!(
-            file.cover,
-            Some(CoverSource::File {
-                path: r"C:\x.jpg".into()
-            })
-        );
 
         let none: AlbumEdit = serde_json::from_str(
             r#"{"folder":"f","tracks":[],"cover":null,"writeFolderImage":false}"#,

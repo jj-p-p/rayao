@@ -141,6 +141,15 @@ export function PlayerView({ visible, settings, pendingFolder, onPendingHandled,
     }
   }
 
+  async function addRoot() {
+    try {
+      const next = await playerApi.rootAdd();
+      if (next) setRoots(next);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
   // ------------------------------------------------------------ webamp
 
   useEffect(() => {
@@ -487,6 +496,7 @@ export function PlayerView({ visible, settings, pendingFolder, onPendingHandled,
         selectedAlbumId={selectedAlbumId}
         onScan={() => scan()}
         onRootsChange={changeRoots}
+        onAddRoot={() => void addRoot()}
         onPlayAlbum={(a) => playAlbum(a)}
         onQueueAlbum={queueAlbum}
         onAlbumContextMenu={(album, at) => albumManager.current?.openMenu(album, at)}

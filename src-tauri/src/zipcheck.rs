@@ -624,7 +624,7 @@ pub(crate) mod fixtures {
     /// is the 8-bit code 0xC5, distance code 0 is five zero bits).
     pub fn deflate_zeros(count: u32) -> Vec<u8> {
         assert!(
-            count >= 1 && (count - 1) % 258 == 0,
+            count >= 1 && (count - 1).is_multiple_of(258),
             "count must be 1 + 258k"
         );
         let mut bits = start_fixed_block();

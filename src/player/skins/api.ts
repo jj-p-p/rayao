@@ -15,12 +15,13 @@ export interface SkinInfo {
 export const skinsApi = {
   list: () => invoke<SkinInfo[]>("skins_list"),
   trashList: () => invoke<SkinInfo[]>("skins_trash_list"),
-  /** Binary body + percent-encoded headers; the shell validates size and ZIP signature. */
+  /** Binary body + percent-encoded headers; the shell validates the archive and verifies the museum md5. */
   save: (name: string, md5: string | null, bytes: ArrayBuffer) =>
     invoke<SkinInfo>("skins_save", new Uint8Array(bytes), {
       headers: { name: encodeHeaderValue(name), ...(md5 ? { md5 } : {}) },
     }),
-  import: (path: string) => invoke<SkinInfo>("skins_import", { path }),
+  /** The shell opens the file dialog; null when cancelled. */
+  import: () => invoke<SkinInfo | null>("skins_import"),
   /** Binary response (tauri::ipc::Response). */
   read: (file: string) => invoke<ArrayBuffer>("skins_read", { file }),
   trash: (file: string) => invoke<void>("skins_trash", { file }),

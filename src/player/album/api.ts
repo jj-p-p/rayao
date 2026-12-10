@@ -28,7 +28,7 @@ export interface TrackEdit {
   remove: string[];
 }
 
-export type CoverEdit = { kind: "staged" } | { kind: "file"; path: string } | null;
+export type CoverEdit = { kind: "staged" } | null;
 
 export interface AlbumEdit {
   folder: string;
@@ -60,10 +60,15 @@ export const albumApi = {
   inspect: (folder: string) => invoke<AlbumInspection>("album_inspect", { folder }),
   /** Binary body: the shell validates the signature and keeps the last staged image. */
   coverStage: (bytes: ArrayBuffer) => invoke<{ mime: string; bytes: number }>("album_cover_stage", new Uint8Array(bytes)),
+  /** The shell opens the image dialog and stages the pick; null when cancelled. */
+  coverPick: () => invoke<{ mime: string; bytes: number } | null>("album_cover_pick"),
+  /** The staged image, for the preview. */
+  coverStaged: () => invoke<ArrayBuffer>("album_cover_staged"),
   applyEdit: (edit: AlbumEdit) => invoke<AlbumApplyResult>("album_apply_edit", { edit }),
   rescan: (folder: string) => invoke<LibraryIndex>("album_rescan", { folder }),
   setAside: (folder: string, path: string) => invoke<LibraryIndex>("album_set_aside", { folder, path }),
-  addTrack: (folder: string, source: string, set: Record<string, string>) => invoke<LibraryIndex>("album_add_track", { folder, source, set }),
+  /** The shell opens the FLAC dialog; null when cancelled. */
+  addTrack: (folder: string, trackNumber: number, set: Record<string, string>) => invoke<LibraryIndex | null>("album_add_track", { folder, trackNumber, set }),
   split: (cuePath: string, trackTemplate: string, embedCover: boolean) => invoke<LibraryIndex>("album_split", { cuePath, trackTemplate, embedCover }),
   splitCancel: () => invoke<void>("album_split_cancel"),
 };

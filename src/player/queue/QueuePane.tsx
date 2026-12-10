@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useState } from "react";
-import { open, save } from "@tauri-apps/plugin-dialog";
 import { Icon } from "../../components/Icon.tsx";
 import { formatTime } from "../library.ts";
 import { webampHost } from "../webampHost.ts";
@@ -22,7 +21,6 @@ export function QueuePane({ active, onLoadPaths }: Props) {
   const [items, setItems] = useState<QueueItem[]>([]);
   const [currentId, setCurrentId] = useState<number | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [pendingOverwrite, setPendingOverwrite] = useState<{ path: string; text: string } | null>(null);
 
   const refresh = useCallback(() => {
     if (!webampHost.ready) return;
@@ -75,40 +73,19 @@ export function QueuePane({ active, onLoadPaths }: Props) {
       return;
     }
     try {
-      const chosen = await save({ title: "Guardar lista", defaultPath: "lista.m3u8", filters: [{ name: "Lista M3U", extensions: ["m3u8", "m3u"] }] });
-      if (!chosen) return;
-      const text = serializeM3u(entries);
-      try {
-        await playerApi.playlistWrite(chosen, text, false);
-        setNotice(`Lista guardada (${entries.length} pistas).`);
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        if (/no se sobrescribe/i.test(msg)) setPendingOverwrite({ path: chosen, text });
-        else setNotice(msg);
-      }
-    } catch {
-      // cancelado
-    }
-  }
-
-  async function confirmOverwrite() {
-    if (!pendingOverwrite) return;
-    try {
-      await playerApi.playlistWrite(pendingOverwrite.path, pendingOverwrite.text, true);
-      setNotice("Lista reemplazada.");
+      // The shell opens the save dialog, which asks before replacing a file.
+      const saved = await playerApi.playlistWrite(serializeM3u(entries));
+      if (saved) setNotice(`Lista guardada (${entries.length} pistas).`);
     } catch (err) {
       setNotice(err instanceof Error ? err.message : String(err));
-    } finally {
-      setPendingOverwrite(null);
     }
   }
 
   async function loadList() {
     try {
-      const chosen = await open({ multiple: false, title: "Cargar lista", filters: [{ name: "Lista M3U", extensions: ["m3u8", "m3u"] }] });
-      if (typeof chosen !== "string" || !chosen) return;
-      const text = await playerApi.playlistRead(chosen);
-      const entries = parseM3u(text, dirOf(chosen));
+      const picked = await playerApi.playlistRead();
+      if (!picked) return;
+      const entries = parseM3u(picked.text, dirOf(picked.path));
       if (entries.length === 0) {
         setNotice("La lista está vacía.");
         return;
@@ -138,12 +115,6 @@ export function QueuePane({ active, onLoadPaths }: Props) {
         </button>
       </div>
 
-      {pendingOverwrite ? (
-        <div className="notice warn small">
-          Ya existe esa lista. <button className="btn small" onClick={confirmOverwrite}>Reemplazar</button>{" "}
-          <button className="btn small ghost" onClick={() => setPendingOverwrite(null)}>Cancelar</button>
-        </div>
-      ) : null}
       {notice ? (
         <p className="small dim" role="status">
           {notice}

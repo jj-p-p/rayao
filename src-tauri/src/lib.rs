@@ -7,11 +7,13 @@
 //! persists user settings.
 
 pub mod album;
+pub mod dialogs;
 pub mod eq_profiles;
 pub mod flac;
 pub mod library;
 pub mod lyrics_cache;
 pub mod md5;
+pub mod paths;
 pub mod playlists;
 pub mod skins;
 pub mod taskbar;
@@ -321,6 +323,24 @@ mod tests {
     }
 
     #[test]
+    fn the_output_folder_cannot_be_a_drive_a_profile_or_a_system_folder() {
+        for bad in [r"C:\", r"C:\Windows", r"C:\Windows\System32"] {
+            let doc = serde_json::json!({ "outDir": bad });
+            assert!(settings_text(&doc).is_err(), "{bad}");
+            assert!(check_out_dir(&doc).is_err(), "{bad}");
+        }
+        if let Some(home) = dirs::home_dir() {
+            let doc = serde_json::json!({ "outDir": home.to_string_lossy() });
+            assert!(settings_text(&doc).is_err());
+            let music = serde_json::json!({ "outDir": home.join("Music").to_string_lossy() });
+            assert!(settings_text(&music).is_ok());
+        }
+        // An empty folder means "use the default" and a document without one is fine.
+        assert!(settings_text(&serde_json::json!({ "outDir": "" })).is_ok());
+        assert!(settings_text(&serde_json::json!({ "other": 1 })).is_ok());
+    }
+
+    #[test]
     fn settings_over_one_mebibyte_are_refused() {
         let small = serde_json::json!({ "outDir": "C:\\Music" });
         assert!(settings_text(&small).is_ok());
@@ -438,11 +458,23 @@ fn cap_log_entry(entry: &str) -> String {
     format!("{} ...[truncated]", &entry[..end])
 }
 
+/// The rip output folder, when the document names one, must be an acceptable folder
+/// (not a drive root, the profile or a system folder).
+fn check_out_dir(document: &serde_json::Value) -> Result<()> {
+    match document.get("outDir").and_then(|v| v.as_str()) {
+        Some(dir) if !dir.trim().is_empty() => {
+            paths::check_user_folder(Path::new(dir.trim())).map_err(AppError::Msg)
+        }
+        _ => Ok(()),
+    }
+}
+
 /// Largest settings document the shell will write.
 const SETTINGS_MAX_BYTES: usize = 1024 * 1024;
 
 /// Serializes the settings for disk, refusing a document over the cap.
 fn settings_text(settings: &serde_json::Value) -> Result<String> {
+    check_out_dir(settings)?;
     let text = serde_json::to_string_pretty(settings)?;
     if text.len() > SETTINGS_MAX_BYTES {
         return Err(AppError::Msg(
@@ -486,16 +518,52 @@ fn eq_profiles_set(app: AppHandle, profiles: eq_profiles::EqProfiles) -> Result<
     eq_profiles::save(&eq_profiles_path(&app)?, &profiles.normalized()).map_err(AppError::Msg)
 }
 
-/// Writes an exported Equalizer APO config; never overwrites an existing file.
-#[tauri::command]
-fn eq_export_apo(path: String, text: String) -> Result<()> {
-    eq_profiles::export_apo(Path::new(&path), &text).map_err(AppError::Msg)
+/// A file the user picked in a native dialog, with its text.
+#[derive(Debug, Serialize)]
+pub struct PickedText {
+    pub path: String,
+    pub text: String,
 }
 
-/// Reads a `.txt` config from Equalizer APO or Peace (bounded to 1 MiB).
+const APO_FILTER: dialogs::Filter = dialogs::Filter {
+    name: "Configuración APO",
+    extensions: &["txt"],
+};
+
+const PLAYLIST_FILTER: dialogs::Filter = dialogs::Filter {
+    name: "Lista M3U",
+    extensions: &["m3u8", "m3u"],
+};
+
+/// Exports an Equalizer APO config. The save dialog opens here, in Rust, so the
+/// webview never chooses where the file goes; the dialog asks before replacing a file.
+/// Returns false when the user cancelled.
 #[tauri::command]
-fn eq_import_file(path: String) -> Result<String> {
-    eq_profiles::read_import(Path::new(&path)).map_err(AppError::Msg)
+async fn eq_export_apo(app: AppHandle, text: String) -> Result<bool> {
+    let Some(chosen) =
+        dialogs::pick_save(&app, "Exportar a Equalizer APO", "config.txt", APO_FILTER).await?
+    else {
+        return Ok(false);
+    };
+    let (target, renamed) = eq_profiles::apo_target(&chosen).map_err(AppError::Msg)?;
+    eq_profiles::export_apo(&target, &text, !renamed).map_err(AppError::Msg)?;
+    Ok(true)
+}
+
+/// Reads a `.txt` config from Equalizer APO or Peace (bounded to 1 MiB) from a file
+/// the user picks in a native dialog.
+#[tauri::command]
+async fn eq_import_file(app: AppHandle) -> Result<Option<PickedText>> {
+    let Some(path) =
+        dialogs::pick_file(&app, "Configuración de Equalizer APO o Peace", APO_FILTER).await?
+    else {
+        return Ok(None);
+    };
+    let text = eq_profiles::read_import(&path).map_err(AppError::Msg)?;
+    Ok(Some(PickedText {
+        path: path.to_string_lossy().to_string(),
+        text,
+    }))
 }
 
 #[tauri::command]
@@ -537,7 +605,7 @@ fn current_roots(state: &AppState) -> Vec<String> {
         dirs::audio_dir(),
         library::settings_out_dir(&state.settings_path),
     );
-    library::load_roots(&state.library.roots_file, defaults)
+    safe_roots(library::load_roots(&state.library.roots_file, defaults))
 }
 
 /// What to open and what to revoke so the asset:// scope holds exactly
@@ -575,6 +643,63 @@ fn sync_asset_roots(app: &AppHandle, state: &AppState, roots: &[String]) {
     }
 }
 
+/// Whether two folder spellings name the same place (case, separators, trailing dots).
+fn same_folder(a: &str, b: &str) -> bool {
+    match (
+        album::comparable(Path::new(a)),
+        album::comparable(Path::new(b)),
+    ) {
+        (Some(x), Some(y)) => x == y,
+        _ => false,
+    }
+}
+
+/// The saved roots that are still acceptable: a root saved by an older version (a drive
+/// root, the profile, a system folder) is ignored instead of exposed.
+fn safe_roots(roots: Vec<String>) -> Vec<String> {
+    roots
+        .into_iter()
+        .filter(|r| paths::check_user_folder(Path::new(r)).is_ok())
+        .collect()
+}
+
+/// The new root list for `library_roots_set`: the webview may only keep or drop roots
+/// that already exist; adding one goes through the folder picker in Rust.
+fn roots_after_removal(requested: Vec<String>, current: &[String]) -> Result<Vec<String>> {
+    let mut out: Vec<String> = Vec::new();
+    for wanted in clean_roots(requested) {
+        let Some(known) = current.iter().find(|c| same_folder(c, &wanted)) else {
+            return Err(AppError::Msg(
+                "Para agregar una carpeta usa el selector de carpetas de la biblioteca.".into(),
+            ));
+        };
+        if !out.contains(known) {
+            out.push(known.clone());
+        }
+    }
+    Ok(out)
+}
+
+/// `current` plus the folder the user picked, after checking that it is allowed.
+fn roots_with(current: &[String], chosen: &Path) -> Result<Vec<String>> {
+    paths::check_user_folder(chosen).map_err(AppError::Msg)?;
+    if !chosen.is_dir() {
+        return Err(AppError::Msg(format!(
+            "La carpeta no existe: {}",
+            chosen.display()
+        )));
+    }
+    let text = chosen
+        .to_string_lossy()
+        .trim_end_matches(['\\', '/'])
+        .to_string();
+    let mut out = current.to_vec();
+    if !out.iter().any(|r| same_folder(r, &text)) {
+        out.push(text);
+    }
+    Ok(out)
+}
+
 /// Normalizes user-provided roots: trims, drops trailing separators and
 /// empties. Existence is checked separately so this stays pure.
 fn clean_roots(roots: Vec<String>) -> Vec<String> {
@@ -592,15 +717,39 @@ fn library_roots_get(state: State<AppState>) -> Vec<String> {
 
 #[tauri::command]
 fn library_roots_set(app: AppHandle, state: State<AppState>, roots: Vec<String>) -> Result<()> {
-    let cleaned = clean_roots(roots);
-    for r in &cleaned {
-        if !Path::new(r).is_dir() {
-            return Err(AppError::Msg(format!("La carpeta no existe: {r}")));
-        }
-    }
-    library::save_roots(&state.library.roots_file, &cleaned)?;
+    // Only removal: a root that is not already in the library cannot be named here.
+    let kept = roots_after_removal(roots, &current_roots(&state))?;
+    library::save_roots(&state.library.roots_file, &kept)?;
     sync_asset_roots(&app, &state, &current_roots(&state));
     Ok(())
+}
+
+/// Adds a library folder chosen in a native dialog opened here. Returns the new list,
+/// or `None` when the user cancelled.
+#[tauri::command]
+async fn library_root_add(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Option<Vec<String>>> {
+    let Some(chosen) = dialogs::pick_folder(&app, "Carpeta de música").await? else {
+        return Ok(None);
+    };
+    let roots = roots_with(&current_roots(&state), &chosen)?;
+    library::save_roots(&state.library.roots_file, &roots)?;
+    sync_asset_roots(&app, &state, &current_roots(&state));
+    Ok(Some(current_roots(&state)))
+}
+
+/// Opens a library folder in the file manager. Only a directory inside a library root
+/// qualifies, so this cannot launch a file.
+#[tauri::command]
+fn open_album_folder(app: AppHandle, state: State<AppState>, folder: String) -> Result<()> {
+    use tauri_plugin_opener::OpenerExt;
+    let folder =
+        album::ensure_openable_folder(&folder, &current_roots(&state)).map_err(AppError::Msg)?;
+    app.opener()
+        .open_path(folder.to_string_lossy(), None::<&str>)
+        .map_err(|e| AppError::Msg(format!("No se pudo abrir la carpeta: {e}")))
 }
 
 #[tauri::command]
@@ -630,8 +779,9 @@ fn library_get(state: State<AppState>) -> Option<LibraryIndex> {
 }
 
 #[tauri::command]
-fn track_lyrics_embedded(path: String) -> Result<Option<EmbeddedLyrics>> {
-    let meta = flac::read_file(Path::new(&path)).map_err(|e| AppError::Msg(e.to_string()))?;
+fn track_lyrics_embedded(state: State<AppState>, path: String) -> Result<Option<EmbeddedLyrics>> {
+    let file = album::ensure_library_flac(&path, &current_roots(&state)).map_err(AppError::Msg)?;
+    let meta = flac::read_file(&file).map_err(|e| AppError::Msg(e.to_string()))?;
     Ok(library::embedded_lyrics(&meta))
 }
 
@@ -693,39 +843,6 @@ fn flush_lyrics_cache(state: &AppState) {
     }
 }
 
-/// Largest skin archive the UI may load (classic .wsz files are a few hundred KB).
-const MAX_SKIN_BYTES: u64 = 20 * 1024 * 1024;
-
-/// Only Winamp skin archives may be read into the webview.
-fn is_skin_file(path: &Path) -> bool {
-    path.extension()
-        .map(|e| {
-            let e = e.to_string_lossy().to_ascii_lowercase();
-            e == "wsz" || e == "zip"
-        })
-        .unwrap_or(false)
-}
-
-fn read_skin_bytes(path: &Path) -> Result<Vec<u8>> {
-    if !is_skin_file(path) {
-        return Err(AppError::Msg("Solo se aceptan skins .wsz o .zip.".into()));
-    }
-    let size = std::fs::metadata(path)?.len();
-    if size > MAX_SKIN_BYTES {
-        return Err(AppError::Msg("La skin supera el máximo de 20 MB.".into()));
-    }
-    Ok(std::fs::read(path)?)
-}
-
-/// Returns the archive as a binary IPC response (the UI reads an ArrayBuffer),
-/// never as a JSON array of numbers.
-#[tauri::command]
-fn read_skin_file(path: String) -> Result<tauri::ipc::Response> {
-    Ok(tauri::ipc::Response::new(read_skin_bytes(Path::new(
-        &path,
-    ))?))
-}
-
 // ------------------------------------------------------------ skins (ADR-0008)
 
 fn skin_err(e: skins::SkinError) -> AppError {
@@ -745,7 +862,10 @@ fn skins_trash_list(state: State<AppState>) -> Vec<skins::SkinInfo> {
 /// The skin arrives as the raw request body (the UI downloaded it with fetch);
 /// `name` and `md5` travel as percent-encoded headers.
 #[tauri::command]
-fn skins_save(state: State<AppState>, request: tauri::ipc::Request<'_>) -> Result<skins::SkinInfo> {
+async fn skins_save(
+    state: State<'_, AppState>,
+    request: tauri::ipc::Request<'_>,
+) -> Result<skins::SkinInfo> {
     let headers = request.headers();
     let name = headers
         .get("name")
@@ -770,9 +890,25 @@ fn skins_save(state: State<AppState>, request: tauri::ipc::Request<'_>) -> Resul
         .map_err(skin_err)
 }
 
+/// Imports a `.wsz`/`.zip` the user picks in a native dialog. `None`: cancelled.
 #[tauri::command]
-fn skins_import(state: State<AppState>, path: String) -> Result<skins::SkinInfo> {
-    state.skins.import(Path::new(&path)).map_err(skin_err)
+async fn skins_import(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Option<skins::SkinInfo>> {
+    let Some(path) = dialogs::pick_file(
+        &app,
+        "Importar skin de Winamp",
+        dialogs::Filter {
+            name: "Skin de Winamp",
+            extensions: &["wsz", "zip"],
+        },
+    )
+    .await?
+    else {
+        return Ok(None);
+    };
+    state.skins.import(&path).map(Some).map_err(skin_err)
 }
 
 #[tauri::command]
@@ -797,33 +933,64 @@ fn skins_empty_trash(state: State<AppState>) -> Result<usize> {
     state.skins.empty_trash().map_err(skin_err)
 }
 
-/// Writes `<track>.lrc` beside the audio file. Never overwrites: an existing
-/// file is the user's, not ours.
+/// Writes `<track>.lrc` beside a library track. Never overwrites: an existing file is
+/// the user's, not ours.
 #[tauri::command]
-fn save_lrc_next_to_track(path: String, lrc: String) -> Result<()> {
-    let target = lrc_path_for(Path::new(&path));
-    if target.exists() {
-        return Err(AppError::Msg(format!(
-            "Ya existe {} y no se sobrescribe.",
-            target
-                .file_name()
-                .map(|s| s.to_string_lossy().to_string())
-                .unwrap_or_default()
-        )));
+fn save_lrc_next_to_track(state: State<AppState>, path: String, lrc: String) -> Result<()> {
+    write_lrc(&path, &lrc, &current_roots(&state))
+}
+
+fn write_lrc(track: &str, lrc: &str, roots: &[String]) -> Result<()> {
+    if lrc.len() > lyrics_cache::MAX_VALUE_BYTES {
+        return Err(AppError::Msg("La letra es demasiado grande.".into()));
     }
-    std::fs::write(&target, lrc)?;
+    let track = album::ensure_library_flac(track, roots).map_err(AppError::Msg)?;
+    let target = lrc_path_for(&track);
+    let mut file = match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&target)
+    {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            return Err(AppError::Msg(format!(
+                "Ya existe {} y no se sobrescribe.",
+                target
+                    .file_name()
+                    .map(|s| s.to_string_lossy().to_string())
+                    .unwrap_or_default()
+            )))
+        }
+        Err(e) => return Err(e.into()),
+    };
+    file.write_all(lrc.as_bytes())?;
     Ok(())
 }
 
+/// Saves the queue as a playlist. The save dialog opens here and asks before
+/// replacing a file. Returns false when the user cancelled.
 #[tauri::command]
-fn playlist_write(path: String, text: String, overwrite: bool) -> Result<()> {
-    playlists::write_playlist(Path::new(&path), &text, overwrite)
-        .map_err(|e| AppError::Msg(e.to_string()))
+async fn playlist_write(app: AppHandle, text: String) -> Result<bool> {
+    let Some(path) =
+        dialogs::pick_save(&app, "Guardar lista", "lista.m3u8", PLAYLIST_FILTER).await?
+    else {
+        return Ok(false);
+    };
+    playlists::write_playlist(&path, &text, true).map_err(|e| AppError::Msg(e.to_string()))?;
+    Ok(true)
 }
 
+/// Loads a playlist the user picks in a native dialog. `None`: cancelled.
 #[tauri::command]
-fn playlist_read(path: String) -> Result<String> {
-    playlists::read_playlist(Path::new(&path)).map_err(|e| AppError::Msg(e.to_string()))
+async fn playlist_read(app: AppHandle) -> Result<Option<PickedText>> {
+    let Some(path) = dialogs::pick_file(&app, "Cargar lista", PLAYLIST_FILTER).await? else {
+        return Ok(None);
+    };
+    let text = playlists::read_playlist(&path).map_err(|e| AppError::Msg(e.to_string()))?;
+    Ok(Some(PickedText {
+        path: path.to_string_lossy().to_string(),
+        text,
+    }))
 }
 
 fn lrc_path_for(track: &Path) -> PathBuf {
@@ -846,13 +1013,53 @@ mod library_command_tests {
     }
 
     #[test]
-    fn only_skin_archives_are_readable() {
-        assert!(is_skin_file(Path::new("a.wsz")));
-        assert!(is_skin_file(Path::new("A.WSZ")));
-        assert!(is_skin_file(Path::new("skin.zip")));
-        assert!(!is_skin_file(Path::new("song.flac")));
-        assert!(!is_skin_file(Path::new("noext")));
-        assert!(!is_skin_file(Path::new("evil.wsz.exe")));
+    fn saved_roots_that_are_unsafe_are_dropped() {
+        let kept = safe_roots(vec![
+            r"C:\".into(),
+            r"C:\Windows\System32".into(),
+            r"D:\Music".into(),
+        ]);
+        assert_eq!(kept, vec![r"D:\Music".to_string()]);
+    }
+
+    #[test]
+    fn the_webview_can_remove_roots_but_not_add_them() {
+        let current = vec![r"D:\Music".to_string(), r"E:\Rips".to_string()];
+        let removed = roots_after_removal(vec![r"e:\rips\".into()], &current).unwrap();
+        assert_eq!(
+            removed,
+            vec![r"E:\Rips".to_string()],
+            "spelling comes from the saved root"
+        );
+        assert_eq!(
+            roots_after_removal(vec![], &current).unwrap(),
+            Vec::<String>::new()
+        );
+        for sneaky in [r"C:\", r"D:\Music\sub", r"F:\Other"] {
+            let err =
+                roots_after_removal(vec![r"D:\Music".into(), sneaky.into()], &current).unwrap_err();
+            assert!(err.to_string().contains("selector"), "{sneaky}: {err}");
+        }
+    }
+
+    #[test]
+    fn picking_a_folder_validates_and_appends_it() {
+        let base = std::env::temp_dir().join(format!("rayao-addroot-{}", std::process::id()));
+        std::fs::create_dir_all(&base).unwrap();
+        let current = vec![r"D:\Music".to_string()];
+        let added = roots_with(&current, &base).unwrap();
+        assert_eq!(added.len(), 2);
+        assert_eq!(added[0], r"D:\Music");
+        // Already present (any spelling): nothing is duplicated.
+        let again = roots_with(&added, &base).unwrap();
+        assert_eq!(again, added);
+        // A drive root, a missing folder and a file are refused.
+        assert!(roots_with(&current, Path::new(r"C:\")).is_err());
+        assert!(roots_with(&current, &base.join("missing")).is_err());
+        let file = base.join("f.txt");
+        std::fs::write(&file, "x").unwrap();
+        assert!(roots_with(&current, &file).is_err());
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
@@ -864,37 +1071,44 @@ mod library_command_tests {
     }
 
     #[test]
-    fn save_lrc_never_overwrites() {
-        let dir = std::env::temp_dir().join(format!("rayao-lrc-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let track = dir.join("t.flac");
+    fn lrc_is_written_only_next_to_library_tracks_and_never_overwrites() {
+        let base = std::env::temp_dir().join(format!("rayao-lrc-{}", std::process::id()));
+        let lib = base.join("lib");
+        let elsewhere = base.join("elsewhere");
+        std::fs::create_dir_all(&lib).unwrap();
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        let roots = vec![lib.to_string_lossy().to_string()];
+        let text = |p: &Path| p.to_string_lossy().to_string();
+
+        let track = lib.join("t.flac");
         std::fs::write(&track, "x").unwrap();
-        save_lrc_next_to_track(track.to_string_lossy().to_string(), "[00:01.00]a".into()).unwrap();
+        write_lrc(&text(&track), "[00:01.00]a", &roots).unwrap();
         assert_eq!(
-            std::fs::read_to_string(dir.join("t.lrc")).unwrap(),
+            std::fs::read_to_string(lib.join("t.lrc")).unwrap(),
             "[00:01.00]a"
         );
-        let err =
-            save_lrc_next_to_track(track.to_string_lossy().to_string(), "otro".into()).unwrap_err();
+        let err = write_lrc(&text(&track), "otro", &roots).unwrap_err();
         assert!(err.to_string().contains("no se sobrescribe"));
         assert_eq!(
-            std::fs::read_to_string(dir.join("t.lrc")).unwrap(),
+            std::fs::read_to_string(lib.join("t.lrc")).unwrap(),
             "[00:01.00]a"
         );
-        let _ = std::fs::remove_dir_all(&dir);
-    }
 
-    #[test]
-    fn read_skin_file_rejects_other_extensions_and_oversized_files() {
-        let dir = std::env::temp_dir().join(format!("rayao-skin-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let flac = dir.join("x.flac");
-        std::fs::write(&flac, "x").unwrap();
-        assert!(read_skin_bytes(&flac).is_err());
-        let skin = dir.join("s.wsz");
-        std::fs::write(&skin, b"PK..").unwrap();
-        assert_eq!(read_skin_bytes(&skin).unwrap(), b"PK..");
-        let _ = std::fs::remove_dir_all(&dir);
+        // Outside the roots, not a FLAC, or too large: error and no file created.
+        let stray = elsewhere.join("s.flac");
+        std::fs::write(&stray, "x").unwrap();
+        assert!(write_lrc(&text(&stray), "x", &roots).is_err());
+        assert!(!elsewhere.join("s.lrc").exists());
+        let exe = lib.join("run.exe");
+        std::fs::write(&exe, "x").unwrap();
+        assert!(write_lrc(&text(&exe), "x", &roots).is_err());
+        assert!(!lib.join("run.lrc").exists());
+        let other = lib.join("u.flac");
+        std::fs::write(&other, "x").unwrap();
+        let huge = "x".repeat(lyrics_cache::MAX_VALUE_BYTES + 1);
+        assert!(write_lrc(&text(&other), &huge, &roots).is_err());
+        assert!(!lib.join("u.lrc").exists());
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
@@ -991,6 +1205,39 @@ async fn album_cover_stage(
     album_blocking(move || album::stage_cover(&dir, &bytes)).await
 }
 
+/// The user picks a cover image in a native dialog opened here; it is validated and
+/// staged like a downloaded one. `None`: cancelled.
+#[tauri::command]
+async fn album_cover_pick(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Option<album::StagedCover>> {
+    let Some(path) = dialogs::pick_file(
+        &app,
+        "Elegir portada",
+        dialogs::Filter {
+            name: "Imagen JPEG o PNG",
+            extensions: &["jpg", "jpeg", "png"],
+        },
+    )
+    .await?
+    else {
+        return Ok(None);
+    };
+    let dir = state.library.staged_dir.clone();
+    album_blocking(move || album::stage_cover_file(&dir, &path))
+        .await
+        .map(Some)
+}
+
+/// The staged image, for the preview (binary response).
+#[tauri::command]
+async fn album_cover_staged(state: State<'_, AppState>) -> Result<tauri::ipc::Response> {
+    let dir = state.library.staged_dir.clone();
+    let bytes = album_blocking(move || album::staged_cover_bytes(&dir)).await?;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
 #[tauri::command]
 async fn album_apply_edit(
     state: State<'_, AppState>,
@@ -1018,13 +1265,29 @@ async fn album_set_aside(
 
 #[tauri::command]
 async fn album_add_track(
+    app: AppHandle,
     state: State<'_, AppState>,
     folder: String,
-    source: String,
+    track_number: u32,
     set: std::collections::BTreeMap<String, String>,
-) -> Result<LibraryIndex> {
+) -> Result<Option<LibraryIndex>> {
+    let title = format!("Archivo FLAC para la pista {track_number}");
+    let Some(source) = dialogs::pick_file(
+        &app,
+        &title,
+        dialogs::Filter {
+            name: "FLAC",
+            extensions: &["flac"],
+        },
+    )
+    .await?
+    else {
+        return Ok(None);
+    };
     let ctx = album_ctx(&state);
-    album_blocking(move || album::add_track(&ctx, &folder, &source, &set)).await
+    album_blocking(move || album::add_track(&ctx, &folder, &source.to_string_lossy(), &set))
+        .await
+        .map(Some)
 }
 
 /// Runs `RayaoEngine split` to the end. It does not use the rip's job slot: it
@@ -1162,6 +1425,7 @@ async fn start_rip(
     state: State<'_, AppState>,
     request: serde_json::Value,
 ) -> Result<()> {
+    check_out_dir(&request)?;
     // Hand the request over as a file: it carries user-edited titles with
     // arbitrary characters, which is safer than a giant command line.
     let dir = app
@@ -1358,7 +1622,6 @@ pub fn run() {
             track_lyrics_embedded,
             lyrics_cache_get,
             lyrics_cache_set,
-            read_skin_file,
             skins_list,
             skins_trash_list,
             skins_save,
@@ -1372,6 +1635,10 @@ pub fn run() {
             eq_profiles_set,
             eq_export_apo,
             eq_import_file,
+            library_root_add,
+            open_album_folder,
+            album_cover_pick,
+            album_cover_staged,
             playlist_write,
             playlist_read,
             taskbar::taskbar_set_playing,

@@ -1,5 +1,6 @@
 import { useCallback, useImperativeHandle, useState, type Ref } from "react";
-import { openPath, revealItemInDir } from "@tauri-apps/plugin-opener";
+import { revealItemInDir } from "@tauri-apps/plugin-opener";
+import { playerApi } from "../api.ts";
 import { Icon } from "../../components/Icon.tsx";
 import { Menu, type MenuEntry } from "../../components/Menu.tsx";
 import type { Point } from "../../components/menuLogic.ts";
@@ -51,7 +52,7 @@ export function AlbumManager({ ref, index, onIndex, currentPath, onBeforeSave, o
   async function openFolder(album: Album) {
     setMessage(null);
     try {
-      await openPath(album.folder);
+      await playerApi.openFolder(album.folder);
     } catch {
       try {
         await revealItemInDir(album.folder);

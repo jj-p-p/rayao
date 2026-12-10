@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { open, save } from "@tauri-apps/plugin-dialog";
 import { Icon } from "../../components/Icon.tsx";
 import { playerApi } from "../api.ts";
 import type { Album, Track } from "../types.ts";
@@ -166,11 +165,10 @@ export function EqPanel({ open: isOpen, store, current, albums, fallback, onFall
 
   async function importFile() {
     try {
-      const chosen = await open({ multiple: false, title: "Configuración de Equalizer APO o Peace", filters: [{ name: "Configuración APO", extensions: ["txt"] }] });
-      if (typeof chosen !== "string" || !chosen) return;
-      const text = await playerApi.eqImportFile(chosen);
-      const name = chosen.split(/[\\/]/).pop() ?? "APO";
-      setImporting({ ...fromApoConfig(text, name), file: chosen });
+      const picked = await playerApi.eqImportFile();
+      if (!picked) return;
+      const name = picked.path.split(/[\\/]/).pop() ?? "APO";
+      setImporting({ ...fromApoConfig(picked.text, name), file: picked.path });
     } catch (err) {
       onError("No se pudo importar: " + errorText(err));
     }
@@ -178,9 +176,7 @@ export function EqPanel({ open: isOpen, store, current, albums, fallback, onFall
 
   async function exportFile() {
     try {
-      const target = await save({ title: "Exportar a Equalizer APO", defaultPath: "config.txt", filters: [{ name: "Configuración APO", extensions: ["txt"] }] });
-      if (!target) return;
-      await playerApi.eqExportApo(target, toApoConfig({ ...live, name: current?.album ?? "Rayao" }));
+      await playerApi.eqExportApo(toApoConfig({ ...live, name: current?.album ?? "Rayao" }));
     } catch (err) {
       onError("No se pudo exportar: " + errorText(err));
     }
