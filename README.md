@@ -1,5 +1,9 @@
 # Rayao
 
+[![CI](https://github.com/jj-p-p/rayao/actions/workflows/ci.yml/badge.svg)](https://github.com/jj-p-p/rayao/actions/workflows/ci.yml)
+[![CodeQL](https://github.com/jj-p-p/rayao/actions/workflows/codeql.yml/badge.svg)](https://github.com/jj-p-p/rayao/actions/workflows/codeql.yml)
+[![Release](https://img.shields.io/github/v/release/jj-p-p/rayao)](https://github.com/jj-p-p/rayao/releases/latest)
+
 Rayao is a Windows desktop application that rips audio CDs in bit-perfect quality. It reads
 the disc in secure mode, verifies the result against AccurateRip and CUETools DB (CTDB) and
 repairs damaged sectors using the parity data that other users have already shared. It is
@@ -14,6 +18,25 @@ Rayao is built with Tauri v2, Rust and React/TypeScript, and published under GPL
 > The user interface is in Spanish, on purpose. The documentation and the code are in
 > English. Spanish UI strings quoted in the documentation are followed by their English
 > meaning the first time they appear.
+
+## Download
+
+[![Download Rayao](https://img.shields.io/github/v/release/jj-p-p/rayao?label=Download&style=for-the-badge)](https://github.com/jj-p-p/rayao/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/jj-p-p/rayao/total?style=for-the-badge)](https://github.com/jj-p-p/rayao/releases)
+
+Download `Rayao_<version>_x64-setup.exe` from the [latest release](https://github.com/jj-p-p/rayao/releases/latest)
+and run it: it installs for the current user, without administrator rights (see Requirements).
+
+The installer is not code-signed, so Windows SmartScreen may say "Windows protected your PC":
+choose "More info" and then "Run anyway". Before that you can check the file:
+
+- its SHA-256 is listed in the release notes and in `SHA256SUMS.txt`
+  (`Get-FileHash .\Rayao_<version>_x64-setup.exe`);
+- it carries a GitHub build provenance attestation, which proves it was built by this
+  repository's release workflow from the tagged commit:
+  `gh attestation verify Rayao_<version>_x64-setup.exe --repo jj-p-p/rayao`.
+
+Security problems: see [SECURITY.md](SECURITY.md).
 
 ## Features
 
@@ -97,6 +120,13 @@ original is kept in `original (imagen completa)` (original (full image)). A trun
 damaged image is rejected without touching anything.
 
 ## Tests
+
+`python -I scripts/cargo-cooldown.py` checks that no `src-tauri/Cargo.lock` version is yanked or
+younger than 7 days (`--apply` fixes the lock); the release workflow runs it and refuses to
+publish otherwise. The tests below also run in CI on every push and pull request.
+Three manual Rust tests read real rips and are `#[ignore]`d: set `RAYAO_REAL_FLAC`,
+`RAYAO_REAL_ALBUM` or `RAYAO_PROBE` and run `cargo test -- --include-ignored`; without the
+variable they fail instead of passing.
 
 ```powershell
 cd src-tauri; cargo test; cd ..             # Rust shell (FLAC parser and writer, library, skins, taskbar, ...)
