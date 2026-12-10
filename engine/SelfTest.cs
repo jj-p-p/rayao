@@ -228,6 +228,7 @@ namespace Rayao.Engine
             RunCueFileChecks();
             RunCoverFetchChecks();
             RunNetworkChecks();
+            RunVerdictChecks();
             RunSplitChecks();
 
             Console.Error.WriteLine("selftest: {0} ok, {1} fallidas", _passed, _failed);
@@ -381,6 +382,128 @@ namespace Rayao.Engine
                     catch (UnsafeCueFileException) { }
                     return Snapshot(root).SequenceEqual(before);
                 }));
+        }
+
+        // --------------------------------------- verdict: sources and failed sectors (F-01b, F-18)
+
+        private static void RunVerdictChecks()
+        {
+            Check("F-18/F-01: Verdict.Compute cubre la tabla completa de fuentes, sectores fallidos y reparacion",
+                () =>
+                {
+                    var rows = new object[][]
+                    {
+                        // failed, ar, ctdbMatch, repaired, expected
+                        new object[] { 3, ArState.Match, false, false, "failed-sectors" },
+                        new object[] { 3, ArState.Match, true, false, "failed-sectors" },
+                        new object[] { 1, ArState.NoEntry, true, false, "failed-sectors" },
+                        new object[] { 0, ArState.Match, false, false, "accuraterip" },
+                        new object[] { 0, ArState.Match, true, false, "accuraterip" },
+                        new object[] { 0, ArState.NoEntry, true, false, "ctdb-only" },
+                        new object[] { 0, ArState.Mismatch, true, false, "ctdb-only" },
+                        new object[] { 0, ArState.Unreachable, true, false, "ctdb-only" },
+                        new object[] { 0, ArState.NoEntry, false, false, "unverified" },
+                        new object[] { 0, ArState.Mismatch, false, false, "unverified" },
+                        new object[] { 5, ArState.Match, true, true, "repaired-accuraterip" },
+                        new object[] { 5, ArState.NoEntry, true, true, "repaired-ctdb-only" },
+                        new object[] { 5, ArState.Mismatch, true, true, "repaired-unconfirmed" },
+                        new object[] { 5, ArState.Unreachable, true, true, "repaired-unconfirmed" },
+                    };
+                    foreach (var r in rows)
+                    {
+                        string got = Verdict.Compute((int)r[0], (ArState)r[1], (bool)r[2], (bool)r[3]);
+                        if (got != (string)r[4]) return Fail(string.Join(",", r) + " -> " + got);
+                    }
+                    return true;
+                });
+
+            Check("F-18/F-01: solo AccurateRip hace 'accurate'; CTDB solo, sectores fallidos y no verificado nunca",
+                () => Verdict.IsAccurate("accuraterip") && Verdict.IsAccurate("repaired-accuraterip")
+                    && !Verdict.IsAccurate("ctdb-only") && !Verdict.IsAccurate("repaired-ctdb-only")
+                    && !Verdict.IsAccurate("repaired-unconfirmed") && !Verdict.IsAccurate("failed-sectors")
+                    && !Verdict.IsAccurate("unverified") && !Verdict.IsAccurate("not-repaired") && !Verdict.IsAccurate(null));
+
+            Check("F-01: ArStateFrom distingue coincidencia, discrepancia, sin entrada y base inalcanzable",
+                () => Verdict.ArStateFrom(null, true) == ArState.Match
+                    && Verdict.ArStateFrom(null, false) == ArState.Mismatch
+                    && Verdict.ArStateFrom("disk not present in database", false) == ArState.NoEntry
+                    && Verdict.ArStateFrom("database access error: The remote name could not be resolved", false) == ArState.Unreachable);
+
+            Check("F-18: un rip con sectores fallidos nunca sale accurate aunque AccurateRip diga que coincide",
+                () =>
+                {
+                    var done = new RipDone { failedSectors = 3 };
+                    Verdict.ApplyRip(done, ArState.Match, ctdbMatch: true);
+                    return !done.accurate && done.verification == "failed-sectors";
+                });
+
+            Check("F-01: ApplyRip marca 'accurate' solo con AccurateRip y deja ctdb-only distinguible",
+                () =>
+                {
+                    var ar = new RipDone(); Verdict.ApplyRip(ar, ArState.Match, false);
+                    var ctdb = new RipDone(); Verdict.ApplyRip(ctdb, ArState.NoEntry, true);
+                    var none = new RipDone(); Verdict.ApplyRip(none, ArState.NoEntry, false);
+                    return ar.accurate && ar.verification == "accuraterip"
+                        && !ctdb.accurate && ctdb.verification == "ctdb-only"
+                        && !none.accurate && none.verification == "unverified";
+                });
+
+            Check("F-18/F-01: tras reparar, accurate depende de la re-verificacion con AccurateRip, no de CTDB",
+                () =>
+                {
+                    var confirmed = new RipDone { failedSectors = 4 }; Verdict.ApplyRip(confirmed, ArState.NoEntry, false);
+                    Verdict.ApplyRepair(confirmed, "repaired-accuraterip");
+                    var ctdbOnly = new RipDone { failedSectors = 4 }; Verdict.ApplyRip(ctdbOnly, ArState.NoEntry, false);
+                    Verdict.ApplyRepair(ctdbOnly, "repaired-ctdb-only");
+                    var failedRepair = new RipDone { failedSectors = 4 }; Verdict.ApplyRip(failedRepair, ArState.NoEntry, false);
+                    Verdict.ApplyRepair(failedRepair, null);
+                    return confirmed.accurate && confirmed.verification == "repaired-accuraterip" && confirmed.failedSectors == 4
+                        && !ctdbOnly.accurate && ctdbOnly.verification == "repaired-ctdb-only"
+                        && !failedRepair.accurate && failedRepair.verification == "failed-sectors";
+                });
+
+            Check("F-01/F-18: el protocolo lleva 'verification' en done y en repair-done",
+                () =>
+                {
+                    var done = JsonConvert.DeserializeObject<Dictionary<string, object>>(JsonConvert.SerializeObject(new RipDone { verification = "ctdb-only" }));
+                    var rep = JsonConvert.DeserializeObject<Dictionary<string, object>>(JsonConvert.SerializeObject(new RepairDone { verification = "repaired-ctdb-only" }));
+                    return (string)done["verification"] == "ctdb-only" && (string)rep["verification"] == "repaired-ctdb-only"
+                        && (string)done["ev"] == "done" && (string)rep["ev"] == "repair-done";
+                });
+
+            Check("F-18: AppendLogNote deja el log original y agrega la nota en UTF-8 con BOM",
+                () => WithTempDir(dir =>
+                {
+                    string log = Path.Combine(dir, "Album.log");
+                    File.WriteAllText(log, "Registro original con ñ y acentos: lectura\r\n", new System.Text.UTF8Encoding(true));
+                    string original = Session.ReadTextSafe(log);
+                    string note = Verdict.LogNote("failed-sectors", 7, new[] { 2 });
+                    string returned = Commands.AppendLogNote(log, original, note);
+                    byte[] raw = File.ReadAllBytes(log);
+                    string onDisk = Session.ReadTextSafe(log);
+                    return raw[0] == 0xEF && raw[1] == 0xBB && raw[2] == 0xBF
+                        && onDisk == returned && onDisk.StartsWith("Registro original con ñ y acentos") && onDisk.Contains("NO está completa");
+                }));
+
+            if (Environment.GetEnvironmentVariable("RAYAO_SELFTEST_NET") == "1")
+                Check("F-01 (red): CheckAccurateRip lee los archivos del disco y consulta AccurateRip por https",
+                    () => WithAlbum((cue, dir, pcm) =>
+                    {
+                        var check = Commands.CheckAccurateRip(cue);
+                        return check.tracks.Count == 3 && (check.state == ArState.NoEntry || check.state == ArState.Mismatch)
+                            ? true : Fail("estado " + check.state + ", pistas " + check.tracks.Count);
+                    }));
+
+            Check("F-18: la nota del log nombra los sectores y las pistas, y distingue CTDB solo de AccurateRip",
+                () =>
+                {
+                    string failed = Verdict.LogNote("failed-sectors", 7, new[] { 2, 5 });
+                    string ctdb = Verdict.LogNote("ctdb-only", 0, new int[0]);
+                    string ar = Verdict.LogNote("accuraterip", 0, new int[0]);
+                    return failed.Contains("7") && failed.Contains("2, 5") && failed.Contains("NO está completa")
+                        && ctdb.Contains("sin autenticar") && !ctdb.Contains("NO está completa")
+                        && ar.Contains("AccurateRip") && !ar.Contains("sin autenticar");
+                });
         }
 
         // ---------------------------------------------- transport security (F-01a)

@@ -294,7 +294,6 @@ namespace Rayao.Engine
                     cuePath = sheet.OutputPath,
                     outDir = sheet.OutputDir,
                     failedSectors = failed,
-                    accurate = sheet.ArVerify.ARStatus == null && sheet.ArVerify.WorstConfidence() > 0,
                     elapsedSeconds = (DateTime.Now - started).TotalSeconds,
                 };
                 bool ctdbOk = sheet.CTDB.QueryExceptionStatus == WebExceptionStatus.Success;
@@ -318,9 +317,13 @@ namespace Rayao.Engine
                     if (tr.ctdbConfidence <= 0) done.ctdbAccurate = false;
                     done.tracks.Add(tr);
                 }
+                // The verdict never rests on CTDB alone and never ignores unread sectors (Verdict.cs).
+                Verdict.ApplyRip(done, ArStateOf(sheet.ArVerify), done.ctdbAccurate);
                 var logPath = Path.ChangeExtension(sheet.OutputPath, ".log");
                 done.logPath = File.Exists(logPath) ? logPath : null;
                 done.logText = Session.ReadTextSafe(logPath) ?? sheet.AccurateRipLog;
+                done.logText = AppendLogNote(done.logPath, done.logText,
+                    Verdict.LogNote(done.verification, failed, done.tracks.Where(t => t.failedSectors > 0).Select(t => t.number).ToList()));
 
                 // Final tags, written by Rayao with retries (see Tagger.cs).
                 Out.Status("Escribiendo etiquetas...");
@@ -347,6 +350,9 @@ namespace Rayao.Engine
                             done.status = rep.status;
                             done.tracks = rep.tracks;
                             done.logText = rep.logText ?? done.logText;
+                            // `accurate` after a repair is AccurateRip's re-check of the repaired files, never CTDB's word.
+                            Verdict.ApplyRepair(done, rep.verification);
+                            done.logText = AppendLogNote(done.logPath, done.logText, Verdict.LogNote(rep.verification, 0, null));
                         }
                     }
                     catch (Exception ex)
@@ -436,7 +442,6 @@ namespace Rayao.Engine
                     cuePath = cuePath,
                     outDir = Path.GetDirectoryName(cuePath),
                     failedSectors = 0,
-                    accurate = sheet.ArVerify.ARStatus == null && sheet.ArVerify.WorstConfidence() > 0,
                     ctdbAccurate = ctdbFound,
                     elapsedSeconds = (DateTime.Now - started).TotalSeconds,
                 };
@@ -455,6 +460,7 @@ namespace Rayao.Engine
                     if (tr.ctdbConfidence <= 0) done.ctdbAccurate = false;
                     done.tracks.Add(tr);
                 }
+                Verdict.ApplyRip(done, ArStateOf(sheet.ArVerify), done.ctdbAccurate);
                 var logPath = Path.ChangeExtension(cuePath, ".log");
                 done.logPath = File.Exists(logPath) ? logPath : null;
                 done.logText = Session.ReadTextSafe(logPath) ?? sheet.AccurateRipLog;
@@ -472,6 +478,71 @@ namespace Rayao.Engine
             catch (StopException)
             {
                 Out.Emit(new StoppedEvent());
+            }
+            finally
+            {
+                _active = null;
+                try { sheet.Close(); } catch { }
+            }
+        }
+
+        /// <summary>What AccurateRip said, folded into one state (every track must match for Match).</summary>
+        internal static ArState ArStateOf(AccurateRipVerify ar)
+        {
+            return Verdict.ArStateFrom(ar.ARStatus, ar.ARStatus == null && ar.WorstConfidence() > 0);
+        }
+
+        /// <summary>
+        /// Appends the verdict to the rip's own .log so that the file says the same as the
+        /// protocol, and returns the text to embed. The log is rewritten as UTF-8 with BOM:
+        /// appending raw bytes to a log CUETools wrote in another encoding would garble it.
+        /// </summary>
+        internal static string AppendLogNote(string logPath, string logText, string note)
+        {
+            string text = (logText ?? "").TrimEnd() + Environment.NewLine + Environment.NewLine + note + Environment.NewLine;
+            if (logPath != null)
+            {
+                try { File.WriteAllText(logPath, text, new System.Text.UTF8Encoding(true)); }
+                catch (Exception ex) { Out.Status("No se pudo anotar el resultado en el log: " + ex.Message); }
+            }
+            return text;
+        }
+
+        public class ArCheck
+        {
+            public ArState state;
+            public List<TrackResultDto> tracks = new List<TrackResultDto>();
+        }
+
+        /// <summary>
+        /// Independent AccurateRip pass over the files a cue names: decodes them and compares.
+        /// It does not trust the sheet that wrote them (nor CTDB), so what it reports is what
+        /// is really on disk.
+        /// </summary>
+        internal static ArCheck CheckAccurateRip(string cuePath)
+        {
+            var config = Session.NewConfig();
+            config.createEACLOG = false;
+            var sheet = new CUESheet(config);
+            try
+            {
+                sheet.Open(cuePath);
+                Activate(sheet);
+                sheet.Action = CUEAction.Verify;
+                sheet.UseAccurateRip();
+                sheet.Go();
+                _active = null;
+                var check = new ArCheck { state = ArStateOf(sheet.ArVerify) };
+                for (int i = 0; i < sheet.TrackCount; i++)
+                    check.tracks.Add(new TrackResultDto
+                    {
+                        number = i + 1,
+                        title = sheet.Metadata.Tracks[i].Title,
+                        arConfidence = sheet.ArVerify.ARStatus == null ? sheet.ArVerify.Confidence(i) : 0,
+                        arTotal = sheet.ArVerify.ARStatus == null ? sheet.ArVerify.Total(i) : 0,
+                        arCrc = sheet.ArVerify.CRC(i).ToString("X8"),
+                    });
+                return check;
             }
             finally
             {
@@ -508,6 +579,8 @@ namespace Rayao.Engine
             public string status;
             /// <summary>Why nothing was repaired (null when repaired).</summary>
             public string repairStatus;
+            /// <summary>Verdict.cs value; "not-repaired" when nothing was written.</summary>
+            public string verification = Verdict.NotRepaired;
             public string cuePath;
             public string logText;
             public List<TrackResultDto> tracks = new List<TrackResultDto>();
@@ -586,12 +659,13 @@ namespace Rayao.Engine
                 if (!wrote)
                 {
                     outcome.repaired = false;
+                    outcome.verification = Verdict.NotRepaired;
                     outcome.repairStatus = sheet.CTDB.DBStatus != null
                         ? "CUETools DB no tiene esta edición: " + sheet.CTDB.DBStatus
                         : "Ninguna entrada de CUETools DB con paridad coincide lo suficiente para reconstruir esta copia (" + status + ").";
                     if (createdRepairDir) TryDeleteEmptyDir(repairDir);
                     if (emitDone)
-                        Out.Emit(new RepairDone { repaired = false, status = status, repairStatus = outcome.repairStatus, cuePath = cuePath, tracks = new List<TrackResultDto>() });
+                        Out.Emit(new RepairDone { repaired = false, status = status, repairStatus = outcome.repairStatus, verification = outcome.verification, cuePath = cuePath, tracks = new List<TrackResultDto>() });
                     return outcome;
                 }
 
@@ -609,7 +683,22 @@ namespace Rayao.Engine
                         failedSectors = 0,
                     });
                 }
+                string stagedCue = Path.Combine(repairDir, Path.GetFileNameWithoutExtension(cuePath) + ".cue");
                 sheet.Close();
+
+                // CTDB is reachable only over http, so its parity is not proof of anything. Read the
+                // repaired files back and ask AccurateRip (https) before saying they are good.
+                Out.Status("Comprobando el resultado con AccurateRip...");
+                ArCheck check;
+                try { check = CheckAccurateRip(stagedCue); }
+                catch (StopException) { throw; }
+                catch (Exception ex)
+                {
+                    Out.Status("No se pudo comprobar con AccurateRip: " + ex.Message);
+                    check = new ArCheck { state = ArState.Unreachable };
+                }
+                if (check.tracks.Count > 0) outcome.tracks = check.tracks;
+                outcome.verification = Verdict.Compute(0, check.state, true, true);
 
                 outcome.repaired = true;
                 if (!inPlace)
@@ -619,7 +708,7 @@ namespace Rayao.Engine
                     var acc = Directory.GetFiles(repairDir, "*.accurip").FirstOrDefault();
                     outcome.logText = acc != null ? Session.ReadTextSafe(acc) : null;
                     if (emitDone)
-                        Out.Emit(new RepairDone { repaired = true, status = status, cuePath = outcome.cuePath, tracks = outcome.tracks });
+                        Out.Emit(new RepairDone { repaired = true, status = status, verification = outcome.verification, cuePath = outcome.cuePath, tracks = outcome.tracks });
                     return outcome;
                 }
 
@@ -628,7 +717,7 @@ namespace Rayao.Engine
                 var accurip = Directory.GetFiles(srcDir, "*.accurip").FirstOrDefault();
                 outcome.logText = accurip != null ? Session.ReadTextSafe(accurip) : null;
                 if (emitDone)
-                    Out.Emit(new RepairDone { repaired = true, status = status, cuePath = outcome.cuePath, tracks = outcome.tracks });
+                    Out.Emit(new RepairDone { repaired = true, status = status, verification = outcome.verification, cuePath = outcome.cuePath, tracks = outcome.tracks });
                 return outcome;
             }
             finally
