@@ -410,6 +410,9 @@ namespace Rayao.Engine
         public static void Verify(string cuePath, bool retag)
         {
             if (!File.Exists(cuePath)) throw new Exception("No existe el cue: " + cuePath);
+            // Before CUETools opens anything: every FILE line must stay inside the cue's folder,
+            // because --retag writes tags into the files the cue names.
+            var audio = CueAudioFiles(cuePath);
             var config = Session.NewConfig();
             config.createEACLOG = false;
             var sheet = new CUESheet(config);
@@ -431,7 +434,6 @@ namespace Rayao.Engine
                 _active = null;
 
                 // The sheet's OutputStyle is meaningless when verifying: derive the layout from the cue.
-                var audio = CueAudioFiles(cuePath);
                 bool image = audio.Count == 1 && sheet.TrackCount > 1;
                 bool ctdbFound = sheet.CTDB.QueryExceptionStatus == WebExceptionStatus.Success && sheet.CTDB.DBStatus == null;
                 var done = new RipDone
@@ -533,6 +535,9 @@ namespace Rayao.Engine
         public static RepairOutcome Repair(string cuePath, string outDir, bool emitDone)
         {
             if (!File.Exists(cuePath)) throw new Exception("No existe el cue: " + cuePath);
+            // Before CUETools opens anything and before any folder is created: repair moves
+            // the files the cue names, so every FILE line must stay inside the cue's folder.
+            var albumFiles = AlbumFiles(cuePath);
             var config = Session.NewConfig();
             config.createEACLOG = false; // don't pretend the repaired copy is a fresh rip log
             var outcome = new RepairOutcome { cuePath = cuePath };
@@ -610,7 +615,6 @@ namespace Rayao.Engine
                         failedSectors = 0,
                     });
                 }
-                var albumFiles = AlbumFiles(cuePath);
                 sheet.Close();
 
                 outcome.repaired = true;
@@ -913,10 +917,9 @@ namespace Rayao.Engine
                 while ((line = reader.ReadLine()) != null)
                 {
                     line = line.Trim();
-                    var file = Regex.Match(line, "^FILE\\s+(?:\"(.+?)\"|(\\S+))\\s+\\w+$", RegexOptions.IgnoreCase);
-                    if (file.Success)
+                    string name = CueFiles.ParseFileLine(line);
+                    if (name != null)
                     {
-                        string name = file.Groups[1].Success ? file.Groups[1].Value : file.Groups[2].Value;
                         if (!layout.Files.Contains(name, StringComparer.OrdinalIgnoreCase)) layout.Files.Add(name);
                         continue;
                     }
@@ -1190,9 +1193,9 @@ namespace Rayao.Engine
                 string line;
                 while ((line = reader.ReadLine()) != null)
                 {
-                    var m = Regex.Match(line.Trim(), "^FILE\\s+(?:\"(.+?)\"|(\\S+))\\s+\\w+$", RegexOptions.IgnoreCase);
-                    if (!m.Success) continue;
-                    string path = ResolveCueFile(dir, m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value);
+                    string name = CueFiles.ParseFileLine(line);
+                    if (name == null) continue;
+                    string path = ResolveCueFile(dir, name);
                     if (!audio.Contains(path)) audio.Add(path);
                 }
             }
@@ -1201,13 +1204,15 @@ namespace Rayao.Engine
 
         /// <summary>
         /// A rip often keeps in its cue the name of the WAV it read, next to the FLAC that
-        /// WAV became. The exact name always wins.
+        /// WAV became. The exact name always wins. Only files inside the cue's folder are
+        /// ever returned (see CueFiles): absolute names, "..", streams and links that
+        /// lead out are refused with an UnsafeCueFileException.
         /// </summary>
         private static string ResolveCueFile(string dir, string name)
         {
-            string path = Path.Combine(dir, name);
+            string path = CueFiles.ResolveInside(dir, name);
             if (File.Exists(path)) return path;
-            string flac = Path.ChangeExtension(path, ".flac");
+            string flac = CueFiles.ResolveInside(dir, Path.ChangeExtension(name, ".flac"));
             if (File.Exists(flac)) return flac;
             throw new FileNotFoundException("El cue nombra un archivo que no existe: " + name, path);
         }
@@ -1225,6 +1230,12 @@ namespace Rayao.Engine
             string keepDirName = KeepDirName, Action<string, string> move = null)
         {
             move = move ?? File.Move;
+            // Defense in depth: AlbumFiles already refuses names that leave the folder, but a
+            // list built any other way must not be able to move a file from somewhere else.
+            string fullSrc = Path.GetFullPath(srcDir);
+            foreach (var f in albumFiles)
+                if (!CueFiles.IsInside(fullSrc, Path.GetFullPath(f)))
+                    throw new UnsafeCueFileException("Rayao no mueve archivos de fuera de la carpeta del disco: " + f + ". No se tocó nada.");
             string keep = UniqueDir(Path.Combine(srcDir, keepDirName));
             Directory.CreateDirectory(keep);
             var moved = new List<KeyValuePair<string, string>>(); // from -> to

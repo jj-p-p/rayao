@@ -225,11 +225,178 @@ namespace Rayao.Engine
                 () => Commands.ExtractPath("El proceso no puede obtener acceso al archivo 'C:\\x\\09. Pista.flac' porque está en uso.") == "C:\\x\\09. Pista.flac"
                     && Commands.ExtractPath("sin comillas") == "sin comillas");
 
+            RunCueFileChecks();
             RunSplitChecks();
 
             Console.Error.WriteLine("selftest: {0} ok, {1} fallidas", _passed, _failed);
             Out.Emit(new { ev = "result", passed = _passed, failed = _failed });
             return _failed == 0 ? 0 : 1;
+        }
+
+        // ------------------------------------------------- cue FILE confinement (F-05)
+
+        private static string CueWith(string dir, string cueName, params string[] fileNames)
+        {
+            string cue = Path.Combine(dir, cueName);
+            string text = "";
+            for (int i = 0; i < fileNames.Length; i++)
+                text += "FILE \"" + fileNames[i] + "\" WAVE\r\n  TRACK 0" + (i + 1) + " AUDIO\r\n    INDEX 01 00:00:00\r\n";
+            File.WriteAllText(cue, text);
+            return cue;
+        }
+
+        /// <summary>root\album (the cue's folder, with a.flac) and root\outside, plus root\x.flac above the album.</summary>
+        private static bool WithHostileLayout(Func<string, string, string, bool> body)
+        {
+            return WithTempDir(root =>
+            {
+                string album = Path.Combine(root, "album"), outside = Path.Combine(root, "outside");
+                Directory.CreateDirectory(album);
+                Directory.CreateDirectory(outside);
+                File.WriteAllText(Path.Combine(root, "x.flac"), "ajeno");
+                File.WriteAllText(Path.Combine(outside, "win.ini"), "ajeno");
+                File.WriteAllText(Path.Combine(outside, "y.flac"), "ajeno");
+                File.WriteAllText(Path.Combine(album, "a.flac"), "propio");
+                return body(root, album, outside);
+            });
+        }
+
+        private static string[] HostileCueNames(string outside)
+        {
+            return new[]
+            {
+                Path.Combine(outside, "win.ini"),   // absolute
+                @"..\x.flac", "../x.flac",          // up and out
+                "a.flac:ads", "a.flac::$DATA",      // alternate data stream
+                @"\\127.0.0.1\c$\x.flac",           // UNC
+                @"\x.flac", "C:x.flac",             // rooted without a drive, drive-relative
+                @"sub\..\..\x.flac",                // out through a subfolder
+            };
+        }
+
+        private static void RunCueFileChecks()
+        {
+            Check("F-05: CueAudioFiles rechaza FILE absolutos, con '..', flujos ':' y UNC (el archivo ajeno existe)",
+                () => WithHostileLayout((root, album, outside) =>
+                {
+                    foreach (var name in HostileCueNames(outside))
+                    {
+                        string cue = CueWith(album, "Album.cue", name);
+                        try { Commands.CueAudioFiles(cue); return Fail("aceptó " + name); }
+                        catch (UnsafeCueFileException) { }
+                    }
+                    return true;
+                }));
+
+            Check("F-05: AlbumFiles con un FILE hostil se niega y no mueve ni crea nada",
+                () => WithHostileLayout((root, album, outside) =>
+                {
+                    string cue = CueWith(album, "Album.cue", "a.flac", Path.Combine(outside, "y.flac"));
+                    var before = Snapshot(root);
+                    try { Commands.AlbumFiles(cue); return Fail("no se negó"); }
+                    catch (UnsafeCueFileException) { }
+                    return Snapshot(root).SequenceEqual(before);
+                }));
+
+            Check("F-05: un FILE normal, en subcarpeta o con el WAV ya convertido a FLAC, resuelve dentro de la carpeta",
+                () => WithHostileLayout((root, album, outside) =>
+                {
+                    Directory.CreateDirectory(Path.Combine(album, "CD2"));
+                    File.WriteAllText(Path.Combine(album, "CD2", "b.flac"), "x");
+                    File.WriteAllText(Path.Combine(album, "c.flac"), "x");
+                    string cue = CueWith(album, "Album.cue", "a.flac", @"CD2\b.flac", "c.wav");
+                    var files = Commands.CueAudioFiles(cue);
+                    return files.Count == 3
+                        && files[0] == Path.Combine(album, "a.flac")
+                        && files[1] == Path.Combine(album, "CD2", "b.flac")
+                        && files[2] == Path.Combine(album, "c.flac");
+                }));
+
+            Check("F-05: una junction dentro de la carpeta que apunta afuera no se sigue",
+                () => WithHostileLayout((root, album, outside) =>
+                {
+                    string link = Path.Combine(album, "link");
+                    if (!MakeJunction(link, outside)) return Fail("no se pudo crear la junction");
+                    string cue = CueWith(album, "Album.cue", @"link\y.flac");
+                    try { Commands.CueAudioFiles(cue); return Fail("siguió la junction"); }
+                    catch (UnsafeCueFileException) { }
+                    // The link itself is not the problem: where it leads is.
+                    return File.ReadAllText(Path.Combine(outside, "y.flac")) == "ajeno";
+                }));
+
+            Check("F-05: SwapInPlace no mueve un archivo de fuera de la carpeta aunque la lista lo incluya",
+                () => WithHostileLayout((root, album, outside) =>
+                {
+                    string staging = Path.Combine(album, "_rayao_reparando");
+                    Directory.CreateDirectory(staging);
+                    File.WriteAllText(Path.Combine(staging, "a.flac"), "nuevo");
+                    var before = Snapshot(root);
+                    var list = new List<string> { Path.Combine(album, "a.flac"), Path.Combine(outside, "y.flac") };
+                    try { Commands.SwapInPlace(album, staging, list); return Fail("movió"); }
+                    catch (UnsafeCueFileException) { }
+                    return Snapshot(root).SequenceEqual(before);
+                }));
+
+            Check("F-05: una línea FILE que el motor no sabe leer se rechaza en vez de ignorarse",
+                () => WithHostileLayout((root, album, outside) =>
+                {
+                    string cue = Path.Combine(album, "Album.cue");
+                    File.WriteAllText(cue, "FILE \"a.flac\"\r\n  TRACK 01 AUDIO\r\n");
+                    try { Commands.CueAudioFiles(cue); return Fail("CueAudioFiles aceptó la línea"); }
+                    catch (UnsafeCueFileException) { }
+                    try { Commands.ReadCueLayout(cue); return Fail("ReadCueLayout aceptó la línea"); }
+                    catch (UnsafeCueFileException) { }
+                    return true;
+                }));
+
+            Check("F-05: repair con un cue hostil se niega antes de abrir nada y deja las dos carpetas intactas",
+                () => WithHostileLayout((root, album, outside) =>
+                {
+                    string cue = CueWith(album, "Album.cue", "a.flac", Path.Combine(outside, "y.flac"));
+                    var before = Snapshot(root);
+                    try { Commands.Repair(cue, null, emitDone: false); return Fail("repair no se negó"); }
+                    catch (UnsafeCueFileException) { }
+                    return Snapshot(root).SequenceEqual(before);
+                }));
+
+            Check("F-05: verify --retag con un cue hostil se niega y no escribe etiquetas en el archivo ajeno",
+                () => WithHostileLayout((root, album, outside) =>
+                {
+                    string cue = CueWith(album, "Album.cue", Path.Combine(outside, "y.flac"));
+                    var before = Snapshot(root);
+                    try { Commands.Verify(cue, retag: true); return Fail("verify no se negó"); }
+                    catch (UnsafeCueFileException) { }
+                    return Snapshot(root).SequenceEqual(before);
+                }));
+
+            Check("F-05: split con un cue que nombra una imagen absoluta se niega sin tocar nada",
+                () => WithHostileLayout((root, album, outside) =>
+                {
+                    string cue = Path.Combine(album, "Album.cue");
+                    File.WriteAllText(cue, "FILE \"" + Path.Combine(outside, "y.flac") + "\" WAVE\r\n  TRACK 01 AUDIO\r\n    INDEX 01 00:00:00\r\n  TRACK 02 AUDIO\r\n    INDEX 01 00:02:00\r\n");
+                    var before = Snapshot(root);
+                    try { Commands.Split(cue, null, true, null); return Fail("split no se negó"); }
+                    catch (UnsafeCueFileException) { }
+                    return Snapshot(root).SequenceEqual(before);
+                }));
+        }
+
+        private static bool MakeJunction(string link, string target)
+        {
+            var info = new System.Diagnostics.ProcessStartInfo("cmd.exe", "/c mklink /J \"" + link + "\" \"" + target + "\"")
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+            };
+            using (var p = System.Diagnostics.Process.Start(info))
+            {
+                p.StandardOutput.ReadToEnd();
+                p.StandardError.ReadToEnd();
+                p.WaitForExit();
+                return p.ExitCode == 0 && Directory.Exists(link);
+            }
         }
 
         // ---------------------------------------------------------------- split
@@ -723,7 +890,7 @@ namespace Rayao.Engine
                     string inner = Path.Combine(sub, "Album.cue");
                     File.WriteAllText(inner, File.ReadAllText(cue).Replace("\"Album.flac\"", "\"..\\Album.flac\""), new System.Text.UTF8Encoding(true));
                     string message = RefusalLeavesAlbumIntact(inner, dir);
-                    return message != null && message.Contains("fuera de su carpeta") ? true : Fail(message);
+                    return message != null && message.Contains("sale de la carpeta del cue") ? true : Fail(message);
                 }));
 
             Check("split niega una plantilla que daría el mismo nombre a dos pistas",
