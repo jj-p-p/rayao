@@ -343,6 +343,29 @@ mod tests {
     }
 
     #[test]
+    fn bad_templates_are_not_stored_or_started_and_the_defaults_are_fine() {
+        let defaults = serde_json::json!({
+            "outDir": "",
+            "folderTemplate": "%artist%\\[%year% - ]%album%[ '('disc %discnumberandname%')'][ '('%unique%')']\\%artist% - %album%",
+            "trackTemplate": "%tracknumber%. %title%",
+        });
+        assert!(settings_text(&defaults).is_ok());
+        assert!(check_out_dir(&defaults).is_ok());
+        for (key, bad) in [
+            ("folderTemplate", r"C:\Windows\%album%"),
+            ("folderTemplate", r"\Windows\x"),
+            ("folderTemplate", r"%artist%\..\..\x"),
+            ("trackTemplate", r"..\..\evil"),
+            ("trackTemplate", "/abs/%title%"),
+            ("trackTemplate", "%title%:stream"),
+        ] {
+            let doc = serde_json::json!({ key: bad });
+            assert!(settings_text(&doc).is_err(), "{key} {bad}");
+            assert!(check_out_dir(&doc).is_err(), "{key} {bad}");
+        }
+    }
+
+    #[test]
     fn settings_over_one_mebibyte_are_refused() {
         let small = serde_json::json!({ "outDir": "C:\\Music" });
         assert!(settings_text(&small).is_ok());
@@ -460,15 +483,21 @@ fn cap_log_entry(entry: &str) -> String {
     format!("{} ...[truncated]", &entry[..end])
 }
 
-/// The rip output folder, when the document names one, must be an acceptable folder
-/// (not a drive root, the profile or a system folder).
+/// What a rip request or the settings may name: the output folder must be an acceptable
+/// folder (not a drive root, the profile or a system folder) and the folder and track
+/// templates must stay relative to it. The engine checks the same; this is the shell's
+/// own gate before anything is stored or started.
 fn check_out_dir(document: &serde_json::Value) -> Result<()> {
-    match document.get("outDir").and_then(|v| v.as_str()) {
-        Some(dir) if !dir.trim().is_empty() => {
-            paths::check_user_folder(Path::new(dir.trim())).map_err(AppError::Msg)
-        }
-        _ => Ok(()),
+    let text = |key: &str| document.get(key).and_then(|v| v.as_str());
+    if let Some(dir) = text("outDir").filter(|d| !d.trim().is_empty()) {
+        paths::check_user_folder(Path::new(dir.trim())).map_err(AppError::Msg)?;
     }
+    for key in ["folderTemplate", "trackTemplate"] {
+        if let Some(template) = text(key) {
+            paths::check_template(key, template).map_err(AppError::Msg)?;
+        }
+    }
+    Ok(())
 }
 
 /// Largest settings document the shell will write.

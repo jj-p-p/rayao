@@ -4,7 +4,7 @@
 //! so a drive root, the user profile or a system folder must never qualify.
 
 use crate::album::{comparable, is_within};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Component, Path, PathBuf, Prefix};
 
 /// The folders that are off limits, resolved once from the environment.
 pub struct Protected {
@@ -43,6 +43,13 @@ pub fn check_user_folder_with(path: &Path, protected: &Protected) -> Result<(), 
     if path.components().any(|c| matches!(c, Component::ParentDir)) {
         return refuse("la ruta contiene «..»");
     }
+    // `\\.\C:\...` and `\\?\GLOBALROOT\...` name devices and volumes, not folders that can
+    // be compared with the protected ones; only plain, UNC and verbatim-disk/UNC forms pass.
+    if let Some(Component::Prefix(p)) = path.components().next() {
+        if matches!(p.kind(), Prefix::DeviceNS(_) | Prefix::Verbatim(_)) {
+            return refuse("es una ruta de dispositivo o de volumen");
+        }
+    }
     let Some(parts) = comparable(path) else {
         return refuse("la ruta debe ser absoluta");
     };
@@ -57,6 +64,30 @@ pub fn check_user_folder_with(path: &Path, protected: &Protected) -> Result<(), 
     for dir in &protected.system_dirs {
         if is_within(path, dir) || is_within(dir, path) {
             return refuse("es una carpeta del sistema");
+        }
+    }
+    Ok(())
+}
+
+/// A rip name template (`folderTemplate`, `trackTemplate`) is relative by construction:
+/// the engine puts it under the output folder. Refuses what would leave it: a leading
+/// separator, a drive letter or any `:` (also alternate data streams), and `..` segments.
+/// `\` and `/` between segments stay allowed (the default folder template nests folders)
+/// and so do the `%placeholders%` and `[ ... ]` groups.
+pub fn check_template(name: &str, template: &str) -> Result<(), String> {
+    let refuse = |why: &str| Err(format!("La plantilla {name} no es válida: {why}."));
+    let t = template.trim();
+    if t.starts_with(['\\', '/']) {
+        return refuse("no puede empezar con una barra");
+    }
+    if t.contains(':') {
+        return refuse("no puede llevar «:» (unidades o flujos de datos)");
+    }
+    for segment in t.split(['\\', '/']) {
+        // Windows ignores trailing dots and spaces, so ". ." is as good as "..".
+        let seg = segment.trim();
+        if !seg.is_empty() && seg.chars().all(|c| c == '.' || c == ' ') {
+            return refuse("no puede llevar «..»");
         }
     }
     Ok(())
@@ -146,6 +177,55 @@ mod tests {
             r"C:\Music\..\Windows",
         ] {
             assert!(refused(p), "{p:?} was accepted");
+        }
+    }
+
+    #[test]
+    fn device_and_verbatim_namespaces_are_refused() {
+        for p in [
+            r"\\.\C:\Windows",
+            r"\\.\C:\Users\ana\Music",
+            r"\\.\GLOBALROOT\Device\HarddiskVolume1\Windows",
+            r"\\?\GLOBALROOT\Device\HarddiskVolume1\Windows",
+            r"\\?\Volume{01234567-89ab-cdef-0123-456789abcdef}\Windows",
+            r"\\?\C:\Windows",
+            r"\\?\UNC\server\share",
+        ] {
+            assert!(refused(p), "{p} was accepted");
+        }
+        // A plain folder in verbatim form keeps working.
+        assert!(!refused(r"\\?\D:\Music"));
+    }
+
+    #[test]
+    fn templates_cannot_leave_the_output_folder() {
+        for bad in [
+            r"\Windows\%album%",
+            "/etc/%album%",
+            r"C:\Windows\%album%",
+            "C:%album%",
+            r"%artist%\..\..\Windows\x",
+            r"..\x",
+            "a/../b",
+            "%artist%/.. /x",
+            "%artist%:stream",
+            "%title%.txt:evil",
+            "",
+        ] {
+            assert!(
+                check_template("folderTemplate", bad).is_err() || bad.is_empty(),
+                "{bad:?} was accepted"
+            );
+        }
+        for good in [
+            "%tracknumber%. %title%",
+            "%artist%\\[%year% - ]%album%[ '('disc %discnumberandname%')'][ '('%unique%')']\\%artist% - %album%",
+            "%artist%/%album%",
+            "CD%discnumber%\\%tracknumber% - %title%",
+            "a..b\\%title%",
+            "",
+        ] {
+            assert!(check_template("trackTemplate", good).is_ok(), "{good:?} was refused");
         }
     }
 
