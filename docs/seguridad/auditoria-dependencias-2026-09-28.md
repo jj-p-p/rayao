@@ -325,7 +325,7 @@ Minimum set to keep:
 
 - Root: CUETools.Processor, Codecs, CDImage, AccurateRip, CTDB, CTDB.Types, Ripper, Parity,
   Compression (referenced by Processor), Codecs.LossyWAV (idem), TagLibSharp,
-  Newtonsoft.Json, Freedb, DeviceId, License.txt. (CUEControls.dll and ProgressODoom.dll are
+  Newtonsoft.Json, DeviceId, License.txt. (Freedb.dll was removed on 2026-12-10: gnudb over plain http, never called by the engine: `CUESheet.LookupAlbumInfo` is its only caller inside CUETools.Processor and the engine does not use it; `selftest` checks it is absent and never loaded.) (CUEControls.dll and ProgressODoom.dll are
   WinForms controls of the GUI; probably dispensable, verify with `selftest`.)
 - `plugins\`: CUETools.Ripper.SCSI.dll, Bwg.Scsi.dll, Bwg.Logging.dll, Bwg.Hardware.dll,
   CUETools.Codecs.Flake.dll. Optional: CUETools.Codecs.libFLAC.dll +

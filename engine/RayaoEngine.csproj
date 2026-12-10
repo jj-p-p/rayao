@@ -58,6 +58,9 @@
     the layout must be preserved exactly.
   -->
   <Target Name="CopyCueTools" AfterTargets="Build">
+    <!-- Freedb.dll (gnudb over plain http) left the vendor tree: Copy never deletes, so an old
+         build folder would keep shipping it, and Tauri bundles all of this folder. -->
+    <Delete Files="$(OutDir)Freedb.dll" />
     <ItemGroup>
       <!-- The vendor tree is already trimmed to what Rayao uses (docs/seguridad, seccion 5.2); copy it verbatim. -->
       <CueToolsFiles Include="$(CueToolsDir)\**\*.*" />

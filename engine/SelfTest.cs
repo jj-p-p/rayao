@@ -230,6 +230,7 @@ namespace Rayao.Engine
             RunNetworkChecks();
             RunVerdictChecks();
             RunSplitChecks();
+            RunFinalChecks();
 
             Console.Error.WriteLine("selftest: {0} ok, {1} fallidas", _passed, _failed);
             Out.Emit(new { ev = "result", passed = _passed, failed = _failed });
@@ -508,8 +509,22 @@ namespace Rayao.Engine
 
         // ---------------------------------------------- transport security (F-01a)
 
+        /// <summary>Runs after every other check, so "was it ever loaded" covers all of them.</summary>
+        private static void RunFinalChecks()
+        {
+            Check("F-16: Freedb.dll (gnudb por http) no se distribuye y ningun camino del motor lo carga",
+                () =>
+                {
+                    string dir = AppDomain.CurrentDomain.BaseDirectory;
+                    if (Directory.GetFiles(dir, "Freedb*.dll", SearchOption.AllDirectories).Length > 0) return Fail("Freedb.dll sigue en " + dir);
+                    // Open, encode, split, the AccurateRip pass and the rest ran without it.
+                    return !AppDomain.CurrentDomain.GetAssemblies().Any(a => a.GetName().Name == "Freedb");
+                });
+        }
+
         private static void RunNetworkChecks()
         {
+
             NetSecurity.Initialize();
 
             Check("F-01: las URL de AccurateRip que usa el DLL salen por https (WebRequest.Create)",
