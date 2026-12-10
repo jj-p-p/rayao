@@ -227,6 +227,7 @@ namespace Rayao.Engine
 
             RunCueFileChecks();
             RunCoverFetchChecks();
+            RunNetworkChecks();
             RunSplitChecks();
 
             Console.Error.WriteLine("selftest: {0} ok, {1} fallidas", _passed, _failed);
@@ -380,6 +381,79 @@ namespace Rayao.Engine
                     catch (UnsafeCueFileException) { }
                     return Snapshot(root).SequenceEqual(before);
                 }));
+        }
+
+        // ---------------------------------------------- transport security (F-01a)
+
+        private static void RunNetworkChecks()
+        {
+            NetSecurity.Initialize();
+
+            Check("F-01: las URL de AccurateRip que usa el DLL salen por https (WebRequest.Create)",
+                () =>
+                {
+                    var map = new Dictionary<string, string>
+                    {
+                        { "http://www.accuraterip.com/accuraterip/DriveOffsets.bin", "https://www.accuraterip.com/accuraterip/DriveOffsets.bin" },
+                        { "http://www.accuraterip.com/accuraterip/a/f/9/dBAR-013-0001afb7-000bd8ba-0e0ba601.bin", "https://www.accuraterip.com/accuraterip/a/f/9/dBAR-013-0001afb7-000bd8ba-0e0ba601.bin" },
+                    };
+                    foreach (var kv in map)
+                    {
+                        var req = System.Net.WebRequest.Create(kv.Key);
+                        if (!(req is System.Net.HttpWebRequest) || req.RequestUri.AbsoluteUri != kv.Value) return Fail(kv.Key + " -> " + req.RequestUri);
+                    }
+                    return true;
+                });
+
+            Check("F-01: la reescritura no toca otros hosts, ni hosts que solo empiezan igual",
+                () =>
+                {
+                    foreach (var url in new[] { "http://db.cuetools.net/lookup2.php?version=3&ctdb=1", "http://www.accuraterip.com.evil.example/accuraterip/DriveOffsets.bin",
+                                                "http://evil.example/www.accuraterip.com/", "http://coverartarchive.org/x" })
+                    {
+                        var req = System.Net.WebRequest.Create(url);
+                        if (req.RequestUri.AbsoluteUri != new Uri(url).AbsoluteUri) return Fail(url + " -> " + req.RequestUri);
+                    }
+                    return NetSecurity.UpgradeAccurateRip(new Uri("http://www.accuraterip.com:8080/x")).Scheme == "http";
+                });
+
+            Check("F-01: TLS 1.2 o mas, sin protocolos viejos, y ningun callback de validacion de certificados",
+                () =>
+                {
+                    var p = System.Net.ServicePointManager.SecurityProtocol;
+                    if ((p & System.Net.SecurityProtocolType.Tls12) == 0) return Fail("sin TLS 1.2: " + p);
+                    if ((p & (System.Net.SecurityProtocolType.Ssl3 | System.Net.SecurityProtocolType.Tls | System.Net.SecurityProtocolType.Tls11)) != 0) return Fail("protocolos viejos: " + p);
+                    return System.Net.ServicePointManager.ServerCertificateValidationCallback == null;
+                });
+
+            Check("F-01: ningun DLL de CUETools distribuido ni el motor tocan la validacion de certificados",
+                () =>
+                {
+                    string dir = AppDomain.CurrentDomain.BaseDirectory;
+                    var needle = System.Text.Encoding.ASCII.GetBytes("ServerCertificateValidationCallback");
+                    foreach (var file in Directory.GetFiles(dir, "*.dll", SearchOption.AllDirectories))
+                        if (IndexOf(File.ReadAllBytes(file), needle) >= 0) return Fail("lo menciona " + file);
+                    // The engine's own assembly must not assign it either (this check lives in the same assembly,
+                    // so the name is built at run time to avoid matching itself).
+                    string exe = System.Reflection.Assembly.GetEntryAssembly().Location;
+                    string name = "ServerCertificate" + "ValidationCallback";
+                    var bytes = File.ReadAllBytes(exe);
+                    int first = IndexOf(bytes, System.Text.Encoding.ASCII.GetBytes(name));
+                    // A reference to the property appears once in the metadata when the code reads it
+                    // (the check above); setting it would add a second reference in the IL.
+                    return first < 0 || IndexOf(bytes, System.Text.Encoding.ASCII.GetBytes("set_" + name)) < 0;
+                });
+        }
+
+        private static int IndexOf(byte[] haystack, byte[] needle)
+        {
+            for (int i = 0; i + needle.Length <= haystack.Length; i++)
+            {
+                int j = 0;
+                while (j < needle.Length && haystack[i + j] == needle[j]) j++;
+                if (j == needle.Length) return i;
+            }
+            return -1;
         }
 
         // ------------------------------------------------------ cover fetch (F-04)

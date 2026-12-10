@@ -39,6 +39,9 @@ namespace Rayao.Engine
                 return 2;
             }
 
+            // Before any CUETools code can open a connection: AccurateRip over https, TLS 1.2 or newer.
+            NetSecurity.Initialize();
+
             var opts = ParseOptions(args, 1);
             try
             {
