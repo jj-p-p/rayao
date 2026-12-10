@@ -132,8 +132,16 @@ class Cdp {
         else ok(msg.result);
       }
     });
+    // If the browser goes away, every pending call fails instead of waiting forever.
+    this.closed = null;
+    ws.addEventListener("close", () => {
+      this.closed = new Error("se cerró la conexión con el navegador");
+      for (const { fail } of this.pending.values()) fail(this.closed);
+      this.pending.clear();
+    });
   }
   send(method, params = {}) {
+    if (this.closed) return Promise.reject(this.closed);
     const id = ++this.id;
     return new Promise((ok, fail) => {
       this.pending.set(id, { ok, fail });
@@ -230,6 +238,7 @@ async function main() {
     await new Promise((ok, fail) => {
       ws.addEventListener("open", ok);
       ws.addEventListener("error", fail);
+      ws.addEventListener("close", () => fail(new Error("se cerró la conexión con el navegador")));
     });
     const cdp = new Cdp(ws);
     await cdp.send("Page.enable");
