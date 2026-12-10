@@ -86,3 +86,25 @@ test("the IPC bridges never let the webview name a path to read or write", () =>
   assert.ok(!/read_skin_file/.test(sources), "read_skin_file was removed");
   assert.ok(!/"album_add_track"[^)]*source/.test(sources), "album_add_track must not take a source path");
 });
+
+test("the production CSP does not allow eval but keeps WebAssembly compilation for Milkdrop", () => {
+  const conf = JSON.parse(read("src-tauri/tauri.conf.json")) as { app: { security: { csp: string } } };
+  const scriptSrc = conf.app.security.csp.split(";").map((d) => d.trim()).find((d) => d.startsWith("script-src ")) ?? "";
+  assert.ok(scriptSrc.includes("'wasm-unsafe-eval'"), scriptSrc);
+  assert.ok(!scriptSrc.includes("'unsafe-eval'"), `script-src must not allow eval: ${scriptSrc}`);
+  assert.ok(!scriptSrc.includes("'unsafe-inline'"), scriptSrc);
+});
+
+test("the Milkdrop tuning keeps the options Webamp passes to Butterchurn", () => {
+  // Webamp's own visualizer passes onlyUseWASM: true, so Butterchurn never calls new Function
+  // on preset equations (verified against the bundled presets under a CSP without
+  // 'unsafe-eval'). The tuning must spread the caller's options, not replace them.
+  const director = read("src/player/milkdropDirector.ts");
+  assert.ok(/createVisualizer\(context, canvas, \{ \.\.\.options, \.\.\.MESH \}\)/.test(director), "tuneButterchurn must spread the original options");
+  assert.ok(!/onlyUseWASM\s*:\s*false/.test(director));
+});
+
+test("native file drops stay on: the webview never receives dropped files", () => {
+  const conf = JSON.parse(read("src-tauri/tauri.conf.json")) as { app: { windows: Array<{ dragDropEnabled?: boolean }> } };
+  for (const w of conf.app.windows) assert.equal(w.dragDropEnabled, true);
+});

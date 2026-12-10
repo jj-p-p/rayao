@@ -146,8 +146,9 @@ The shell writes `stop` or `pause` (toggles) to the engine's stdin, which calls
 
 ## Player: CSP and asset protocol
 
-- `script-src 'unsafe-eval'` (2026-09-29): Milkdrop compiles its presets with
-  `new Function`. User's decision; detail and risk in the addendum to ADR-0005.
+- `script-src` has no `'unsafe-eval'` (withdrawn 2026-12-10): Webamp runs Butterchurn with
+  `onlyUseWASM`, so Milkdrop presets are compiled to WebAssembly only. Evidence in the
+  addendum to ADR-0005.
 
 The player (Phase 5) needs the webview to read local files and run Milkdrop. Each opening
 of the CSP in `tauri.conf.json` has a concrete reason and is not widened more than
@@ -158,14 +159,18 @@ necessary:
 | `assetProtocol.enable` + `scope` | `true`, `["$AUDIO/**"]` | FLAC files are served to the `<audio>` element through `asset://` (`convertFileSrc`). The initial scope is the Music folder; at startup and when the library folders change, the shell widens the scope at runtime only to those folders and the cover cache (`allow_directory`). |
 | `media-src` | `'self' blob: asset: http://asset.localhost` | Playback of the library files; `blob:` for skins and audio loaded in memory. |
 | `img-src` | `blob: asset: http://asset.localhost` | Covers cached in app_local_data/covers and skin sprites decompressed in memory. |
-| `connect-src` | `blob: asset: http://asset.localhost https://lrclib.net` | `fetch` of local files and the only lyrics provider active by default (ADR-0006). `blob:` because Webamp 2.3.1 loads every skin with `fetch(url)`, including those the UI delivers from bytes read by `read_skin_file` as a `blob:` URL. |
+| `connect-src` | `blob: asset: http://asset.localhost https://lrclib.net` | `fetch` of local files and the only lyrics provider active by default (ADR-0006). `blob:` because Webamp 2.3.1 loads every skin with `fetch(url)`, including those the UI delivers from validated skin bytes as a `blob:` URL. |
 | `script-src` | `'wasm-unsafe-eval'` | Butterchurn compiles the Milkdrop presets to WebAssembly at runtime. `'unsafe-eval'` is not added. |
 | `worker-src` | `'self' blob:` | Decoder and visualizer workers. |
 
 Shell commands for the player: `library_roots_get/set`, `library_scan` (emits
 `rayao://library-progress`), `library_get`, `track_lyrics_embedded`,
-`lyrics_cache_get/set`, `read_skin_file` (only `.wsz`/`.zip`, 20 MB maximum) and
-`save_lrc_next_to_track` (never overwrites). FLAC metadata is read with a custom parser
+`lyrics_cache_get/set` (values up to 256 KB) and `save_lrc_next_to_track` (only next to a
+library FLAC, never overwrites). Skin archives are checked by `zipcheck.rs` (entry and size
+caps, ratio cap, every entry inflated and verified) and museum downloads by MD5
+(`md5.rs`). The webview never chooses a path: file and folder dialogs open from Rust
+(`dialogs.rs`), library roots and the output folder go through `paths.rs` (no drive roots,
+profile or system folders), and `open_album_folder` only opens a folder inside the library. FLAC metadata is read with a custom parser
 (`src-tauri/src/flac.rs`) that only walks the metadata blocks.
 Enabling `protocol-asset` in tauri adds the `http-range` crate (HTTP ranges for the
 `<audio>` element), verified with `scripts/cargo-cooldown.py`.

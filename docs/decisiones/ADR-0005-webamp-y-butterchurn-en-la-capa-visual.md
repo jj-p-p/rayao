@@ -94,3 +94,20 @@ not load remote scripts (`script-src` is still limited to `'self'`), the network
 restricted to the origins listed in `connect-src` and `img-src`, and the only code that can
 evaluate strings is the packaged bundle itself. If Butterchurn later distributes presets
 precompiled to WebAssembly, this permission is withdrawn.
+
+## Addendum 2026-12-10: `'unsafe-eval'` withdrawn from the production CSP
+
+Webamp 2.3.1 creates its Butterchurn visualizer with `onlyUseWASM: true`, and the presets it
+bundles carry their equations as EEL (`init_eqs_eel`, `frame_eqs_eel`, ...) for the
+WebAssembly path; none is marked `useJS`. With that option Butterchurn never reaches
+`loadJSPreset`, the only place that calls `new Function` on preset code. Rayao's
+`tuneButterchurn` spreads the options it receives, so the flag survives.
+
+Verification: the unmodified `webamp.butterchurn-bundle.min.mjs` was served with
+`script-src 'self' 'wasm-unsafe-eval'` (no `'unsafe-eval'`) in Chromium, playing a test tone with
+the Milkdrop window open. All 107 bundled presets (a superset of `MILKDROP_PRESETS`) were
+selected one after another: every one loaded, the visualizer drew, and there were no
+`securitypolicyviolation` events or page errors. The production `csp` in `tauri.conf.json` now
+has `'wasm-unsafe-eval'` only; `devCsp` is unchanged. `src/security.test.ts` asserts it.
+The earlier addendum is superseded. Presets dropped by the user are blocked separately
+(see the Milkdrop drop guard in `src/player/milkdropDirector.ts`).

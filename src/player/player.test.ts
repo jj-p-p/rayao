@@ -1314,6 +1314,23 @@ it("el director filtra los presets y nunca deja a Milkdrop sin visuales", () => 
   eq((all.log[all.log.length - 1] as { presets: unknown[] }).presets, presets);
 });
 
+it("el director descarta los presets que llegan después de la lista inicial (soltados por el usuario)", () => {
+  const presets = [{ name: "a" }, { name: "b" }];
+  const t = director({ allowedPresets: ["b"] });
+  t.send({ type: "GOT_BUTTERCHURN_PRESETS", presets });
+  const forwarded = () => t.log.filter((a) => a.type === "GOT_BUTTERCHURN_PRESETS").length;
+  eq(forwarded(), 1);
+  // Webamp dispatches the same action for files dropped on the Milkdrop window.
+  t.send({ type: "GOT_BUTTERCHURN_PRESETS", presets: [{ name: "evil" }] });
+  t.send({ type: "GOT_BUTTERCHURN_PRESETS", presets: [{ name: "b" }] });
+  eq(forwarded(), 1, "solo pasa la lista inicial");
+  // Without an allowlist (no filtering requested) nothing changes.
+  const open = director();
+  open.send({ type: "GOT_BUTTERCHURN_PRESETS", presets });
+  open.send({ type: "GOT_BUTTERCHURN_PRESETS", presets });
+  eq(open.log.filter((a) => a.type === "GOT_BUTTERCHURN_PRESETS").length, 2);
+});
+
 it("el director resuelve un preset perezoso antes de elegirlo", async () => {
   const t = director({ randomize: false });
   t.state.milkdrop.presets[1] = { name: "b", type: "UNRESOLVED", getPreset: async () => ({ json: 1 }) };

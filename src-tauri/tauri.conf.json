@@ -19,6 +19,7 @@
         "minWidth": 960,
         "minHeight": 640,
         "center": true,
+        "dragDropEnabled": true,
         "visible": false
       }
     ],
@@ -29,7 +30,7 @@
           "$AUDIO/**"
         ]
       },
-      "csp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: asset: http://asset.localhost https://r2.webampskins.org https://musicbrainz.org https://coverartarchive.org https://archive.org https://*.archive.org; media-src 'self' blob: asset: http://asset.localhost; font-src 'self' data:; connect-src ipc: http://ipc.localhost blob: data: asset: http://asset.localhost https://lrclib.net https://api.webamp.org https://r2.webampskins.org https://musicbrainz.org https://coverartarchive.org https://archive.org https://*.archive.org; object-src 'none'; base-uri 'self'",
+      "csp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: asset: http://asset.localhost https://r2.webampskins.org https://musicbrainz.org https://coverartarchive.org https://archive.org https://*.archive.org; media-src 'self' blob: asset: http://asset.localhost; font-src 'self' data:; connect-src ipc: http://ipc.localhost blob: data: asset: http://asset.localhost https://lrclib.net https://api.webamp.org https://r2.webampskins.org https://musicbrainz.org https://coverartarchive.org https://archive.org https://*.archive.org; object-src 'none'; base-uri 'self'",
       "devCsp": "default-src 'self' http://localhost:1430 ws://localhost:1430; script-src 'self' 'wasm-unsafe-eval' 'unsafe-eval' http://localhost:1430; worker-src 'self' blob:; style-src 'self' 'unsafe-inline' http://localhost:1430; img-src 'self' data: blob: asset: http://asset.localhost https://r2.webampskins.org https://musicbrainz.org https://coverartarchive.org https://archive.org https://*.archive.org; media-src 'self' blob: asset: http://asset.localhost; font-src 'self' data:; connect-src ipc: http://ipc.localhost blob: data: asset: http://asset.localhost https://lrclib.net https://api.webamp.org https://r2.webampskins.org https://musicbrainz.org https://coverartarchive.org https://archive.org https://*.archive.org http://localhost:1430 ws://localhost:1430"
     }
   },

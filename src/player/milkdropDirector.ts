@@ -76,6 +76,8 @@ export class MilkdropDirector {
   private timer: number | null = null;
   private readonly random: () => number;
   private readonly allowedPresets: ReadonlySet<string> | null;
+  /** The initial list was delivered; anything later came from the user dropping files. */
+  private presetsDelivered = false;
 
   constructor(options: { random?: () => number; allowedPresets?: readonly string[] } = {}) {
     this.random = options.random ?? Math.random;
@@ -93,6 +95,10 @@ export class MilkdropDirector {
           if (!a.butterchurn) break;
           return next({ ...a, butterchurn: tuneButterchurn(a.butterchurn, (node) => this.listen(node)) });
         case "GOT_BUTTERCHURN_PRESETS": {
+          // Webamp raises this action again for preset files dropped on the Milkdrop window;
+          // only the list it starts with (the one the allowlist is about) is accepted.
+          if (this.allowedPresets && this.presetsDelivered) return undefined;
+          this.presetsDelivered = true;
           const kept = this.allowedPresets ? a.presets?.filter((p) => this.allowedPresets?.has(p.name)) : a.presets;
           // A list that matches nothing must not leave Milkdrop without visuals.
           return next(kept?.length ? { ...a, presets: kept } : a);

@@ -186,3 +186,20 @@ Do it with no rip in progress: step 7 restarts Explorer. Keep
 
 A COM `S_OK` does not prove that the buttons exist (ADR-0015): the result of this section is
 what is seen on screen, not the absence of errors in the log.
+
+## 11. Dialogs opened by the shell (security hardening)
+
+These flows replaced paths chosen in the webview with native dialogs opened from Rust. They
+cannot be covered by automated tests because they need a human to answer the dialog.
+
+| Step | Action | Passed if |
+|---|---|---|
+| 1 | Library, "Agregar carpeta" | A native folder dialog opens. Choosing `C:\` or your user folder shows an error and adds nothing; choosing a Music subfolder adds it |
+| 2 | Equalizer, export to Equalizer APO. Save as an existing file | Windows asks before replacing it; cancelling the dialog changes nothing and shows no error |
+| 3 | Equalizer, import a `.txt` | A native file dialog opens; the preview of the import appears |
+| 4 | Queue, save list over an existing `.m3u8` | Windows asks before replacing it. Loading a list opens a native dialog and the tracks resolve relative to that file |
+| 5 | Skins, "Importar" a `.wsz` | A native file dialog opens and the skin is applied |
+| 6 | Album editor, choose a cover, and "agregar pista" with a FLAC | Native dialogs open; the cover preview shows the chosen image |
+| 7 | Library, open the folder of an album | The folder opens in Explorer |
+| 8 | Skins, "Ver en el museo" | The default browser opens skins.webamp.org |
+| 9 | Open the Milkdrop window and let it cycle for a minute | Visuals draw; `frontend.log` has no CSP violation lines |
