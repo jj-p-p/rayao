@@ -76,12 +76,16 @@ export function SettingsDrawer({ open: isOpen, settings, musicDir, meta, onClose
 
   const set = (patch: Partial<Settings>) => setDraft((d) => ({ ...d, ...patch }));
 
+  const [pickError, setPickError] = useState<string | null>(null);
+
   async function pickFolder() {
+    setPickError(null);
     try {
-      const chosen = await api.pickOutputFolder("Carpeta por defecto");
+      const chosen = await api.pickOutputFolder("Carpeta por defecto", draft.outDir || musicDir);
       if (chosen) set({ outDir: chosen });
-    } catch {
-      // cancelado
+    } catch (err) {
+      // A cancelled dialog resolves to null; an error here is a refused folder.
+      setPickError(typeof err === "string" ? err : String(err));
     }
   }
 
@@ -109,6 +113,7 @@ export function SettingsDrawer({ open: isOpen, settings, musicDir, meta, onClose
                   <Icon name="folder" />
                 </button>
               </div>
+              {pickError && <p className="notice warn small">{pickError}</p>}
             </div>
             <div className="field" style={{ marginTop: "0.75rem" }}>
               <label htmlFor="s-folder-template">Plantilla de carpeta y cue</label>

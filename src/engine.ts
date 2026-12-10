@@ -209,7 +209,7 @@ export const api = {
   startRip: (request: RipRequest) => invoke<void>("start_rip", { request }),
   startRepair: (cuePath: string) => invoke<void>("start_repair", { cuePath }),
   /** The shell opens the folder dialog; null when cancelled. */
-  pickOutputFolder: (title: string) => invoke<string | null>("pick_output_folder", { title }),
+  pickOutputFolder: (title: string, current: string) => invoke<string | null>("pick_output_folder", { title, current }),
   /** Shows a file or folder of the library or output folder in the file manager. */
   reveal: (path: string) => invoke<void>("reveal_path", { path }),
   control: (command: "stop" | "pause" | "kill") => invoke<void>("rip_control", { command }),

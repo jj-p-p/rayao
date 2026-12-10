@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { api, type LookupResult } from "../engine.ts";
 import { MODE_PRESETS, SPEED_PRESETS, type ReadMode, type Settings } from "../settings.ts";
 import { Icon } from "./Icon.tsx";
@@ -17,12 +18,16 @@ export function OptionsPanel({ settings, lookup, canRip, onChange, onRip }: Prop
   const risky = settings.mode === 0 || settings.speed === 0;
   const noReference = !lookup.accurateRip.found && !lookup.ctdb.found;
 
+  const [pickError, setPickError] = useState<string | null>(null);
+
   async function pickFolder() {
+    setPickError(null);
     try {
-      const chosen = await api.pickOutputFolder("Carpeta de destino");
+      const chosen = await api.pickOutputFolder("Carpeta de destino", settings.outDir);
       if (chosen) onChange({ outDir: chosen });
-    } catch {
-      // The dialog was canceled or is not available; the editable field keeps working.
+    } catch (err) {
+      // A cancelled dialog resolves to null; an error here is a refused folder.
+      setPickError(typeof err === "string" ? err : String(err));
     }
   }
 
@@ -79,6 +84,7 @@ export function OptionsPanel({ settings, lookup, canRip, onChange, onRip }: Prop
             <Icon name="folder" />
           </button>
         </div>
+        {pickError && <p className="notice warn small">{pickError}</p>}
         <div className="hint">Se crea una subcarpeta por artista y álbum según la plantilla de los ajustes.</div>
       </div>
 

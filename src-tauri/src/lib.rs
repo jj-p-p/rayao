@@ -752,8 +752,13 @@ fn reveal_path(app: AppHandle, state: State<AppState>, path: String) -> Result<(
 
 /// The rip output folder, chosen in a native dialog opened here. `None`: cancelled.
 #[tauri::command]
-async fn pick_output_folder(app: AppHandle, title: String) -> Result<Option<String>> {
-    let Some(chosen) = dialogs::pick_folder(&app, &title).await? else {
+async fn pick_output_folder(
+    app: AppHandle,
+    title: String,
+    current: Option<String>,
+) -> Result<Option<String>> {
+    let start = dialogs::start_dir(current.as_deref());
+    let Some(chosen) = dialogs::pick_folder(&app, &title, start).await? else {
         return Ok(None);
     };
     paths::check_user_folder(&chosen).map_err(AppError::Msg)?;
@@ -791,7 +796,7 @@ async fn library_root_add(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<Option<Vec<String>>> {
-    let Some(chosen) = dialogs::pick_folder(&app, "Carpeta de música").await? else {
+    let Some(chosen) = dialogs::pick_folder(&app, "Carpeta de música", None).await? else {
         return Ok(None);
     };
     let roots = roots_with(&current_roots(&state), &chosen)?;
