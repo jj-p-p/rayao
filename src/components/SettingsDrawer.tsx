@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { open } from "@tauri-apps/plugin-dialog";
-import type { ReleaseDto } from "../engine.ts";
+import { api, type ReleaseDto } from "../engine.ts";
 import { DEFAULT_SETTINGS, MODE_PRESETS, SPEED_PRESETS, TEMPLATE_VARS, type ReadMode, type Settings } from "../settings.ts";
 import { cleanseFileName, exampleVars, renderTemplate, type TemplateVars } from "../template.ts";
 import { Icon } from "./Icon.tsx";
@@ -79,8 +78,8 @@ export function SettingsDrawer({ open: isOpen, settings, musicDir, meta, onClose
 
   async function pickFolder() {
     try {
-      const chosen = await open({ directory: true, multiple: false, defaultPath: draft.outDir || undefined, title: "Carpeta por defecto" });
-      if (typeof chosen === "string" && chosen) set({ outDir: chosen });
+      const chosen = await api.pickOutputFolder("Carpeta por defecto");
+      if (chosen) set({ outDir: chosen });
     } catch {
       // cancelado
     }

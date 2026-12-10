@@ -208,6 +208,10 @@ export const api = {
   lookup: (drive: string) => invoke<LookupResult>("engine_lookup", { drive }),
   startRip: (request: RipRequest) => invoke<void>("start_rip", { request }),
   startRepair: (cuePath: string) => invoke<void>("start_repair", { cuePath }),
+  /** The shell opens the folder dialog; null when cancelled. */
+  pickOutputFolder: (title: string) => invoke<string | null>("pick_output_folder", { title }),
+  /** Shows a file or folder of the library or output folder in the file manager. */
+  reveal: (path: string) => invoke<void>("reveal_path", { path }),
   control: (command: "stop" | "pause" | "kill") => invoke<void>("rip_control", { command }),
 };
 

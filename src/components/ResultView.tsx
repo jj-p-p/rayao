@@ -1,6 +1,5 @@
 import { useState } from "react";
-import { revealItemInDir } from "@tauri-apps/plugin-opener";
-import type { RipDone } from "../engine.ts";
+import { api, type RipDone } from "../engine.ts";
 import { formatDuration, verdict, verifiedBy, type State, type Verdict } from "../state.ts";
 import { Icon, type IconName } from "./Icon.tsx";
 import { Console } from "./Console.tsx";
@@ -67,10 +66,10 @@ export function ResultView({ state, done, showAdvanced, onRepair, onAnother, onL
   async function openFolder() {
     const target = done.cuePath || done.outDir;
     try {
-      await revealItemInDir(target);
+      await api.reveal(target);
     } catch {
       try {
-        await revealItemInDir(done.outDir);
+        await api.reveal(done.outDir);
       } catch {
         // No file explorer available; the path is shown on screen anyway.
       }

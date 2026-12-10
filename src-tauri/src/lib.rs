@@ -702,6 +702,64 @@ fn roots_with(current: &[String], chosen: &Path) -> Result<Vec<String>> {
     Ok(out)
 }
 
+/// The `.cue` an engine repair may work on: an existing file with the `.cue` extension
+/// inside one of `places` (library roots and the output folder), links followed.
+fn repair_cue(cue: &str, places: &[String]) -> Result<PathBuf> {
+    let file = album::ensure_within_roots(cue, places).map_err(AppError::Msg)?;
+    let is_cue = file
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("cue"));
+    if !is_cue || !file.is_file() {
+        return Err(AppError::Msg(format!(
+            "No es un archivo .cue válido: {cue}"
+        )));
+    }
+    Ok(file)
+}
+
+/// A file or folder the UI may ask to see in the file manager: it must exist and lie
+/// inside one of `places`.
+fn reveal_target(path: &str, places: &[String]) -> Result<PathBuf> {
+    let target = album::ensure_within_roots(path, places).map_err(AppError::Msg)?;
+    if !target.exists() {
+        return Err(AppError::Msg(format!("No existe: {path}")));
+    }
+    Ok(target)
+}
+
+/// Where the UI may point the shell at: the library roots and the rip output folder.
+fn known_places(state: &AppState) -> Vec<String> {
+    let mut places = current_roots(state);
+    if let Some(out) = library::settings_out_dir(&state.settings_path) {
+        let out = out.trim().trim_end_matches(['\\', '/']).to_string();
+        let acceptable = !out.is_empty() && paths::check_user_folder(Path::new(&out)).is_ok();
+        if acceptable && !places.iter().any(|p| same_folder(p, &out)) {
+            places.push(out);
+        }
+    }
+    places
+}
+
+/// Shows a file or folder of the library or the output folder in the file manager.
+#[tauri::command]
+fn reveal_path(app: AppHandle, state: State<AppState>, path: String) -> Result<()> {
+    use tauri_plugin_opener::OpenerExt;
+    let target = reveal_target(&path, &known_places(&state))?;
+    app.opener()
+        .reveal_item_in_dir(target)
+        .map_err(|e| AppError::Msg(format!("No se pudo abrir el explorador: {e}")))
+}
+
+/// The rip output folder, chosen in a native dialog opened here. `None`: cancelled.
+#[tauri::command]
+async fn pick_output_folder(app: AppHandle, title: String) -> Result<Option<String>> {
+    let Some(chosen) = dialogs::pick_folder(&app, &title).await? else {
+        return Ok(None);
+    };
+    paths::check_user_folder(&chosen).map_err(AppError::Msg)?;
+    Ok(Some(chosen.to_string_lossy().to_string()))
+}
+
 /// Normalizes user-provided roots: trims, drops trailing separators and
 /// empties. Existence is checked separately so this stays pure.
 fn clean_roots(roots: Vec<String>) -> Vec<String> {
@@ -1042,6 +1100,63 @@ mod library_command_tests {
                 roots_after_removal(vec![r"D:\Music".into(), sneaky.into()], &current).unwrap_err();
             assert!(err.to_string().contains("selector"), "{sneaky}: {err}");
         }
+    }
+
+    fn scratch(tag: &str) -> (PathBuf, PathBuf, PathBuf) {
+        let base = std::env::temp_dir().join(format!("rayao-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let inside = base.join("lib");
+        let outside = base.join("elsewhere");
+        std::fs::create_dir_all(&inside).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        (base, inside, outside)
+    }
+
+    #[test]
+    fn repair_only_accepts_an_existing_cue_inside_the_known_folders() {
+        let (base, inside, outside) = scratch("repair");
+        let places = vec![inside.to_string_lossy().to_string()];
+        let text = |p: &Path| p.to_string_lossy().to_string();
+        let cue = inside.join("Album.CUE");
+        std::fs::write(&cue, "x").unwrap();
+        assert!(repair_cue(&text(&cue), &places).is_ok());
+
+        let stray = outside.join("a.cue");
+        std::fs::write(&stray, "x").unwrap();
+        assert!(
+            repair_cue(&text(&stray), &places).is_err(),
+            "outside the roots"
+        );
+        let exe = inside.join("run.exe");
+        std::fs::write(&exe, "x").unwrap();
+        assert!(repair_cue(&text(&exe), &places).is_err(), "not a .cue");
+        assert!(
+            repair_cue(&text(&inside.join("gone.cue")), &places).is_err(),
+            "missing"
+        );
+        let dir_cue = inside.join("dir.cue");
+        std::fs::create_dir_all(&dir_cue).unwrap();
+        assert!(
+            repair_cue(&text(&dir_cue), &places).is_err(),
+            "a folder named .cue"
+        );
+        assert!(repair_cue(&text(&inside.join("..\\elsewhere\\a.cue")), &places).is_err());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn reveal_only_accepts_existing_paths_inside_the_known_folders() {
+        let (base, inside, outside) = scratch("reveal");
+        let places = vec![inside.to_string_lossy().to_string()];
+        let text = |p: &Path| p.to_string_lossy().to_string();
+        let file = inside.join("a.flac");
+        std::fs::write(&file, "x").unwrap();
+        assert!(reveal_target(&text(&file), &places).is_ok());
+        assert!(reveal_target(&text(&inside), &places).is_ok());
+        assert!(reveal_target(&text(&outside), &places).is_err());
+        assert!(reveal_target(&text(&inside.join("missing.flac")), &places).is_err());
+        assert!(reveal_target(r"C:\Windows\System32\calc.exe", &places).is_err());
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
@@ -1450,7 +1565,16 @@ async fn start_rip(
 
 #[tauri::command]
 async fn start_repair(app: AppHandle, state: State<'_, AppState>, cue_path: String) -> Result<()> {
-    spawn_streaming(app, &state, vec!["repair".into(), "--cue".into(), cue_path])
+    let cue = repair_cue(&cue_path, &known_places(&state))?;
+    spawn_streaming(
+        app,
+        &state,
+        vec![
+            "repair".into(),
+            "--cue".into(),
+            cue.to_string_lossy().to_string(),
+        ],
+    )
 }
 
 /// `stop`, `pause` (toggles) or `kill`.
@@ -1638,6 +1762,8 @@ pub fn run() {
             eq_export_apo,
             eq_import_file,
             library_root_add,
+            reveal_path,
+            pick_output_folder,
             open_album_folder,
             album_cover_pick,
             album_cover_staged,

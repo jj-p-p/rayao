@@ -1,5 +1,4 @@
-import { open } from "@tauri-apps/plugin-dialog";
-import type { LookupResult } from "../engine.ts";
+import { api, type LookupResult } from "../engine.ts";
 import { MODE_PRESETS, SPEED_PRESETS, type ReadMode, type Settings } from "../settings.ts";
 import { Icon } from "./Icon.tsx";
 import { Toggle } from "./Toggle.tsx";
@@ -20,8 +19,8 @@ export function OptionsPanel({ settings, lookup, canRip, onChange, onRip }: Prop
 
   async function pickFolder() {
     try {
-      const chosen = await open({ directory: true, multiple: false, defaultPath: settings.outDir || undefined, title: "Carpeta de destino" });
-      if (typeof chosen === "string" && chosen) onChange({ outDir: chosen });
+      const chosen = await api.pickOutputFolder("Carpeta de destino");
+      if (chosen) onChange({ outDir: chosen });
     } catch {
       // The dialog was canceled or is not available; the editable field keeps working.
     }

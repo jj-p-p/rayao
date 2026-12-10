@@ -45,6 +45,20 @@ test("the webview cannot open arbitrary paths", () => {
   }
 });
 
+test("the webview has no dialog, reveal or blanket opener permission and imports neither plugin API", () => {
+  const ids = capability.permissions.map((p) => (typeof p === "string" ? p : p.identifier));
+  for (const id of ids) {
+    assert.ok(!id.startsWith("dialog:"), `${id}: dialogs are opened by the shell, not the webview`);
+    assert.ok(id !== "opener:default", "opener:default allows any http(s) URL and reveal; list opener:allow-open-url with a scope instead");
+    assert.ok(!/^opener:(allow-)?(reveal|open-path)/.test(id), `${id} must not be granted`);
+  }
+  for (const file of sourceFiles(join(root, "src"))) {
+    const text = readFileSync(file, "utf8");
+    assert.ok(!/@tauri-apps\/plugin-dialog/.test(text), `${file} imports the dialog plugin`);
+    assert.ok(!/\b(revealItemInDir|openPath)\b/.test(text), `${file} uses an opener API that reads paths from the webview`);
+  }
+});
+
 test("every URL the frontend opens is on the opener allowlist", () => {
   const perm = capability.permissions.find((p): p is PermissionObject => typeof p === "object" && p.identifier === "opener:allow-open-url");
   if (!perm) throw new Error("opener:allow-open-url must be configured");
