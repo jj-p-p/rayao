@@ -1,51 +1,53 @@
-# ADR-0012: escritor propio de metadatos FLAC
+# ADR-0012: own FLAC metadata writer
 
-Estado: aceptada, 2026-11-08.
+Status: accepted, 2026-11-08.
 
-## Contexto
+## Context
 
-Corregir un disco exige escribir etiquetas y portada en FLAC ya ripeados y verificados. Esos
-archivos son la copia bit-perfect del usuario: un error aquí es el peor posible.
+Fixing a disc requires writing tags and cover art to FLAC files that were already ripped and
+verified. Those files are the user's bit-perfect copy: an error here is the worst possible
+one.
 
-## Decisión
+## Decision
 
-Escritor propio en `src-tauri/src/flac.rs`, sin dependencias, siguiendo "replicar antes que
-depender". El formato de los bloques de metadatos es simple y el lector ya existe.
+Own writer in `src-tauri/src/flac.rs`, with no dependencies, following "replicate before
+depending". The format of the metadata blocks is simple and the reader already exists.
 
-Reglas no negociables:
+Non-negotiable rules:
 
-1. **Los frames de audio no se tocan nunca.** Se copian byte a byte. Antes de reemplazar el
-   original se comparan los bytes de audio del temporal contra los del original y, si
-   difieren en algo, se aborta.
-2. **Escritura atómica.** Temporal en la misma carpeta, `sync_all`, relectura con el lector
-   propio y solo entonces `rename` sobre el original. Un corte de luz deja el original
-   intacto o el nuevo completo, nunca un archivo a medias. Nunca se escribe en el lugar.
-3. **Se preserva todo lo que no se pidió cambiar:** STREAMINFO, SEEKTABLE, CUESHEET,
-   APPLICATION, el vendor, y cualquier etiqueta no mencionada (`ACCURATERIP*`, `CTDB*`,
-   `LOG`, `ISRC`). Un `ID3v2` inicial, si existe, se conserva. Las imágenes que no son
-   portada frontal también.
-4. **Solo se reescribe lo que cambió.** La interfaz calcula la diferencia; un `DATE=2011-03-14`
-   no se trunca a `2011` porque nadie editó el año.
-5. **Portada:** JPEG o PNG reconocidos por su firma, no por la extensión, hasta
-   `MAX_PICTURE_BYTES` (12 MiB). Reemplaza solo el bloque de tipo 3.
-6. **Límites del formato:** un bloque no puede superar 16 MiB - 1; se rechaza antes de escribir.
-7. **Archivos en uso:** reintento con espera ante violación de uso compartido; si persiste,
-   el archivo se informa en `failed` y el resto del disco continúa. El temporal se limpia.
+1. **The audio frames are never touched.** They are copied byte by byte. Before replacing the
+   original, the audio bytes of the temporary file are compared against those of the original
+   and, if they differ in anything, it aborts.
+2. **Atomic writing.** Temporary file in the same folder, `sync_all`, re-reading with the own
+   reader and only then `rename` over the original. A power cut leaves the original intact or
+   the new one complete, never a half-written file. Nothing is ever written in place.
+3. **Everything that was not asked to change is preserved:** STREAMINFO, SEEKTABLE, CUESHEET,
+   APPLICATION, the vendor, and any tag not mentioned (`ACCURATERIP*`, `CTDB*`, `LOG`,
+   `ISRC`). A leading `ID3v2`, if present, is kept. Pictures that are not the front cover
+   too.
+4. **Only what changed is rewritten.** The interface computes the difference; a
+   `DATE=2011-03-14` is not truncated to `2011` because nobody edited the year.
+5. **Cover:** JPEG or PNG recognized by their signature, not by the extension, up to
+   `MAX_PICTURE_BYTES` (12 MiB). It replaces only the type 3 block.
+6. **Format limits:** a block cannot exceed 16 MiB - 1; it is rejected before writing.
+7. **Files in use:** retry with a wait on a sharing violation; if it persists, the file is
+   reported in `failed` and the rest of the disc continues. The temporary file is cleaned up.
 
-La confirmación del usuario es el botón Guardar del diálogo, que muestra lo que va a cambiar.
+The user's confirmation is the dialog's Save button ("Guardar"), which shows what is going to
+change.
 
-Si el disco editado está sonando, la interfaz detiene la reproducción antes de guardar: el
-tamaño del bloque de metadatos cambia y las lecturas por rango del reproductor quedarían
-desfasadas respecto del archivo nuevo.
+If the edited disc is playing, the interface stops playback before saving: the size of the
+metadata block changes and the player's range reads would be out of step with the new file.
 
-## Alternativas descartadas
+## Discarded alternatives
 
-- **`metaflac`:** obliga a llevar un binario externo y escribe en el lugar.
-- **TagLib en el motor C#:** el motor se lanza como proceso y no sigue estas garantías.
-- **Aprovechar el relleno PADDING para escribir en el lugar:** es más rápido, pero un corte
-  durante la escritura corrompe la cabecera. Prima la seguridad.
+- **`metaflac`:** forces carrying an external binary and writes in place.
+- **TagLib in the C# engine:** the engine is launched as a process and does not follow these
+  guarantees.
+- **Using PADDING to write in place:** it is faster, but a cut during writing corrupts the
+  header. Safety takes priority.
 
-## Consecuencias
+## Consequences
 
-Cada guardado reescribe archivos completos: del orden de segundos para un disco, aceptable
-para una acción manual. El relleno se conserva sin cambios en vez de recalcularse.
+Each save rewrites whole files: on the order of seconds for a disc, acceptable for a manual
+action. The padding is kept unchanged instead of being recomputed.

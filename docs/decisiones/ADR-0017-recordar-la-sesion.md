@@ -1,39 +1,45 @@
-# ADR-0017: Rayao vuelve como quedó al cerrarla
+# ADR-0017: Rayao comes back as it was left on closing
 
-Estado: aceptada, 2026-11-08.
+Status: accepted, 2026-11-08.
 
-## Contexto
+## Context
 
-El usuario pidió que se recuerden la skin elegida, lo que estaba reproduciendo y el tamaño de
-la ventana. Hasta ahora solo volvía la disposición de las ventanas de Winamp (ADR-0011). La
-skin volvía solo si se la marcaba "por defecto", un paso aparte que nadie espera.
+The user asked that the chosen skin, what was playing and the window size be remembered. Until
+now only the layout of the Winamp windows came back (ADR-0011). The skin came back only if it
+was marked "default" (por defecto), a separate step that nobody expects.
 
-## Decisión
+## Decision
 
-1. **Skin:** aplicarla es elegirla. `settings.defaultSkin` guarda la que está en uso y desaparece
-   el botón "Por defecto".
-2. **Lo que sonaba:** `player-session.json` guarda rutas, pista actual y posición, con la misma
-   escritura atómica de la disposición. Se guarda al cambiar la cola o la pista, cada 5 segundos
-   mientras suena y al cerrar. Vuelve **en pausa**: abrir una app no debe poner música sola.
-   - Se restaura cuando hay índice, porque es lo que convierte rutas en pistas con sus datos.
-   - Lo que ya no está en la biblioteca se salta. Si era la pista actual, sigue la siguiente desde
-     el inicio. Una pista a menos de 3 segundos del final vuelve desde el inicio.
-   - "Escuchar ahora" al terminar un ripeo, o un clic mientras carga, tienen prioridad.
-   - No se guarda nada antes de restaurar, o se pisaría lo que está por volver.
-3. **Ventana:** `window-state.json`, escrito al cerrar, con `src-tauri/src/window_state.rs`, sin
-   plugin (replicar antes que depender). La ventana arranca oculta y se muestra ya en su lugar.
-   - Minimizada o maximizada no pisa el tamaño normal: Windows reporta ahí otros valores.
-   - Si esa posición ya no está en ninguna pantalla, se conserva el tamaño y no el lugar. Se exige
-     que se pueda agarrar la barra de título: 120 x 30 px dentro de un monitor.
+1. **Skin:** applying it is choosing it. `settings.defaultSkin` stores the one in use and the
+   "Por defecto" (Default) button disappears.
+2. **What was playing:** `player-session.json` stores paths, current track and position, with
+   the same atomic writing as the layout. It is saved when the queue or the track changes,
+   every 5 seconds while playing and on close. It comes back **paused**: opening an app must
+   not start music on its own.
+   - It is restored when there is an index, because that is what turns paths into tracks with
+     their data.
+   - What is no longer in the library is skipped. If it was the current track, the next one
+     continues from the start. A track less than 3 seconds from the end comes back from the
+     start.
+   - "Escuchar ahora" (Listen now) at the end of a rip, or a click while loading, take
+     priority.
+   - Nothing is saved before restoring, or what is about to come back would be overwritten.
+3. **Window:** `window-state.json`, written on close, with `src-tauri/src/window_state.rs`,
+   without a plugin (replicate before depending). The window starts hidden and is shown
+   already in place.
+   - Minimized or maximized does not overwrite the normal size: Windows reports other values
+     there.
+   - If that position is no longer on any screen, the size is kept and not the place. It is
+     required that the title bar can be grabbed: 120 x 30 px inside a monitor.
 
-Junto con esto, un clic en un disco de la biblioteca lo reproduce y ya no abre una lista de
-pistas: para elegir una están la lista de Winamp y la Cola de Rayao, oculta por defecto.
+Together with this, a click on a disc in the library plays it and no longer opens a track
+list: to pick one there are Winamp's list and Rayao's Queue ("Cola"), hidden by default.
 
-## Consecuencias
+## Consequences
 
-- La ventana depende de que `setup` llegue a mostrarla. Un fallo antes de ese punto ya impedía
-  arrancar la app, así que no agrega un modo de falla nuevo.
-- La posición guardada se pierde si la app se cae antes de cerrar: se acepta, porque solo cuesta
-  acomodar la ventana una vez. La de la música se guarda cada 5 segundos.
-- La vuelta a la posición exacta depende de cuándo el archivo termina de cargar, y eso no se puede
-  probar con el audio simulado: queda en la verificación manual.
+- The window depends on `setup` getting to show it. A failure before that point already
+  prevented the app from starting, so it adds no new failure mode.
+- The saved position is lost if the app crashes before closing: accepted, because it only
+  costs arranging the window once. The music's is saved every 5 seconds.
+- Returning to the exact position depends on when the file finishes loading, and that cannot
+  be tested with simulated audio: it stays in manual verification.

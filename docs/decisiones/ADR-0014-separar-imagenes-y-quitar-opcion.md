@@ -1,39 +1,42 @@
-# ADR-0014: separar imágenes en pistas y retirar la salida de imagen única
+# ADR-0014: split images into tracks and remove the single-image output
 
-Estado: aceptada, 2026-11-08.
+Status: accepted, 2026-11-08.
 
-## Contexto
+## Context
 
-El usuario tiene un disco de R.E.M. en un solo archivo y quiere separarlo. Además pidió retirar
-la opción: "confunde y no sé qué uso se le puede dar".
+The user has an R.E.M. disc in a single file and wants to split it. They also asked to remove
+the option: "it is confusing and I do not know what use it can have" (translated from
+Spanish).
 
-Separar FLAC no es cortar bytes: los límites de pista no coinciden con los frames, así que hay
-que decodificar y recodificar. El resultado es sin pérdida, pero el archivo cambia.
+Splitting FLAC is not cutting bytes: the track boundaries do not coincide with the frames, so
+the audio has to be decoded and re-encoded. The result is lossless, but the file changes.
 
-## Decisión
+## Decision
 
-1. **El motor C# separa** (`RayaoEngine split`), porque CUETools ya convierte imagen más `.cue`
-   a pistas con huecos anexados, con los mismos códecs del ripeo. Escribir un decodificador y
-   un codificador FLAC en Rust no se justifica teniendo el motor.
-2. **Prueba de identidad:** el MD5 del PCM de la imagen debe coincidir con el de las pistas
-   nuevas concatenadas. Sin esa igualdad no se reemplaza nada.
-3. **No destructivo:** la imagen original no se borra. Se mueve a `original (imagen completa)`,
-   que la biblioteca ignora. El usuario la elimina cuando quiera.
-4. **Imagen truncada:** el motor se niega. Separarla produciría pistas falsas o cortadas sin
-   aviso. La interfaz ofrece apartarla a `original (con errores)`.
-5. **Ripeo:** la opción desaparece de Opciones y de Ajustes. Un `style: "image"` guardado vuelve
-   a `tracks` al leer los ajustes.
-6. **El motor sigue leyendo imágenes:** `repair` y `verify` conservan ese camino para los rips
-   que ya existen, como el de R.E.M. antes de separarlo.
+1. **The C# engine splits** (`RayaoEngine split`), because CUETools already converts image
+   plus `.cue` into tracks with appended gaps, with the same codecs as ripping. Writing a FLAC
+   decoder and encoder in Rust is not justified when the engine exists.
+2. **Identity test:** the PCM MD5 of the image must match that of the new tracks
+   concatenated. Without that equality nothing is replaced.
+3. **Non-destructive:** the original image is not deleted. It is moved to
+   `original (imagen completa)` (original (full image)), which the library ignores. The user
+   removes it whenever they want.
+4. **Truncated image:** the engine refuses. Splitting it would produce false or cut-off
+   tracks without warning. The interface offers to set it aside in `original (con errores)`
+   (original (with errors)).
+5. **Ripping:** the option disappears from Options ("Opciones") and from Settings
+   ("Ajustes"). A saved `style: "image"` goes back to `tracks` when the settings are read.
+6. **The engine still reads images:** `repair` and `verify` keep that path for the rips that
+   already exist, such as the R.E.M. one before splitting it.
 
-## Alternativas descartadas
+## Discarded alternatives
 
-- **Reproducir la imagen usando el `.cue`, sin separar:** el reproductor y la biblioteca
-  trabajan por archivo, y no es lo que el usuario pidió.
-- **Copia de flujo por frames:** los límites no coinciden, de modo que corta muestras.
+- **Playing the image using the `.cue`, without splitting:** the player and the library work
+  per file, and it is not what the user asked for.
+- **Stream copy by frames:** the boundaries do not coincide, so it cuts samples.
 
-## Consecuencias
+## Consequences
 
-Separar ocupa espacio doble hasta que el usuario borre la carpeta `original`. Las pistas nuevas
-llevan etiquetas del `.cue`; las firmas `ACCURATERIP*` de la imagen no se copian, y se regeneran
-con una verificación si el usuario la pide.
+Splitting takes double the space until the user deletes the `original` folder. The new
+tracks carry tags from the `.cue`; the image's `ACCURATERIP*` signatures are not copied, and
+are regenerated with a verification if the user asks for it.

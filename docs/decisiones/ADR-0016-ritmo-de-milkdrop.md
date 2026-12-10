@@ -1,69 +1,71 @@
-# ADR-0016: el ritmo y los presets de Milkdrop
+# ADR-0016: Milkdrop's rhythm and presets
 
-Estado: aceptada, 2026-11-08.
+Status: accepted, 2026-11-08.
 
-## Contexto
+## Context
 
-Al usuario el visualizador le parece peor que el que recuerda: no por la resolución ni por los
-presets en sí, sino por "las formas, cómo cambia de una a otra, el ritmo". Más tarde lo precisó:
-"presets más como caleidoscopios, no tan erráticos".
+The user finds the visualizer worse than the one they remember: not because of the resolution
+or the presets themselves, but because of "the shapes, how it changes from one to the next,
+the rhythm" (translated from Spanish). Later they put it more precisely: "presets more like
+kaleidoscopes, not so erratic" (translated from Spanish).
 
-Leído en el código de Webamp 2.3.1 (`MilkdropWindow/index.tsx`, `Visualizer.tsx`):
+Read in Webamp 2.3.1's code (`MilkdropWindow/index.tsx`, `Visualizer.tsx`):
 
-- Cambia de preset con un `setInterval` fijo de **15 segundos**, sordo a la música.
-- Mezcla siempre en 2,7 segundos y nunca corta en seco.
-- Elige al azar, y puede repetir el mismo que está sonando.
-- Trae 107 presets y usa una malla de 32 x 24.
-- Dibuja el título de la canción, con una fuente que el usuario pidió quitar. No hay opción.
+- It changes preset with a fixed `setInterval` of **15 seconds**, deaf to the music.
+- It always blends over 2.7 seconds and never cuts abruptly.
+- It picks at random, and can repeat the one that is playing.
+- It ships 107 presets and uses a 32 x 24 mesh.
+- It draws the song title, with a font that the user asked to remove. There is no option.
 
-## Decisión
+## Decision
 
-Un **director propio**, sin dependencias nuevas, que entra a Webamp como middleware
-(`__customMiddlewares`, su único punto de extensión; es privado, y la versión está fijada).
+An **own director**, with no new dependencies, that enters Webamp as middleware
+(`__customMiddlewares`, its only extension point; it is private, and the version is pinned).
 
-1. **Temporizador de Webamp apagado** desde el estado inicial. Scroll Lock en la ventana de
-   Milkdrop, que lo encendería, ahora bloquea el visual actual en el director.
-2. **Mezclas a intervalos irregulares**, de 16 a 26 segundos.
-3. **Cortes en seco cuando la música pega fuerte**, comparando graves, medios y agudos con su
-   promedio de los últimos 10 segundos.
-4. **Sin repetir** entre los últimos 24 presets vistos.
-5. **Malla de 48 x 36** y sin título de la canción.
-6. **Solo los presets más simétricos y estables**: lista en `milkdropPresets.ts`.
+1. **Webamp's timer off** from the initial state. Scroll Lock in the Milkdrop window, which
+   would turn it on, now locks the current visual in the director.
+2. **Blends at irregular intervals**, from 16 to 26 seconds.
+3. **Hard cuts when the music hits hard**, comparing bass, mids and treble against their
+   average of the last 10 seconds.
+4. **No repeats** among the last 24 presets seen.
+5. **48 x 36 mesh** and no song title.
+6. **Only the most symmetrical and stable presets**: list in `milkdropPresets.ts`.
 
-Se cuenta solo el tiempo con música sonando y Milkdrop a la vista. Un cambio a mano reinicia la
-cuenta, y una canción nueva olvida el promedio de la anterior.
+Only the time with music playing and Milkdrop in view is counted. A manual change restarts the
+count, and a new song forgets the previous one's average.
 
-### De dónde salen los números
+### Where the numbers come from
 
-Los valores de 16 + 10 segundos, 2,7 segundos y 48 x 36 son **los de MilkDrop según lo recuerdo:
-no se pudieron verificar**. Un espejo del código de Winamp rechaza accesos automatizados y otro no
-tiene los archivos. Por eso son constantes en un solo lugar (`RHYTHM`), y lo que importa es cómo se
-ve, no el parecido con esos números.
+The values of 16 + 10 seconds, 2.7 seconds and 48 x 36 are **those of MilkDrop as I remember
+them: they could not be verified**. A mirror of Winamp's code rejects automated access and
+another does not have the files. That is why they are constants in a single place (`RHYTHM`),
+and what matters is how it looks, not the resemblance to those numbers.
 
-El umbral de corte sí se midió, sobre seis canciones reales de la biblioteca del usuario. Con 2,5,
-el valor que recordaba, los cortes se amontonaban al inicio de cada canción (8, 17 y 26 segundos):
-en una intro suave cualquier sonido parece enorme, y el 1 % más fuerte de los momentos llega a 5 a
-9 veces el promedio. Se ajustó a:
+The cut threshold was measured, on six real songs from the user's library. With 2.5, the value
+that was remembered, the cuts piled up at the start of each song (8, 17 and 26 seconds): in a
+soft intro any sound seems enormous, and the loudest 1 % of the moments reaches 5 to 9 times
+the average. It was adjusted to:
 
-| Regla | Valor | Por qué |
+| Rule | Value | Why |
 |---|---|---|
-| Umbral de corte | 4,5 veces | Un golpe de verdad, no el 1 % más fuerte de cualquier canción |
-| Tope por banda | 12 veces | Un platillo tras un compás suave se lee como 100 o más |
-| Calentamiento | 15 segundos | La intro de una canción no sirve de referencia |
-| Pausa mínima entre cambios | 12 segundos | Más seguido se ve nervioso |
-| Tras un corte | La vara sube a ese golpe y baja con vida media de 60 s | Un coro entero no dispara varios cortes |
+| Cut threshold | 4.5 times | A real hit, not the loudest 1 % of any song |
+| Cap per band | 12 times | A cymbal after a soft bar reads as 100 or more |
+| Warm-up | 15 seconds | A song's intro is no use as a reference |
+| Minimum pause between changes | 12 seconds | More often looks jittery |
+| After a cut | The bar rises to that hit and decays with a 60 s half-life | A whole chorus does not trigger several cuts |
 
-Resultado en esas canciones: de 0 a 4 cortes por canción, separados, y unas 10 mezclas.
+Result on those songs: from 0 to 4 cuts per song, spaced out, and about 10 blends.
 
-## Alternativas descartadas
+## Discarded alternatives
 
-- **Solo alargar el intervalo:** seguiría sordo a la música.
-- **Más presets con otro paquete:** es una dependencia nueva que vetar, y el usuario dijo que el
-  problema no eran los presets en sí. Queda abierto si la selección se queda corta.
-- **Parchear Webamp:** el middleware basta y no obliga a mantener una copia.
+- **Just lengthening the interval:** it would still be deaf to the music.
+- **More presets with another package:** it is a new dependency to vet, and the user said the
+  problem was not the presets themselves. It stays open if the selection falls short.
+- **Patching Webamp:** the middleware is enough and does not force maintaining a copy.
 
-## Consecuencias
+## Consequences
 
-- Depende de nombres internos de Webamp: `GOT_BUTTERCHURN`, `SELECT_PRESET_AT_INDEX`,
-  `milkdrop.cycling`. La prueba de integración falla si cambian al actualizar la versión.
-- Es una decisión de gusto: solo el usuario puede decir si se acerca a lo que recuerda.
+- It depends on internal Webamp names: `GOT_BUTTERCHURN`, `SELECT_PRESET_AT_INDEX`,
+  `milkdrop.cycling`. The integration test fails if they change when the version is updated.
+- It is a matter of taste: only the user can say whether it comes close to what they
+  remember.

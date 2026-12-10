@@ -1,41 +1,44 @@
-# ADR-0013: MusicBrainz y Cover Art Archive como fuente de información
+# ADR-0013: MusicBrainz and Cover Art Archive as a source of information
 
-Estado: aceptada, 2026-11-08.
+Status: accepted, 2026-11-08.
 
-## Contexto
+## Context
 
-CTDB no conoce todos los discos: "Everything Is Possible!" de Os Mutantes aparece como "Álbum
-desconocido" aunque AccurateRip lo reconoce con 48 coincidencias, y "Submarine" quedó sin
-portada. MusicBrainz tiene ambos; las 14 duraciones de Os Mutantes coinciden con el disco.
+CTDB does not know every disc: Os Mutantes' "Everything Is Possible!" appears as "Álbum
+desconocido" (Unknown album) even though AccurateRip recognizes it with 48 matches, and
+"Submarine" was left without a cover. MusicBrainz has both; the 14 durations of Os Mutantes
+match the disc.
 
-## Decisión
+## Decision
 
-Consultar MusicBrainz y Cover Art Archive desde el webview, con `fetch`, igual que LRCLIB y el
-Museo de Skins, y **solo cuando el usuario pulsa buscar**.
+Query MusicBrainz and Cover Art Archive from the webview, with `fetch`, just like LRCLIB and
+the Skin Museum, and **only when the user presses search**.
 
-- **Ripeo:** búsqueda por tabla de contenidos (`/ws/2/discid/-?toc=...`), sin leer audio, y por
-  texto si no hay resultado. Los resultados se suman a las ediciones del disco; el usuario elige.
-- **Biblioteca:** búsqueda por artista y álbum.
-- **Portada:** `coverartarchive.org/release/<mbid>/front-1200`, con 500 como alternativa. Los
-  bytes se validan por firma y pasan a Rust para incrustarlos.
-- **Ritmo:** máximo una petición por segundo a MusicBrainz, como exige su política, con un
-  cliente que serializa las llamadas y la misma forma que el del Museo.
+- **Ripping:** search by table of contents (`/ws/2/discid/-?toc=...`), without reading audio,
+  and by text if there is no result. The results are added to the disc's editions; the user
+  chooses.
+- **Library:** search by artist and album.
+- **Cover:** `coverartarchive.org/release/<mbid>/front-1200`, with 500 as the fallback. The
+  bytes are validated by signature and passed to Rust to be embedded.
+- **Pace:** at most one request per second to MusicBrainz, as its policy requires, with a
+  client that serializes the calls and has the same shape as the Museum's.
 
-Datos que salen del PC: artista, álbum y tabla de contenidos. Nunca rutas, nombres de archivo
-ni identificadores del usuario.
+Data that leaves the PC: artist, album and table of contents. Never paths, file names or user
+identifiers.
 
-**CSP:** se agregan a `connect-src` e `img-src` `https://musicbrainz.org`,
-`https://coverartarchive.org`, `https://archive.org` y `https://*.archive.org` (las imágenes
-redirigen ahí). CORS verificado el 2026-11-08: `Access-Control-Allow-Origin: *` en ambos.
+**CSP:** `https://musicbrainz.org`, `https://coverartarchive.org`, `https://archive.org` and
+`https://*.archive.org` are added to `connect-src` and `img-src` (the images redirect there).
+CORS verified on 2026-11-08: `Access-Control-Allow-Origin: *` on both.
 
-## Alternativas descartadas
+## Discarded alternatives
 
-- **HTTP desde Rust:** agrega un cliente HTTP y su árbol de dependencias para algo que el
-  webview ya hace.
-- **Consultar CTDB de nuevo:** no ayuda en los casos que motivan esto.
+- **HTTP from Rust:** it adds an HTTP client and its dependency tree for something the
+  webview already does.
+- **Querying CTDB again:** it does not help in the cases that motivate this.
 
-## Consecuencias
+## Consequences
 
-El navegador no permite fijar `User-Agent`, por lo que MusicBrainz ve el del webview. Su
-política pide identificarse, pero es la vía normal para clientes web. Si limitara el acceso,
-la alternativa es enviar la consulta por el motor C#, que sí puede fijarlo.
+The browser does not allow setting `User-Agent`, so MusicBrainz sees the webview's. Its
+policy asks for identification, but it is the normal route for web clients. If it were to
+restrict access, the alternative is to send the query through the C# engine, which can set
+it.
