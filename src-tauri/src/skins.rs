@@ -6,7 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 pub const MAX_SKIN_BYTES: u64 = 20 * 1024 * 1024;
 pub const TRASH_DIR: &str = ".papelera";
@@ -79,13 +79,62 @@ pub fn sanitize_file_name(name: &str) -> String {
             break;
         }
     }
-    let out = out.trim().trim_start_matches('.').trim().to_string();
+    // Windows drops trailing dots and spaces when it opens a file, so they must not
+    // survive: `CON. ` would otherwise reach the device named CON.
+    let out = out
+        .trim()
+        .trim_start_matches('.')
+        .trim_end_matches(['.', ' '])
+        .trim()
+        .to_string();
     let out = if out.is_empty() {
         "skin".to_string()
     } else {
-        out
+        avoid_device_name(out)
     };
     format!("{out}.wsz")
+}
+
+/// Whether Windows treats `name` (the part before the first dot, ignoring trailing
+/// spaces) as a legacy DOS device: CON, PRN, AUX, NUL, COM1-9, LPT1-9 (also the
+/// superscript digits), in any case and with any extension.
+pub fn is_reserved_device_name(name: &str) -> bool {
+    let base = name.split('.').next().unwrap_or("").trim_end_matches(' ');
+    let upper = base.to_uppercase();
+    if matches!(upper.as_str(), "CON" | "PRN" | "AUX" | "NUL") {
+        return true;
+    }
+    let digits = |prefix: &str| {
+        upper.strip_prefix(prefix).is_some_and(|d| {
+            matches!(
+                d,
+                "1" | "2"
+                    | "3"
+                    | "4"
+                    | "5"
+                    | "6"
+                    | "7"
+                    | "8"
+                    | "9"
+                    | "\u{b9}"
+                    | "\u{b2}"
+                    | "\u{b3}"
+            )
+        })
+    };
+    digits("COM") || digits("LPT")
+}
+
+/// Appends `_` to the device-name part so the file is an ordinary one: `CON` becomes
+/// `CON_`, `nul.txt` becomes `nul_.txt`.
+fn avoid_device_name(name: String) -> String {
+    if !is_reserved_device_name(&name) {
+        return name;
+    }
+    match name.split_once('.') {
+        Some((base, rest)) => format!("{}_.{rest}", base.trim_end_matches(' ')),
+        None => format!("{}_", name.trim_end_matches(' ')),
+    }
 }
 
 /// A skin is a ZIP archive: local file header `PK\x03\x04` or, for an archive that
@@ -346,12 +395,27 @@ impl SkinStore {
         Ok(n)
     }
 
-    /// Only plain file names inside the given folder: no separators, no traversal.
+    /// Only plain file names inside the given folder: a single normal path component,
+    /// so no separators, traversal, drive prefixes (`C:x.wsz` makes `join` leave the
+    /// base), alternate data streams or device names.
     fn safe_path(&self, base: &Path, file: &str) -> Result<PathBuf> {
-        if file.is_empty() || file.contains('/') || file.contains('\\') || file.contains("..") {
-            return Err(SkinError::Invalid("Nombre de skin no válido.".into()));
+        let invalid = || SkinError::Invalid("Nombre de skin no válido.".into());
+        let mut parts = Path::new(file).components();
+        let single_normal = matches!(
+            (parts.next(), parts.next()),
+            (Some(Component::Normal(n)), None) if n == std::ffi::OsStr::new(file)
+        );
+        if !single_normal
+            || file.contains([':', '/', '\\'])
+            || file.contains("..")
+            || is_reserved_device_name(file)
+        {
+            return Err(invalid());
         }
         let path = base.join(file);
+        if path.parent() != Some(base) {
+            return Err(invalid());
+        }
         if !path.is_file() {
             return Err(SkinError::Invalid(format!("No existe la skin {file}.")));
         }
@@ -516,12 +580,52 @@ mod tests {
     }
 
     #[test]
+    fn a_drive_relative_name_is_refused_even_when_such_a_file_exists() {
+        // `Path::join("C:x.wsz")` replaces the base on Windows, so the check must
+        // reject the name itself, before any file system lookup.
+        let store = temp_store();
+        std::fs::create_dir_all(store.dir()).unwrap();
+        std::fs::write(store.dir().join("ok.wsz"), zip()).unwrap();
+        assert_eq!(store.read("ok.wsz").unwrap(), zip());
+        let err = store.read("C:ok.wsz").unwrap_err();
+        assert_eq!(err.to_string(), "Nombre de skin no válido.");
+    }
+
+    #[test]
+    fn sanitize_suffixes_reserved_device_names() {
+        assert_eq!(sanitize_file_name("CON"), "CON_.wsz");
+        assert_eq!(sanitize_file_name("con.wsz"), "con_.wsz");
+        assert_eq!(sanitize_file_name("nul.txt"), "nul_.txt.wsz");
+        assert_eq!(sanitize_file_name("Prn"), "Prn_.wsz");
+        assert_eq!(sanitize_file_name("AUX"), "AUX_.wsz");
+        assert_eq!(sanitize_file_name("COM1"), "COM1_.wsz");
+        assert_eq!(sanitize_file_name("lpt9.skin"), "lpt9_.skin.wsz");
+        assert_eq!(sanitize_file_name("CON. "), "CON_.wsz");
+        assert_eq!(sanitize_file_name("con ."), "con_.wsz");
+        // Lookalikes that are fine stay untouched.
+        assert_eq!(sanitize_file_name("COM0"), "COM0.wsz");
+        assert_eq!(sanitize_file_name("Console"), "Console.wsz");
+        assert_eq!(sanitize_file_name("COM10"), "COM10.wsz");
+    }
+
+    #[test]
     fn file_names_cannot_escape_the_store() {
         let store = temp_store();
         std::fs::create_dir_all(store.dir()).unwrap();
         // The rejection must come from the name check itself, not from "file not
         // found": a missing check would let "../x.wsz" reach the file system.
-        for bad in ["../x.wsz", "..\\x.wsz", "a/b.wsz", "", "a\\..\\b"] {
+        for bad in [
+            "../x.wsz",
+            "..\\x.wsz",
+            "a/b.wsz",
+            "",
+            "a\\..\\b",
+            "C:x.wsz",
+            "x.wsz:stream",
+            "\\\\?\\C:\\x.wsz",
+            ".",
+            "CON",
+        ] {
             for r in [store.read(bad).map(|_| ()), store.trash(bad)] {
                 match r {
                     Err(SkinError::Invalid(msg)) => {
