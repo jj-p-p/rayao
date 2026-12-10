@@ -65,6 +65,14 @@ namespace Rayao.Engine
                         && req.meta.tracks[0].title == "t";
                 });
 
+            Check("La solicitud de rip ignora '$type': el JSON no elige que tipo se instancia",
+                () =>
+                {
+                    var req = Program.ParseRipRequest("{\"$type\":\"System.Diagnostics.ProcessStartInfo, System\",\"drive\":\"I\",\"meta\":{\"$type\":\"System.IO.FileInfo, mscorlib\",\"artist\":\"A\",\"tracks\":[]}}");
+                    return req.GetType() == typeof(RipRequest) && req.drive == "I" && req.meta.GetType() == typeof(ReleaseDto) && req.meta.artist == "A"
+                        && JsonConvert.DefaultSettings == null;
+                });
+
             Check("Los DTO se serializan con el discriminador ev",
                 () =>
                 {

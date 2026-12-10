@@ -60,7 +60,7 @@ namespace Rayao.Engine
                         string json = opts.ContainsKey("request-json")
                             ? opts["request-json"]
                             : File.ReadAllText(Get(opts, "request"), Encoding.UTF8);
-                        var req = JsonConvert.DeserializeObject<RipRequest>(json);
+                        var req = ParseRipRequest(json);
                         StartControlThread();
                         Commands.Rip(req);
                         return 0;
@@ -92,6 +92,15 @@ namespace Rayao.Engine
                 Out.Error(msg, ex.ToString());
                 return 1;
             }
+        }
+
+        /// <summary>
+        /// The request comes from a file the shell writes, but it carries text that came from the
+        /// network (metadata). Type names in the JSON must never choose what gets instantiated.
+        /// </summary>
+        internal static RipRequest ParseRipRequest(string json)
+        {
+            return JsonConvert.DeserializeObject<RipRequest>(json, new JsonSerializerSettings { TypeNameHandling = TypeNameHandling.None });
         }
 
         private static void StartControlThread()
