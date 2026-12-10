@@ -1,179 +1,175 @@
-# Rayao: arquitectura
+# Rayao: architecture
 
-## Tres procesos
+## Three processes
 
 ```
-+---------------------+     invoke / eventos     +---------------------+
-|  UI (webview)       | <----------------------> |  Shell Tauri (Rust) |
++---------------------+     invoke / events      +---------------------+
+|  UI (webview)       | <----------------------> |  Tauri shell (Rust) |
 |  React + Vite + TS  |                          |  src-tauri/         |
 +---------------------+                          +----------+----------+
                                                             | stdin: stop / pause
                                                             | stdout: JSON lines
                                                  +----------v----------+
-                                                 |  Motor (.NET 4.7.2) |
+                                                 |  Engine (.NET 4.7.2)|
                                                  |  RayaoEngine.exe    |
-                                                 |  + DLLs CUETools    |
+                                                 |  + CUETools DLLs    |
                                                  +---------------------+
                                                             | SCSI (Bwg.Scsi)
-                                                       [ lectora de CD ]
+                                                       [ CD drive ]
 ```
 
-| Proceso | Carpeta | Responsabilidad |
+| Process | Folder | Responsibility |
 |---|---|---|
-| UI | `src/` | Estado de pantalla, edición de metadatos, ajustes, progreso y resultados. |
-| Shell | `src-tauri/` | Resolver la ruta del motor, lanzarlo, reenviar sus líneas JSON como eventos Tauri, pasar `stop` y `pause` por stdin, persistir ajustes. No sabe nada de CDs. |
-| Motor | `engine/` | Todo lo que toca el disco: lectura segura, offsets, AccurateRip, CTDB, metadatos, carátula, FLAC, cue, log, reparación. Construido sobre las librerías de CUETools 2.2.6 vendorizadas en `vendor/cuetools/`. |
+| UI | `src/` | Screen state, metadata editing, settings, progress and results. |
+| Shell | `src-tauri/` | Resolve the engine path, launch it, forward its JSON lines as Tauri events, pass `stop` and `pause` through stdin, persist settings. It knows nothing about CDs. |
+| Engine | `engine/` | Everything that touches the disc: secure reading, offsets, AccurateRip, CTDB, metadata, cover art, FLAC, cue, log, repair. Built on the CUETools 2.2.6 libraries vendored in `vendor/cuetools/`. |
 
-## Por qué el motor es un proceso aparte
+## Why the engine is a separate process
 
-- **Aísla el runtime.** CUETools es .NET Framework 4.7 con DLL nativas (libFLAC,
-  SCSI). Cargarlo dentro del binario Tauri no es posible; un sidecar lo mantiene en su
-  propio dominio.
-- **Se puede matar.** Un ripeo colgado por una lectora que no responde se corta
-  terminando el proceso, sin llevarse la interfaz.
-- **No contamina el binario.** Rayao.exe sigue siendo un ejecutable Tauri limpio; el
-  motor y sus DLL viajan como recurso (`resources/engine`).
-- **Contrato explícito.** Un protocolo de texto obliga a definir qué sale del motor,
-  y hace que se pueda probar el motor solo, desde la consola.
+- **It isolates the runtime.** CUETools is .NET Framework 4.7 with native DLLs (libFLAC,
+  SCSI). Loading it inside the Tauri binary is not possible; a sidecar keeps it in its own
+  domain.
+- **It can be killed.** A rip hung by a drive that does not respond is cut off by
+  terminating the process, without taking the interface down with it.
+- **It does not contaminate the binary.** Rayao.exe remains a clean Tauri executable; the
+  engine and its DLLs travel as a resource (`resources/engine`).
+- **Explicit contract.** A text protocol forces a definition of what comes out of the
+  engine, and makes it possible to test the engine alone, from the console.
 
-Ver `docs/decisiones/ADR-0001-cuetools-como-motor-sidecar.md` para la justificación
-frente al lineamiento "replicar antes que depender".
+See `docs/decisiones/ADR-0001-cuetools-como-motor-sidecar.md` for the justification against
+the "replicate before depending" guideline.
 
-## Protocolo JSON lines
+## JSON lines protocol
 
-Cada línea de stdout del motor es un objeto JSON con un campo `ev`. Los comandos
-de una sola respuesta (`drives`, `lookup`) emiten exactamente una línea `result`.
-Los comandos largos (`rip`, `repair`) emiten una secuencia y terminan con `done`,
-`stopped` o `error`. Cualquier salida de CUETools va a stderr y nunca al protocolo.
-Los tipos viven en `engine/Protocol.cs` y se reflejan en `src/engine.ts`.
+Each line of the engine's stdout is a JSON object with an `ev` field. Single-response
+commands (`drives`, `lookup`) emit exactly one `result` line. Long commands (`rip`,
+`repair`) emit a sequence and end with `done`, `stopped` or `error`. Any CUETools output
+goes to stderr and never to the protocol. The types live in `engine/Protocol.cs` and are
+mirrored in `src/engine.ts`.
 
-| `ev` | Emitido por | Campos | Significado |
+| `ev` | Emitted by | Fields | Meaning |
 |---|---|---|---|
-| `result` | drives, lookup | `drives[]` o `drive`, `accurateRip`, `ctdb`, `releases[]` | Respuesta única. |
-| `status` | todos | `text` | Texto de estado para la barra. |
-| `speed` | rip | `requested`, `ok`, `problem` | Resultado del SET CD SPEED. |
-| `databases` | rip | `accurateRip`, `ctdb`, `offset`, `offsetKnown` | Estado de las bases antes de leer. |
-| `output` | rip | `cuePath`, `outDir` | Rutas de salida ya resueltas con las plantillas. |
-| `read` | rip | `action`, `position`, `passStart`, `passEnd`, `pass`, `errors`, `speed`, `total`, `quality`, `track` | Progreso de lectura del ripper (sectores). `pass` mayor que 0 es un reintento. Se emite cada 120 ms como máximo, y siempre en los límites de pasada. |
-| `progress` | rip, repair | `text`, `percent`, `input`, `output`, `phase` | Progreso de CUESheet (escritura, verificación, reparación). |
-| `repair-start` | rip | `cuePath` | Comienza la reparación automática. |
-| `repair-entry` | repair | `confidence`, `choices` | Entrada de CTDB elegida para reparar. |
-| `done` | rip, repair | Ver `RipDone` en Protocol.cs | Resultado final con estado por pista. |
-| `stopped` | rip | ninguno | El usuario detuvo el ripeo. |
-| `error` | todos | `text`, `detail` | Fallo. `detail` trae la pila para el log. |
-| `stderr` | shell | `text` | Línea de stderr del motor, reenviada por el shell. |
+| `result` | drives, lookup | `drives[]` or `drive`, `accurateRip`, `ctdb`, `releases[]` | Single response. |
+| `status` | all | `text` | Status text for the bar. |
+| `speed` | rip | `requested`, `ok`, `problem` | Result of SET CD SPEED. |
+| `databases` | rip | `accurateRip`, `ctdb`, `offset`, `offsetKnown` | State of the databases before reading. |
+| `output` | rip | `cuePath`, `outDir` | Output paths already resolved with the templates. |
+| `read` | rip | `action`, `position`, `passStart`, `passEnd`, `pass`, `errors`, `speed`, `total`, `quality`, `track` | Read progress of the ripper (sectors). A `pass` greater than 0 is a retry. Emitted every 120 ms at most, and always at pass boundaries. |
+| `progress` | rip, repair | `text`, `percent`, `input`, `output`, `phase` | CUESheet progress (writing, verification, repair). |
+| `repair-start` | rip | `cuePath` | Automatic repair begins. |
+| `repair-entry` | repair | `confidence`, `choices` | CTDB entry chosen for repair. |
+| `done` | rip, repair | See `RipDone` in Protocol.cs | Final result with per-track status. |
+| `stopped` | rip | none | The user stopped the rip. |
+| `error` | all | `text`, `detail` | Failure. `detail` carries the stack trace for the log. |
+| `stderr` | shell | `text` | Engine stderr line, forwarded by the shell. |
 
-Estructuras compartidas: `DriveDto`, `TocDto`, `TrackDto`, `ReleaseDto`, `DbStatusDto`,
+Shared structures: `DriveDto`, `TocDto`, `TrackDto`, `ReleaseDto`, `DbStatusDto`,
 `DbEntryDto`, `TrackResultDto`, `RipDone`, `RipRequest`.
 
-### Control por stdin
+### Control through stdin
 
-El shell escribe `stop` o `pause` (alterna) en el stdin del motor, que llama a
-`CUESheet.Stop()` o `Pause()`. `kill` termina el proceso desde el shell.
+The shell writes `stop` or `pause` (toggles) to the engine's stdin, which calls
+`CUESheet.Stop()` or `Pause()`. `kill` terminates the process from the shell.
 
-## Flujo de un ripeo
+## Flow of a rip
 
-1. **Velocidad.** `DriveSpeed.Apply` envía SET CD SPEED con Bwg.Scsi antes de que el
-   ripper abra la unidad. Evento `speed`. Ver ADR-0003.
-2. **Abrir unidad.** Se instancia el ripper SCSI de CUETools, se lee la TOC y se aplica
-   el nivel de corrección (`mode`: 0 rápido, 1 seguro, 2 paranoico).
-3. **Offset.** `AccurateRipVerify.FindDriveReadOffset` busca el offset de lectura de
-   la lectora por su nombre AccurateRip. Si no se conoce, se usa 0 y se avisa.
-4. **Bases de datos.** `UseCUEToolsDB` y `UseAccurateRip` consultan CTDB y AccurateRip
-   con la TOC. Evento `databases`.
-5. **Metadatos y carátula.** Se copia la metadata editada en la UI (`ReleaseDto`) al
-   `CUESheet`. Si hay `coverUrl` y el usuario lo permite, se descarga vía CTDB y se
-   embebe como portada.
-6. **Rutas.** Se arma la plantilla `outDir\<folderTemplate>.cue` y CUETools resuelve
-   `%artist%`, `%album%`, `%year%`, etc. `trackTemplate` nombra cada pista. Evento
-   `output`.
-7. **Test & Copy** (opcional). `TestBeforeCopy` lee el disco entero una vez más y
-   compara.
-8. **Go().** CUESheet lee el disco, escribe FLAC por pista (o imagen única con cue
-   embebido), calcula checksums, escribe cue, log y accurip. Eventos `read` y
-   `progress`.
-9. **Envío a CTDB** (opcional). `CTDB.Submit` con la confianza de AccurateRip y una
-   estimación de calidad basada en sectores fallidos.
-10. **Resultados por pista.** Confianza AccurateRip, confianza CTDB, CRC, sectores
-    fallidos por pista, estado global y log. Se decide `canRepair`: hubo sectores
-    fallidos, CTDB respondió y existe una entrada recuperable.
-11. **Reparación automática** (opcional, si `canRepair`). Se cierra la unidad y se
-    ejecuta el flujo de reparación sobre los archivos recién escritos. Al terminar,
-    los originales se mueven a `original (con errores)` dentro de la carpeta del
-    álbum y los reparados ocupan su lugar.
-12. **Expulsar** (opcional). Evento `done`.
+1. **Speed.** `DriveSpeed.Apply` sends SET CD SPEED with Bwg.Scsi before the ripper opens
+   the drive. `speed` event. See ADR-0003.
+2. **Open the drive.** The CUETools SCSI ripper is instantiated, the TOC is read and the
+   correction level is applied (`mode`: 0 fast, 1 secure, 2 paranoid).
+3. **Offset.** `AccurateRipVerify.FindDriveReadOffset` looks up the drive's read offset by
+   its AccurateRip name. If it is not known, 0 is used and a warning is issued.
+4. **Databases.** `UseCUEToolsDB` and `UseAccurateRip` query CTDB and AccurateRip with the
+   TOC. `databases` event.
+5. **Metadata and cover art.** The metadata edited in the UI (`ReleaseDto`) is copied to
+   the `CUESheet`. If there is a `coverUrl` and the user allows it, it is downloaded via
+   CTDB and embedded as the cover.
+6. **Paths.** The template `outDir\<folderTemplate>.cue` is assembled and CUETools resolves
+   `%artist%`, `%album%`, `%year%`, etc. `trackTemplate` names each track. `output` event.
+7. **Test & Copy** (optional). `TestBeforeCopy` reads the whole disc one more time and
+   compares.
+8. **Go().** CUESheet reads the disc, writes a FLAC per track (or a single image with an
+   embedded cue), computes checksums, writes the cue, log and accurip. `read` and
+   `progress` events.
+9. **Submission to CTDB** (optional). `CTDB.Submit` with the AccurateRip confidence and a
+   quality estimate based on failed sectors.
+10. **Per-track results.** AccurateRip confidence, CTDB confidence, CRC, failed sectors per
+    track, overall status and log. `canRepair` is decided: there were failed sectors, CTDB
+    responded and a recoverable entry exists.
+11. **Automatic repair** (optional, if `canRepair`). The drive is closed and the repair flow
+    runs over the files just written. When it finishes, the originals are moved to
+    `original (con errores)` (original (with errors)) inside the album folder and the
+    repaired files take their place.
+12. **Eject** (optional). `done` event.
 
-## Flujo de reparación
+## Repair flow
 
-1. Se abre el `.cue` con un `CUESheet` nuevo y se generan nombres de salida en una
-   carpeta temporal (`_rayao_reparando`).
-2. Se ejecuta el script `repair` de CUESheet: verifica contra CTDB en modo difuso,
-   corre AccurateRip sobre los datos, y pide elegir una entrada de CTDB.
-3. Rayao responde al evento de selección con la entrada de **mayor confianza** que
-   tenga errores respecto a nuestro rip y sea recuperable (`hasErrors && canRecover`).
-   Si no hay ninguna, no se escribe nada y se informa el estado.
-4. CUESheet reescribe el audio aplicando la paridad, y vuelve a verificar con
-   AccurateRip lo reparado.
-5. Swap de archivos, no destructivo: solo se mueven los archivos que el `.cue` nombra
-   más el propio `.cue` y sus hermanos `.accurip`/`.m3u` (el `.log` del ripeo físico y
-   `folder.jpg` se quedan). Los originales van a una carpeta de resguardo nueva,
-   `original (con errores)` o `original (con errores) (2)`, `(3)`... si ya existía;
-   los reparados ocupan su lugar; ningún archivo se sobrescribe. Si cualquier
-   movimiento falla, todos los anteriores se deshacen y la carpeta queda como estaba.
-   La carpeta temporal se elimina solo si el motor la creó en esta ejecución y quedó
-   vacía. Con `repair --cue X --out D`, `D` debe ser nueva o estar vacía: los reparados
-   se escriben ahí y los originales no se tocan.
-6. Un `stop` recibido antes de que exista la hoja (apertura de unidad, consultas) o
-   entre el ripeo y la reparación queda latente y se aplica en el siguiente límite de
-   fase; nunca se ignora.
+1. The `.cue` is opened with a new `CUESheet` and output names are generated in a
+   temporary folder (`_rayao_reparando`).
+2. The CUESheet `repair` script runs: it verifies against CTDB in fuzzy mode, runs
+   AccurateRip over the data, and asks for a CTDB entry to be chosen.
+3. Rayao answers the selection event with the **highest-confidence** entry that has errors
+   relative to our rip and is recoverable (`hasErrors && canRecover`). If there is none,
+   nothing is written and the status is reported.
+4. CUESheet rewrites the audio applying the parity, and verifies the repaired result again
+   with AccurateRip.
+5. Non-destructive file swap: only the files that the `.cue` names are moved, plus the
+   `.cue` itself and its `.accurip`/`.m3u` siblings (the physical rip's `.log` and
+   `folder.jpg` stay). The originals go to a new backup folder, `original (con errores)` or
+   `original (con errores) (2)`, `(3)`... if it already existed; the repaired files take
+   their place; no file is overwritten. If any move fails, all the previous ones are undone
+   and the folder is left as it was. The temporary folder is removed only if the engine
+   created it in this run and it was left empty. With `repair --cue X --out D`, `D` must be
+   new or empty: the repaired files are written there and the originals are not touched.
+6. A `stop` received before the sheet exists (drive opening, queries) or between the rip and
+   the repair stays latent and is applied at the next phase boundary; it is never ignored.
 
-## Dónde viven las cosas
+## Where things live
 
-| Qué | Dónde |
+| What | Where |
 |---|---|
-| Ajustes del usuario | `settings.json` en `app_config_dir` (`%APPDATA%\com.kakas.rayao`). |
-| Última petición de ripeo | `last-rip-request.json` en `app_local_data_dir`. Se pasa al motor como archivo porque lleva títulos editados con caracteres arbitrarios. |
-| Motor en desarrollo | `engine/bin/Release/` (salida de `pnpm engine`). |
-| Motor empaquetado | `resources/engine/` junto a `Rayao.exe`. |
-| Salida de audio | `outDir` elegido por el usuario; por defecto la carpeta Música. |
+| User settings | `settings.json` in `app_config_dir` (`%APPDATA%\com.kakas.rayao`). |
+| Last rip request | `last-rip-request.json` in `app_local_data_dir`. It is passed to the engine as a file because it carries edited titles with arbitrary characters. |
+| Engine in development | `engine/bin/Release/` (output of `pnpm engine`). |
+| Packaged engine | `resources/engine/` next to `Rayao.exe`. |
+| Audio output | `outDir` chosen by the user; by default the Music folder. |
 
-## Restricciones duras
+## Hard constraints
 
-- **Nunca se borra un rip.** Ni el motor ni el shell eliminan archivos de audio. La
-  reparación mueve, no borra; solo elimina su carpeta temporal.
-- **Los originales con errores se conservan** siempre que una reparación los reemplaza.
-- **El motor solo escribe dentro de `outDir`.** Las únicas excepciones son los archivos
-  de estado del shell (`settings.json`, `last-rip-request.json`) y la caché de
-  metadatos de CUETools.
-- **La app no debilita la seguridad del sistema.** El bloqueo de Defender se
-  diagnostica y se guía, no se salta. Ver ADR-0004.
+- **A rip is never deleted.** Neither the engine nor the shell removes audio files. Repair
+  moves, it does not delete; it only removes its own temporary folder.
+- **The originals with errors are always kept** when a repair replaces them.
+- **The engine only writes inside `outDir`.** The only exceptions are the shell's state
+  files (`settings.json`, `last-rip-request.json`) and the CUETools metadata cache.
+- **The app does not weaken system security.** The Defender block is diagnosed and
+  guided, not bypassed. See ADR-0004.
 
-## Reproductor: CSP y asset protocol
+## Player: CSP and asset protocol
 
-- `script-src 'unsafe-eval'` (2026-09-29): Milkdrop compila sus presets con `new Function`.
-  Decisión del usuario; detalle y riesgo en la adenda de ADR-0005.
+- `script-src 'unsafe-eval'` (2026-09-29): Milkdrop compiles its presets with
+  `new Function`. User's decision; detail and risk in the addendum to ADR-0005.
 
-El reproductor (Fase 5) necesita que el webview lea archivos locales y ejecute
-Milkdrop. Cada apertura del CSP en `tauri.conf.json` tiene un motivo concreto y no se
-amplía más de lo necesario:
+The player (Phase 5) needs the webview to read local files and run Milkdrop. Each opening
+of the CSP in `tauri.conf.json` has a concrete reason and is not widened more than
+necessary:
 
-| Directiva | Valor añadido | Por qué |
+| Directive | Value added | Why |
 |---|---|---|
-| `assetProtocol.enable` + `scope` | `true`, `["$AUDIO/**"]` | Los FLAC se sirven al `<audio>` por `asset://` (`convertFileSrc`). El alcance inicial es la carpeta Música; al arrancar y al cambiar las carpetas de biblioteca, el shell amplía el alcance en tiempo de ejecución solo a esas carpetas y a la caché de carátulas (`allow_directory`). |
-| `media-src` | `'self' blob: asset: http://asset.localhost` | Reproducción de los archivos de la biblioteca; `blob:` para skins y audio cargados en memoria. |
-| `img-src` | `blob: asset: http://asset.localhost` | Carátulas cacheadas en app_local_data/covers y sprites de skins descomprimidos en memoria. |
-| `connect-src` | `blob: asset: http://asset.localhost https://lrclib.net` | `fetch` de archivos locales y el único proveedor de letras activo por defecto (ADR-0006). `blob:` porque Webamp 2.3.1 carga toda skin con `fetch(url)`, incluidas las que la UI entrega desde bytes leídos por `read_skin_file` como URL `blob:`. |
-| `script-src` | `'wasm-unsafe-eval'` | Butterchurn compila los presets Milkdrop a WebAssembly en tiempo de ejecución. No se agrega `'unsafe-eval'`. |
-| `worker-src` | `'self' blob:` | Workers del decodificador y del visualizador. |
+| `assetProtocol.enable` + `scope` | `true`, `["$AUDIO/**"]` | FLAC files are served to the `<audio>` element through `asset://` (`convertFileSrc`). The initial scope is the Music folder; at startup and when the library folders change, the shell widens the scope at runtime only to those folders and the cover cache (`allow_directory`). |
+| `media-src` | `'self' blob: asset: http://asset.localhost` | Playback of the library files; `blob:` for skins and audio loaded in memory. |
+| `img-src` | `blob: asset: http://asset.localhost` | Covers cached in app_local_data/covers and skin sprites decompressed in memory. |
+| `connect-src` | `blob: asset: http://asset.localhost https://lrclib.net` | `fetch` of local files and the only lyrics provider active by default (ADR-0006). `blob:` because Webamp 2.3.1 loads every skin with `fetch(url)`, including those the UI delivers from bytes read by `read_skin_file` as a `blob:` URL. |
+| `script-src` | `'wasm-unsafe-eval'` | Butterchurn compiles the Milkdrop presets to WebAssembly at runtime. `'unsafe-eval'` is not added. |
+| `worker-src` | `'self' blob:` | Decoder and visualizer workers. |
 
-Comandos del shell para el reproductor: `library_roots_get/set`, `library_scan`
-(emite `rayao://library-progress`), `library_get`, `track_lyrics_embedded`,
-`lyrics_cache_get/set`, `read_skin_file` (solo `.wsz`/`.zip`, máximo 20 MB) y
-`save_lrc_next_to_track` (nunca sobrescribe). Los metadatos FLAC se leen con un parser
-propio (`src-tauri/src/flac.rs`) que solo recorre los bloques de metadatos.
-Habilitar `protocol-asset` en tauri añade el crate `http-range` (rangos HTTP para el
-`<audio>`), verificado con `scripts/cargo-cooldown.py`.
-- `connect-src https://api.webamp.org https://r2.webampskins.org` e `img-src https://r2.webampskins.org`:
-  galería de skins (ADR-0008). La búsqueda va al GraphQL del Museo de Skins y las capturas y
-  archivos `.wsz` se descargan del CDN con `fetch`, solo cuando el usuario abre la pestaña Museo.
-
+Shell commands for the player: `library_roots_get/set`, `library_scan` (emits
+`rayao://library-progress`), `library_get`, `track_lyrics_embedded`,
+`lyrics_cache_get/set`, `read_skin_file` (only `.wsz`/`.zip`, 20 MB maximum) and
+`save_lrc_next_to_track` (never overwrites). FLAC metadata is read with a custom parser
+(`src-tauri/src/flac.rs`) that only walks the metadata blocks.
+Enabling `protocol-asset` in tauri adds the `http-range` crate (HTTP ranges for the
+`<audio>` element), verified with `scripts/cargo-cooldown.py`.
+- `connect-src https://api.webamp.org https://r2.webampskins.org` and `img-src https://r2.webampskins.org`:
+  skin gallery (ADR-0008). The search goes to the Skin Museum's GraphQL and the screenshots
+  and `.wsz` files are downloaded from the CDN with `fetch`, only when the user opens the
+  Museum tab.

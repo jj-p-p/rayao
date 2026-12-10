@@ -1,223 +1,223 @@
-# Rayao: plan de implementación
+# Rayao: implementation plan
 
-Convenciones: "principal" es la sesión que coordina; "subagente" es un fork con
-contexto que ejecuta una pista sin tocar las otras. Una tarea está lista solo cuando
-cumple su criterio y fue revisada.
+Conventions: "main" is the session that coordinates; "subagent" is a fork with context
+that executes a track without touching the others. A task is done only when it meets its
+criterion and has been reviewed.
 
-## Fase 0: cimientos (hecha, 2026-09-28)
+## Phase 0: foundations (done, 2026-09-28)
 
-| Tarea | Responsable | Listo cuando |
+| Task | Owner | Done when |
 |---|---|---|
-| Estudio de la API de CUETools (CUESheet, ripper SCSI, CTDB, AccurateRip) | principal | Flujo de rip y repair mapeados al código fuente. |
-| Motor C# compilando contra las DLL vendorizadas | principal | `dotnet build` sin errores; `drives` y `lookup` responden. |
-| Shell Rust con comandos y streaming de eventos | principal | `cargo build` sin errores. |
-| Esqueleto frontend (Vite, tipos del protocolo, ajustes) | principal | `pnpm build` sin errores. |
+| Study of the CUETools API (CUESheet, SCSI ripper, CTDB, AccurateRip) | main | Rip and repair flows mapped to the source code. |
+| C# engine compiling against the vendored DLLs | main | `dotnet build` without errors; `drives` and `lookup` respond. |
+| Rust shell with commands and event streaming | main | `cargo build` without errors. |
+| Frontend skeleton (Vite, protocol types, settings) | main | `pnpm build` without errors. |
 
-## Fase 1: pistas paralelas (hecha, 2026-09-28)
+## Phase 1: parallel tracks (done, 2026-09-28)
 
-Las tres pistas son independientes: ninguna modifica archivos de otra. Resultado: informe
-de auditoría con decisiones aplicadas (vendor recortado, lockfiles regenerados bajo
-cooldown, licencias corregidas), documentación y ADRs en `docs/` y el vault, interfaz
-completa con 22 pruebas. Cierre de fase: `scripts/mutation-check.sh` con 24 mutaciones
-detectadas de 24 en Rust, C# y TypeScript; `scripts/cargo-cooldown.py` aplicado.
+The three tracks are independent: none modifies another's files. Result: audit report with
+decisions applied (trimmed vendor, lockfiles regenerated under cooldown, licenses
+corrected), documentation and ADRs in `docs/` and the vault, complete interface with 22
+tests. Phase closing: `scripts/mutation-check.sh` with 24 of 24 mutations detected in Rust,
+C# and TypeScript; `scripts/cargo-cooldown.py` applied.
 
-### Pista A: auditoría de dependencias
+### Track A: dependency audit
 
-| Tarea | Responsable | Depende de | Listo cuando |
+| Task | Owner | Depends on | Done when |
 |---|---|---|---|
-| Inventario de lo descargado (pnpm-lock, Cargo.lock, NuGet, CUETools) | subagente A | nada | Tabla completa con versión y origen. |
-| Veredicto por paquete nuevo respecto a OptiToggle | subagente A | inventario | Informe en `docs/seguridad/auditoria-dependencias-2026-09-28.md`. |
-| Reinstalación bajo `pnpm-workspace.yaml` con cooldown | principal | informe | Lockfile regenerado con la política activa. |
+| Inventory of what was downloaded (pnpm-lock, Cargo.lock, NuGet, CUETools) | subagent A | nothing | Complete table with version and origin. |
+| Verdict per new package relative to OptiToggle | subagent A | inventory | Report in `docs/seguridad/auditoria-dependencias-2026-09-28.md`. |
+| Reinstall under `pnpm-workspace.yaml` with cooldown | main | report | Lockfile regenerated with the policy active. |
 
-### Pista B: documentación y decisiones
+### Track B: documentation and decisions
 
-| Tarea | Responsable | Depende de | Listo cuando |
+| Task | Owner | Depends on | Done when |
 |---|---|---|---|
-| Visión, arquitectura, plan, verificación manual | subagente B | nada | Archivos en `docs/`. |
-| ADR-0001 a ADR-0004 | subagente B | nada | En `docs/decisiones/`. |
-| README y espejo en el vault | subagente B | docs | MOC de Rayao enlazado en el vault. |
+| Vision, architecture, plan, manual verification | subagent B | nothing | Files in `docs/`. |
+| ADR-0001 to ADR-0004 | subagent B | nothing | In `docs/decisiones/`. |
+| README and mirror in the vault | subagent B | docs | Rayao MOC linked in the vault. |
 
-### Pista C: interfaz
+### Track C: interface
 
-| Tarea | Responsable | Depende de | Listo cuando |
+| Task | Owner | Depends on | Done when |
 |---|---|---|---|
-| Componente `Icon` (SVG, sin emojis) y tema | subagente C | `settings.ts` | Iconos usados por todas las pantallas. |
-| Pantalla de disco: carátula, metadatos editables, releases, pistas | subagente C | `engine.ts` | Edita y envía `RipRequest` válido. |
-| Panel de ripeo: progreso, pasadas, errores, velocidad, pistas | subagente C | eventos `read` y `progress` | Refleja todos los eventos sin perder ninguno. |
-| Resultado: estado por pista, reparación, log, abrir carpeta | subagente C | evento `done` | Muestra `canRepair` y `repaired` correctamente. |
-| Ajustes persistentes con todas las opciones del motor | subagente C | `settings.ts` | Round-trip con `save_settings`/`load_settings`. |
-| Pantalla de bloqueo por Defender | subagente C | `isDeviceBlocked` | Muestra el comando exacto y reintenta. |
+| `Icon` component (SVG, no emojis) and theme | subagent C | `settings.ts` | Icons used by every screen. |
+| Disc screen: cover, editable metadata, releases, tracks | subagent C | `engine.ts` | Edits and sends a valid `RipRequest`. |
+| Rip panel: progress, passes, errors, speed, tracks | subagent C | `read` and `progress` events | Reflects all events without losing any. |
+| Result: per-track status, repair, log, open folder | subagent C | `done` event | Shows `canRepair` and `repaired` correctly. |
+| Persistent settings with all the engine options | subagent C | `settings.ts` | Round trip with `save_settings`/`load_settings`. |
+| Defender block screen | subagent C | `isDeviceBlocked` | Shows the exact command and retries. |
 
-## Fase 2: validación con hardware real
+## Phase 2: validation with real hardware
 
-Requiere que el usuario autorice `RayaoEngine.exe` en el acceso controlado a carpetas
-de Defender (ADR-0004). Checklist detallado en `docs/03-verificacion-manual.md`.
+Requires the user to authorize `RayaoEngine.exe` in Defender's controlled folder access
+(ADR-0004). Detailed checklist in `docs/03-verificacion-manual.md`.
 
-| Tarea | Responsable | Depende de | Listo cuando |
+| Task | Owner | Depends on | Done when |
 |---|---|---|---|
-| `drives` detecta la unidad I: con disco (hecho 2026-09-28: hp HLDS GUD1N, offset +6, 14 pistas) | principal | Defender | JSON con `hasAudio: true` y offset conocido. |
-| `lookup` devuelve releases y estado de las bases | principal | drives | Artista, álbum y pistas correctos; AR y CTDB con total mayor que 0. |
-| Rip en modo seguro a 8x | principal | lookup | FLAC por pista, cue, log; `done` con confianzas. |
-| Verificación AR/CTDB | principal | rip | Todas las pistas con confianza mayor que 0 o sectores fallidos reportados. |
-| Reparación si hay sectores fallidos | principal | rip | `repaired: true` y AccurateRip coincide tras reparar. |
-| Corrección de bugs encontrados | principal y subagentes | todo lo anterior | Checklist aprobado de punta a punta. |
+| `drives` detects drive I: with a disc (done 2026-09-28: hp HLDS GUD1N, offset +6, 14 tracks) | main | Defender | JSON with `hasAudio: true` and known offset. |
+| `lookup` returns releases and database status | main | drives | Correct artist, album and tracks; AR and CTDB with total greater than 0. |
+| Rip in secure mode at 8x | main | lookup | FLAC per track, cue, log; `done` with confidences. |
+| AR/CTDB verification | main | rip | All tracks with confidence greater than 0 or failed sectors reported. |
+| Repair if there are failed sectors | main | rip | `repaired: true` and AccurateRip matches after repair. |
+| Fix bugs found | main and subagents | everything above | Checklist approved end to end. |
 
-## Fase 3: pulido de producto
+## Phase 3: product polish
 
-| Tarea | Responsable | Depende de | Listo cuando |
+| Task | Owner | Depends on | Done when |
 |---|---|---|---|
-| Primer arranque: diagnóstico del motor y de Defender con guía | subagente | Fase 2 | Un usuario nuevo llega a ripear sin leer documentación. |
-| Historial de rips (carpeta, fecha, estado, reabrir log) | subagente | done | Persistido junto a settings. |
-| Tema claro y oscuro, color de acento | subagente | settings | Cambia en vivo sin recargar. |
-| Pruebas Rust: parseo del protocolo y `run_oneshot` | subagente | lib.rs | `cargo test` verde. |
-| Pruebas C#: `EscapeTemplate`, DTOs, control por stdin | subagente | engine | Proyecto de pruebas con `dotnet test` verde. |
-| Pruebas TS: reductores de estado de ripeo | subagente | UI | `vitest` verde. |
-| Revisión de código completa | principal | todo | Hallazgos resueltos o documentados. |
-| Etiquetado final con reintentos y comando `verify` (hecho 2026-09-28) | principal | Fase 2 | El motor escribe las etiquetas por su cuenta con reintentos ante bloqueos; `verify --cue --retag` verifica y re-etiqueta un rip existente. Origen: en el ripeo de prueba, Spotify indexaba la carpeta y bloqueó la pista 9 durante el etiquetado de CUETools; el audio ya estaba verificado. |
+| First start: engine and Defender diagnosis with a guide | subagent | Phase 2 | A new user gets to rip without reading documentation. |
+| Rip history (folder, date, status, reopen log) | subagent | done | Persisted next to settings. |
+| Light and dark theme, accent color | subagent | settings | Changes live without reloading. |
+| Rust tests: protocol parsing and `run_oneshot` | subagent | lib.rs | `cargo test` green. |
+| C# tests: `EscapeTemplate`, DTOs, stdin control | subagent | engine | Test project with `dotnet test` green. |
+| TS tests: rip state reducers | subagent | UI | `vitest` green. |
+| Full code review | main | everything | Findings resolved or documented. |
+| Final tagging with retries and `verify` command (done 2026-09-28) | main | Phase 2 | The engine writes the tags on its own with retries on locks; `verify --cue --retag` verifies and re-tags an existing rip. Origin: in the test rip, Spotify indexed the folder and locked track 9 during CUETools tagging; the audio was already verified. |
 
-## Fase 4: empaquetado
+## Phase 4: packaging
 
-| Tarea | Responsable | Depende de | Listo cuando |
+| Task | Owner | Depends on | Done when |
 |---|---|---|---|
-| NSIS con `engine/` en resources | principal | Fase 3 | Instalador funcional en un Windows limpio. |
-| README de instalación | subagente | instalador | Requisitos y pasos verificados. |
-| Paso opcional de Defender en el instalador | principal | ADR-0004 | Con consentimiento explícito y explicación. |
+| NSIS with `engine/` in resources | main | Phase 3 | Working installer on a clean Windows. |
+| Installation README | subagent | installer | Requirements and steps verified. |
+| Optional Defender step in the installer | main | ADR-0004 | With explicit consent and explanation. |
 
-## Fase 5: reproductor (hecha, 2026-09-29)
+## Phase 5: player (done, 2026-09-29)
 
-Estado 2026-09-29: las cinco pistas implementadas, con code review aplicado (10 hallazgos
-corregidos en dos ramas integradas) y commiteadas (vetado en
-`docs/seguridad/vetado-reproductor-2026-09-28.md`, ADR-0005 y ADR-0006 aceptadas con
-condiciones). Pruebas: Rust 37, player 23, mutaciones 15 + 20 detectadas. Pendiente:
-validación manual en pantalla (skins, Milkdrop, letras) y code review de la fase.
+Status 2026-09-29: the five tracks implemented, with code review applied (10 findings
+fixed in two integrated branches) and committed (vetting in
+`docs/seguridad/vetado-reproductor-2026-09-28.md`, ADR-0005 and ADR-0006 accepted with
+conditions). Tests: Rust 37, player 23, mutations 15 + 20 detected. Pending: manual
+on-screen validation (skins, Milkdrop, lyrics) and code review of the phase.
 
-Diseño en `docs/04-reproductor.md`. Regla de entrada: no se instala ninguna dependencia
-hasta que `docs/seguridad/vetado-reproductor-2026-09-28.md` esté escrito y las
-ADR-0005 y ADR-0006 pasen de "propuesta" a "aceptada". Las cinco pistas son
-independientes salvo donde se indica; la E integra al final.
+Design in `docs/04-reproductor.md`. Entry rule: no dependency is installed until
+`docs/seguridad/vetado-reproductor-2026-09-28.md` is written and ADR-0005 and ADR-0006 move
+from "proposed" to "accepted". The five tracks are independent except where indicated; E
+integrates at the end.
 
-### Pista A: biblioteca e indexado (shell Rust)
+### Track A: library and indexing (Rust shell)
 
-| Tarea | Responsable | Depende de | Listo cuando |
+| Task | Owner | Depends on | Done when |
 |---|---|---|---|
-| Parser propio de FLAC (`STREAMINFO`, `VORBIS_COMMENT`, `PICTURE`) | subagente A | nada | Lee título, artista, álbum, año, número, duración, letras incrustadas y carátula de los FLAC de Rayao; pruebas con archivos sintéticos y mutación. |
-| `scan_library(paths)` con índice en `app_local_data/library.json` | subagente A | parser | Escaneo incremental por fecha de modificación; carpeta de salida del ripeo incluida por defecto. |
-| Alcance `asset://` restringido a la biblioteca | subagente A | scan | Solo las carpetas indexadas son accesibles desde el webview; revisado en code review. |
+| Own FLAC parser (`STREAMINFO`, `VORBIS_COMMENT`, `PICTURE`) | subagent A | nothing | Reads title, artist, album, year, number, duration, embedded lyrics and cover from Rayao's FLAC files; tests with synthetic files and mutation. |
+| `scan_library(paths)` with index in `app_local_data/library.json` | subagent A | parser | Incremental scan by modification date; rip output folder included by default. |
+| `asset://` scope restricted to the library | subagent A | scan | Only the indexed folders are accessible from the webview; reviewed in code review. |
 
-### Pista B: motor de reproducción y visualizador (UI)
+### Track B: playback engine and visualizer (UI)
 
-| Tarea | Responsable | Depende de | Listo cuando |
+| Task | Owner | Depends on | Done when |
 |---|---|---|---|
-| Módulo Player sobre `HTMLAudioElement` + Web Audio (`AudioContext`, `AnalyserNode`) | subagente B | nada | Play, pausa, seek, volumen, cola, eventos; reducer puro con pruebas y mutación. |
-| Media Session y teclas multimedia | subagente B | Player | Play/pausa/siguiente desde el teclado y el sistema. |
-| Visualizer con Butterchurn y presets locales | subagente B | vetado, ADR-0005 | Render en canvas, cambio de preset, pantalla completa, pausa cuando no es visible. |
+| Player module on `HTMLAudioElement` + Web Audio (`AudioContext`, `AnalyserNode`) | subagent B | nothing | Play, pause, seek, volume, queue, events; pure reducer with tests and mutation. |
+| Media Session and media keys | subagent B | Player | Play/pause/next from the keyboard and the system. |
+| Visualizer with Butterchurn and local presets | subagent B | vetting, ADR-0005 | Canvas rendering, preset change, full screen, pause when not visible. |
 
-### Pista C: skins (UI)
+### Track C: skins (UI)
 
-| Tarea | Responsable | Depende de | Listo cuando |
+| Task | Owner | Depends on | Done when |
 |---|---|---|---|
-| Integración de Webamp con la fuente de audio de Player | subagente C | vetado, ADR-0005, Player | Los controles del skin operan el Player de Rayao, no al revés. |
-| Carga de `.wsz` elegidas por el usuario y skin base por defecto | subagente C | Webamp | Skins persistidas en `app_config/skins`, selección en ajustes. |
-| Ecualizador del skin conectado a filtros Web Audio | subagente C | Webamp, Player | Bandas del skin modifican el audio; preajuste plano por defecto. |
+| Webamp integration with the Player's audio source | subagent C | vetting, ADR-0005, Player | The skin's controls operate Rayao's Player, not the other way around. |
+| Loading of user-chosen `.wsz` files and default base skin | subagent C | Webamp | Skins persisted in `app_config/skins`, selection in settings. |
+| Skin equalizer connected to Web Audio filters | subagent C | Webamp, Player | The skin's bands modify the audio; flat preset by default. |
 
-### Pista D: letras (shell Rust + UI)
+### Track D: lyrics (Rust shell + UI)
 
-| Tarea | Responsable | Depende de | Listo cuando |
+| Task | Owner | Depends on | Done when |
 |---|---|---|---|
-| Contrato `LyricsProvider` y proveedor de incrustadas | subagente D | parser FLAC (A) | Muestra `LYRICS`/`UNSYNCEDLYRICS`/LRC incrustado. |
-| Proveedor LRCLIB con caché local | subagente D | ADR-0006 | Consulta solo con el interruptor activo; caché en `app_local_data/lyrics`. |
-| Proveedor Musixmatch con clave del usuario | subagente D | ADR-0006, términos verificados | Desactivado por defecto; aviso de términos; atribución donde corresponda. |
-| Panel de letras con resaltado sincronizado | subagente D | Player | Línea actual resaltada según el tiempo del Player; sin tiempos, texto plano. |
+| `LyricsProvider` contract and embedded-lyrics provider | subagent D | FLAC parser (A) | Shows embedded `LYRICS`/`UNSYNCEDLYRICS`/LRC. |
+| LRCLIB provider with local cache | subagent D | ADR-0006 | Queries only with the switch on; cache in `app_local_data/lyrics`. |
+| Musixmatch provider with the user's key | subagent D | ADR-0006, verified terms | Disabled by default; terms notice; attribution where applicable. |
+| Lyrics panel with synchronized highlighting | subagent D | Player | Current line highlighted according to the Player's time; without timings, plain text. |
 
-### Pista E: integración y ajustes
+### Track E: integration and settings
 
-| Tarea | Responsable | Depende de | Listo cuando |
+| Task | Owner | Depends on | Done when |
 |---|---|---|---|
-| Navegación ripear / escuchar y botón "Escuchar ahora" al terminar un rip | principal | A, B | Un rip recién hecho suena sin salir de la app. |
-| Ajustes del reproductor (skin, presets, proveedores, carpetas, `.lrc`) | principal | B, C, D | Persistidos en `settings.json`; validados en `mergeSettings` con pruebas. |
-| Code review y verificación manual del reproductor | principal | todo | Hallazgos resueltos; checklist en `docs/03-verificacion-manual.md` ampliado. |
+| Rip / listen navigation and "Escuchar ahora" (Listen now) button when a rip finishes | main | A, B | A freshly made rip plays without leaving the app. |
+| Player settings (skin, presets, providers, folders, `.lrc`) | main | B, C, D | Persisted in `settings.json`; validated in `mergeSettings` with tests. |
+| Code review and manual verification of the player | main | everything | Findings resolved; checklist in `docs/03-verificacion-manual.md` extended. |
 
-## Fase 6: reproductor completo
+## Phase 6: complete player
 
-Estado 2026-09-29 17:00: pistas A a D integradas en `main` (galería de skins con el Museo de
-Winamp, ecualizador por álbum etapa 1 con importación y exportación Peace/APO, transporte, cola,
-listas .m3u8, atajos, "sonando ahora"); `'unsafe-eval'` habilitado para Milkdrop por decisión del
-usuario; Webamp con nodo DOM propio (corrigió un fallo de React detectado por el registro de
-diagnóstico). Pruebas: Rust 64, player 49, eq 20, state 26, C# 20; mutaciones 139 detectadas, 0
-sobrevivientes. Instalador 16:55. Pendiente: pista E (verificación manual en pantalla por el
-usuario) y la etapa 2 del ecualizador (paramétrico, ADR-0009).
+Status 2026-09-29 17:00: tracks A to D integrated into `main` (skin gallery with the Winamp
+Museum, per-album equalizer stage 1 with Peace/APO import and export, transport, queue,
+.m3u8 playlists, shortcuts, "now playing"); `'unsafe-eval'` enabled for Milkdrop by the
+user's decision; Webamp with its own DOM node (fixed a React failure detected by the
+diagnostics log). Tests: Rust 64, player 49, eq 20, state 26, C# 20; mutations 139
+detected, 0 survivors. Installer 16:55. Pending: track E (manual on-screen verification by
+the user) and stage 2 of the equalizer (parametric, ADR-0009).
 
-Origen: prueba en pantalla del 2026-09-29. El usuario pidió scroll cero, salto por clic en la
-letra, ver el reproductor (sus ventanas no se dibujaban en el escenario), volumen, un selector
-de skins dentro de la app, todo lo que debe tener un reproductor, y un ecualizador por disco al
-estilo Peace. Diseño en `docs/04-reproductor.md` (capacidades y diseño de ventana), ADR-0008
-(galería de skins, aceptada con condiciones) y ADR-0009 (ecualizador por álbum, propuesta).
-Regla de entrada: sin dependencias nuevas (el vetado del museo no requiere ninguna); nada de
-red hasta que el usuario abra la galería.
+Origin: on-screen test of 2026-09-29. The user asked for zero scroll, jump by click in the
+lyrics, seeing the player (its windows were not drawn on the stage), volume, a skin
+selector inside the app, everything a player should have, and a per-disc equalizer in the
+style of Peace. Design in `docs/04-reproductor.md` (capabilities and window design),
+ADR-0008 (skin gallery, accepted with conditions) and ADR-0009 (per-album equalizer,
+proposed). Entry rule: no new dependencies (the museum vetting does not require any); no
+network until the user opens the gallery.
 
-### Pista A: ventana, scroll, volumen y salto por clic (principal, en curso)
+### Track A: window, scroll, volume and jump by click (main, in progress)
 
-| Tarea | Responsable | Depende de | Listo cuando |
+| Task | Owner | Depends on | Done when |
 |---|---|---|---|
-| Escritorio de Webamp superpuesto al escenario (`.webamp-desktop` fijado al rectángulo del escenario, `ResizeObserver`) | principal | nada | Las tres ventanas se ven dentro del escenario en 1x y 2x; ocultas en modo Ripear. |
-| Sin scroll de página en Escuchar; scroll interno por panel | principal | nada | `document.documentElement.scrollHeight === clientHeight` en Escuchar con una letra larga. |
-| Salto por clic en la letra sincronizada (`seekToTime`) | principal | nada | Clic en una línea mueve la reproducción a su tiempo; prueba de la función pura que resuelve línea a segundos. |
-| Volumen propio (deslizador y rueda) y balance | principal | ventana | `setVolume` refleja y controla el del skin; persistido entre sesiones. |
+| Webamp desktop overlaid on the stage (`.webamp-desktop` pinned to the stage rectangle, `ResizeObserver`) | main | nothing | The three windows are visible inside the stage at 1x and 2x; hidden in Rip mode. |
+| No page scroll in Listen mode; internal scroll per panel | main | nothing | `document.documentElement.scrollHeight === clientHeight` in Listen mode with a long lyric. |
+| Jump by click in the synchronized lyrics (`seekToTime`) | main | nothing | Clicking a line moves playback to its time; test of the pure function that resolves a line to seconds. |
+| Own volume (slider and wheel) and balance | main | window | `setVolume` reflects and controls the skin's; persisted between sessions. |
 
-### Pista B: galería de skins (Rust + UI)
+### Track B: skin gallery (Rust + UI)
 
-| Tarea | Responsable | Depende de | Listo cuando |
+| Task | Owner | Depends on | Done when |
 |---|---|---|---|
-| Comandos `skins_list`, `skins_save(md5, bytes, meta)`, `skins_import(path)`, `skins_trash`, `skins_restore`, `skins_empty_trash` con `skins.json` | subagente B-Rust | ADR-0008 | Guardado atómico, verificación de firma ZIP y límite de 20 MB; pruebas con archivos sintéticos y mutación. |
-| Cliente GraphQL del museo (búsqueda, listado, ficha) con espera, una petición en vuelo y caché de sesión | subagente B-UI | vetado | Funciones puras probadas: construcción de consultas, paginación, filtro `nsfw`, manejo de errores de red sin cachear. |
-| Pestañas "Explorar" y "Mis skins", vista previa, aplicar, por defecto, importar, papelera con confirmación | subagente B-UI | comandos | Sin emojis; teclado accesible; estados vacío, cargando y error. |
-| CSP: `connect-src` e `img-src` para `api.webamp.org` y `r2.webampskins.org`, documentado en `01-arquitectura.md` | subagente B-Rust | vetado | Solo esos dos orígenes. |
+| Commands `skins_list`, `skins_save(md5, bytes, meta)`, `skins_import(path)`, `skins_trash`, `skins_restore`, `skins_empty_trash` with `skins.json` | subagent B-Rust | ADR-0008 | Atomic save, ZIP signature verification and 20 MB limit; tests with synthetic files and mutation. |
+| Museum GraphQL client (search, listing, detail) with throttling, one request in flight and session cache | subagent B-UI | vetting | Pure functions tested: query construction, pagination, `nsfw` filter, network error handling without caching. |
+| Tabs "Explorar" (Browse) and "Mis skins" (My skins), preview, apply, default, import, trash with confirmation | subagent B-UI | commands | No emojis; keyboard accessible; empty, loading and error states. |
+| CSP: `connect-src` and `img-src` for `api.webamp.org` and `r2.webampskins.org`, documented in `01-arquitectura.md` | subagent B-Rust | vetting | Only those two origins. |
 
-### Pista C: ecualizador por álbum, etapa 1 (UI + Rust)
+### Track C: per-album equalizer, stage 1 (UI + Rust)
 
-| Tarea | Responsable | Depende de | Listo cuando |
+| Task | Owner | Depends on | Done when |
 |---|---|---|---|
-| Modelo de perfil y `eq-profiles.json` (por álbum y con nombre) | subagente C | ADR-0009 aceptada | Comandos `eq_profiles_get/set`; escritura atómica; pruebas. |
-| Aplicación automática al cambiar de álbum y panel de 10 bandas sincronizado con el store de Webamp | subagente C | modelo | Al saltar a otro álbum el EQ cambia; mover un deslizador ofrece guardar para el álbum. |
-| Parser de `config.txt`/Peace/AutoEQ, biquads del Audio EQ Cookbook, conversión a 10 bandas y exportación `GraphicEQ:` | subagente C | nada | Casos conocidos con tolerancias documentadas; curva original y aproximada mostradas; mutación. |
+| Profile model and `eq-profiles.json` (per album and named) | subagent C | ADR-0009 accepted | Commands `eq_profiles_get/set`; atomic write; tests. |
+| Automatic application when the album changes and a 10-band panel synchronized with Webamp's store | subagent C | model | When jumping to another album the EQ changes; moving a slider offers to save for the album. |
+| Parser for `config.txt`/Peace/AutoEQ, Audio EQ Cookbook biquads, conversion to 10 bands and `GraphicEQ:` export | subagent C | nothing | Known cases with documented tolerances; original and approximated curve shown; mutation. |
 
-### Pista D: capacidades de reproductor (UI + Rust)
+### Track D: player capabilities (UI + Rust)
 
-| Tarea | Responsable | Depende de | Listo cuando |
+| Task | Owner | Depends on | Done when |
 |---|---|---|---|
-| Cola: quitar, reordenar, limpiar; guardar y cargar `.m3u` (rutas relativas, UTF-8) | subagente D | ventana (A) | `.m3u` releído da la misma cola; pruebas del parser y del escritor. |
-| Aleatorio y repetición desde la barra propia | subagente D | nada | Reflejan y controlan el estado de Webamp. |
-| Atajos de teclado y tarjeta "sonando ahora" | subagente D | ventana (A) | Atajos documentados en ajustes; no interfieren con campos de texto. |
+| Queue: remove, reorder, clear; save and load `.m3u` (relative paths, UTF-8) | subagent D | window (A) | A re-read `.m3u` gives the same queue; parser and writer tests. |
+| Shuffle and repeat from the own bar | subagent D | nothing | They reflect and control Webamp's state. |
+| Keyboard shortcuts and "now playing" card | subagent D | window (A) | Shortcuts documented in settings; they do not interfere with text fields. |
 
-### Pista E: verificación en pantalla
+### Track E: on-screen verification
 
-| Tarea | Responsable | Depende de | Listo cuando |
+| Task | Owner | Depends on | Done when |
 |---|---|---|---|
-| Checklist manual del modo Escuchar (ventana, scroll, volumen, letra, galería, EQ por álbum, cola) | principal con el usuario | A a D | `docs/03-verificacion-manual.md` sección 9 aprobada por el usuario. |
-| Code review de la fase | principal | A a D | Hallazgos resueltos y mutaciones en verde. |
+| Manual checklist of Listen mode (window, scroll, volume, lyrics, gallery, per-album EQ, queue) | main with the user | A to D | `docs/03-verificacion-manual.md` section 9 approved by the user. |
+| Code review of the phase | main | A to D | Findings resolved and mutations green. |
 
-## Fase 7: ventanas, controles y edición de discos (2026-11-08)
+## Phase 7: windows, controls and disc editing (2026-11-08)
 
-Contrato entre pistas en `docs/05-edicion-y-ventanas.md`; decisiones en ADR-0011 a ADR-0014.
-Las pistas B, C y D corren en worktrees. **El motor no se compila en el árbol principal
-mientras la app instalada esté abierta**: esa app usa `engine/bin/Release` de este repo.
+Contract between tracks in `docs/05-edicion-y-ventanas.md`; decisions in ADR-0011 to
+ADR-0014. Tracks B, C and D run in worktrees. **The engine is not compiled in the main tree
+while the installed app is open**: that app uses `engine/bin/Release` from this repo.
 
-| Pista | Alcance | Responsable | Listo cuando |
+| Track | Scope | Owner | Done when |
 |---|---|---|---|
-| Base | `Menu`, iconos nuevos, docs y ADR | principal | Commit en `main` del que salen las pistas. |
-| A: ventanas y controles | Disposición persistente, volumen y EQ sincronizados, tuerca, scrollbars, retiro de la imagen única en la UI | principal | Prueba de integración en Edge sin interfaz: mover, redimensionar y reiniciar conservan la disposición. |
-| B: backend de edición | Escritor FLAC, `album.rs`, comandos del contrato, disposición en disco | subagente B | Audio byte a byte idéntico; `cargo test` y mutaciones en rojo. |
-| C: separación en el motor | `RayaoEngine split` con prueba de PCM | subagente C | Imagen sintética y copia del R.E.M. separadas con MD5 igual; selftest en verde. |
-| D: interfaz de edición | Menú contextual, diálogo, cue, MusicBrainz, búsqueda en el ripeo, CSP | subagente D | Lógica pura probada; compila contra el contrato. |
-| Integración | Fusión de pistas, conexión en `PlayerView`, code review, mutaciones | principal | Todo en verde y verificación manual documentada. |
+| Base | `Menu`, new icons, docs and ADRs | main | Commit on `main` from which the tracks branch. |
+| A: windows and controls | Persistent layout, synchronized volume and EQ, gear, scrollbars, removal of the single image in the UI | main | Integration test in headless Edge: moving, resizing and restarting preserve the layout. |
+| B: editing backend | FLAC writer, `album.rs`, contract commands, layout on disk | subagent B | Byte-for-byte identical audio; `cargo test` and mutations red. |
+| C: splitting in the engine | `RayaoEngine split` with a PCM test | subagent C | Synthetic image and the R.E.M. copy split with equal MD5; selftest green. |
+| D: editing interface | Context menu, dialog, cue, MusicBrainz, search during the rip, CSP | subagent D | Pure logic tested; compiles against the contract. |
+| Integration | Track merge, wiring in `PlayerView`, code review, mutations | main | Everything green and manual verification documented. |
 
-## Riesgos
+## Risks
 
-| Riesgo | Impacto | Mitigación |
+| Risk | Impact | Mitigation |
 |---|---|---|
-| Disco partido gira a alta velocidad y se rompe dentro de la lectora | Pérdida del disco y de la unidad | Velocidad forzada a 8x por defecto, aviso en la UI, 4x disponible. |
-| Disco de nicho sin entrada en AccurateRip ni CTDB | No hay contra qué verificar ni reparar | Modo seguro con reintentos, Test & Copy, mostrar claramente "sin referencia", enviar a CTDB al terminar. |
-| AccurateRip solo acepta envíos de aplicaciones aprobadas | Rayao no alimenta AccurateRip por sí mismo | Se hereda la aprobación de CUETools vía sus librerías; el envío a CTDB sí es abierto. |
-| Licencia GPL v3 de CUETools | Obliga a distribuir Rayao bajo GPL compatible | Rayao se publica bajo GPL v3; el código de CUETools no se modifica. |
-| Defender bloquea el acceso SCSI | La app no funciona de fábrica | Diagnóstico y guía en el primer arranque; paso opcional en el instalador. |
-| .NET Framework 4.7.2 ausente | El motor no arranca | Presente en Windows 10 1803+ y 11; el instalador lo verifica. |
+| A cracked disc spins at high speed and breaks inside the drive | Loss of the disc and the drive | Speed forced to 8x by default, warning in the UI, 4x available. |
+| Niche disc with no entry in AccurateRip or CTDB | Nothing to verify or repair against | Secure mode with retries, Test & Copy, clearly showing "sin referencia" (no reference), submitting to CTDB when finished. |
+| AccurateRip only accepts submissions from approved applications | Rayao does not feed AccurateRip by itself | The CUETools approval is inherited through its libraries; submission to CTDB is open. |
+| CUETools GPL v3 license | Requires distributing Rayao under a compatible GPL | Rayao is published under GPL v3; the CUETools code is not modified. |
+| Defender blocks SCSI access | The app does not work out of the box | Diagnosis and guide on first start; optional step in the installer. |
+| .NET Framework 4.7.2 missing | The engine does not start | Present in Windows 10 1803+ and 11; the installer checks it. |

@@ -1,185 +1,188 @@
-# Rayao: verificación manual con hardware
+# Rayao: manual verification with hardware
 
-Equipo de referencia: lectora externa USB hp HLDS DVDRW GUD1N (letra `I:`), Windows 11.
-Disco de prueba: The Strokes, First Impressions of Earth, con una esquina dañada.
-Disco de prueba sano: The Smiths, The Queen Is Dead, reedición 2017 (código de barras
-0190295783365), disco 2 de 2.
+Reference machine: external USB drive hp HLDS DVDRW GUD1N (letter `I:`), Windows 11.
+Test disc: The Strokes, First Impressions of Earth, with a damaged corner.
+Healthy test disc: The Smiths, The Queen Is Dead, 2017 reissue (barcode
+0190295783365), disc 2 of 2.
 
-## Resultado de la corrida del 2026-09-28
+## Result of the run of 2026-09-28
 
-Disco: The Queen Is Dead, disco 2 de 2 (versión completa y demos), 13 pistas, 54,4 min.
+Disc: The Queen Is Dead, disc 2 of 2 (full version and demos), 13 tracks, 54.4 min.
 
-| Paso | Resultado |
+| Step | Result |
 |---|---|
-| Defender | Autorizado `RayaoEngine.exe` con `Add-MpPreference`; antes fallaba con `IoctlFailed`. |
-| `drives` | `I:`, hp HLDS GUD1N, offset +6 conocido, `hasAudio: true`. |
-| `lookup` | AccurateRip encontrado, 158 referencias. CTDB encontrado, 505, con paridad (entrada principal confianza 496). 13 ediciones de metadatos, carátula de MusicBrainz. |
-| Velocidad | Evento `speed` con `ok: true` a 8x; velocidad efectiva entre 4x y 8x por la doble lectura del modo seguro. |
-| Ripeo | Modo seguro, unos 25 minutos, 0 sectores fallidos, `pass` 1 solo como segunda lectura de verificación. |
-| Archivos | 13 FLAC (367,6 MB), `.cue`, `.log`, `folder.jpg`. Nombres según plantilla, carpeta `The Smiths\1986 - The Queen Is Dead (disc 2 of 2)`. |
-| Etiquetado | Falló en la pista 9: "el archivo está siendo utilizado por otro proceso". Spotify, con archivos locales activados, indexaba la carpeta. Pistas 1 a 8 con tags y carátula; 9 a 13 sin tags. Resuelto: el motor etiqueta por su cuenta con reintentos y `verify --cue --retag` completa un rip interrumpido. |
-| Reparación | No aplicó (sin sectores fallidos). Pendiente de probar con el disco dañado. |
+| Defender | `RayaoEngine.exe` authorized with `Add-MpPreference`; before that it failed with `IoctlFailed`. |
+| `drives` | `I:`, hp HLDS GUD1N, offset +6 known, `hasAudio: true`. |
+| `lookup` | AccurateRip found, 158 references. CTDB found, 505, with parity (main entry confidence 496). 13 metadata editions, cover from MusicBrainz. |
+| Speed | `speed` event with `ok: true` at 8x; effective speed between 4x and 8x because of the double read of secure mode. |
+| Rip | Secure mode, about 25 minutes, 0 failed sectors, `pass` 1 only as a second verification read. |
+| Files | 13 FLAC (367.6 MB), `.cue`, `.log`, `folder.jpg`. Names according to the template, folder `The Smiths\1986 - The Queen Is Dead (disc 2 of 2)`. |
+| Tagging | Failed on track 9: "the file is being used by another process" (Windows message, originally in Spanish). Spotify, with local files enabled, was indexing the folder. Tracks 1 to 8 with tags and cover; 9 to 13 without tags. Resolved: the engine tags on its own with retries and `verify --cue --retag` completes an interrupted rip. |
+| Repair | Did not apply (no failed sectors). Pending a test with the damaged disc. |
 
-Pendiente: repetir el paso 3 con First Impressions of Earth a 4x en modo paranoico.
+Pending: repeat step 3 with First Impressions of Earth at 4x in paranoid mode.
 
-Antes de empezar: `RayaoEngine.exe` debe estar autorizado en el acceso controlado a
-carpetas de Defender (ver ADR-0004). Si no, todo falla con `IoctlFailed`.
+Before starting: `RayaoEngine.exe` must be authorized in Defender's controlled folder
+access (see ADR-0004). Otherwise everything fails with `IoctlFailed`.
 
-## 1. Detección de unidades
+## 1. Drive detection
 
-Comando: `RayaoEngine.exe drives` desde `engine/bin/Release`.
+Command: `RayaoEngine.exe drives` from `engine/bin/Release`.
 
-| Observar | Aprobado si |
+| Observe | Passed if |
 |---|---|
 | `letter` | `"I"`. |
-| `arName` | Nombre no vacío con fabricante y modelo. |
-| `offsetKnown` | `true`. Si es `false`, anotar el `arName` para buscar el offset a mano. |
-| `hasAudio` | `true` con el disco puesto; `false` sin disco. |
-| `toc.audioTracks` | Coincide con la contraportada del disco. |
+| `arName` | Non-empty name with manufacturer and model. |
+| `offsetKnown` | `true`. If it is `false`, note the `arName` to look up the offset by hand. |
+| `hasAudio` | `true` with the disc inserted; `false` without a disc. |
+| `toc.audioTracks` | Matches the back cover of the disc. |
 
-## 2. Consulta de bases y metadatos
+## 2. Database and metadata lookup
 
-Comando: `RayaoEngine.exe lookup --drive I`.
+Command: `RayaoEngine.exe lookup --drive I`.
 
-| Observar | Aprobado si |
+| Observe | Passed if |
 |---|---|
-| `accurateRip.found` | `true` para un disco comercial conocido. |
-| `ctdb.found` y `ctdb.total` | `true` y total mayor que 0. |
-| `ctdb.entries[].hasParity` | Al menos una entrada con paridad para poder reparar. |
-| `releases[0]` | Artista, álbum, año y títulos correctos; `coverThumb` presente. |
-| Tiempo total | Menos de 15 segundos con red normal. |
+| `accurateRip.found` | `true` for a known commercial disc. |
+| `ctdb.found` and `ctdb.total` | `true` and total greater than 0. |
+| `ctdb.entries[].hasParity` | At least one entry with parity in order to repair. |
+| `releases[0]` | Correct artist, album, year and titles; `coverThumb` present. |
+| Total time | Less than 15 seconds on a normal network. |
 
-## 3. Ripeo en modo seguro a 8x
+## 3. Rip in secure mode at 8x
 
-Desde la UI: modo Seguro, velocidad 8x, Test & Copy apagado, reparación automática
-encendida, envío a CTDB encendido, carpeta de salida en una ruta de prueba.
+From the UI: Secure mode, speed 8x, Test & Copy off, automatic repair on, submission to
+CTDB on, output folder in a test path.
 
-| Observar | Aprobado si |
+| Observe | Passed if |
 |---|---|
-| Evento `speed` | `ok: true`. Si `false`, anotar `problem`; la lectora puede no soportar el comando. |
-| Ruido de la unidad | Baja velocidad audible. Si vibra o suena a golpes, detener y sacar el disco. |
-| Eventos `read` | Avanzan por pista; `pass` mayor que 0 aparece solo en zonas con errores. |
-| Archivos en la carpeta | Un `.flac` por pista, `.cue`, `.log`, `.accurip`, `folder.jpg`. |
-| Nombres | Siguen la plantilla `%artist%\[%year% - ]%album%\...`. |
-| `done.tracks[].arConfidence` | Mayor que 0 en pistas sin errores. |
-| `done.failedSectors` | 0 si el daño no alcanza los datos; mayor que 0 si sí. |
+| `speed` event | `ok: true`. If `false`, note `problem`; the drive may not support the command. |
+| Drive noise | Audible low speed. If it vibrates or sounds like knocking, stop and remove the disc. |
+| `read` events | Advance per track; `pass` greater than 0 appears only in areas with errors. |
+| Files in the folder | One `.flac` per track, `.cue`, `.log`, `.accurip`, `folder.jpg`. |
+| Names | Follow the template `%artist%\[%year% - ]%album%\...`. |
+| `done.tracks[].arConfidence` | Greater than 0 on tracks without errors. |
+| `done.failedSectors` | 0 if the damage does not reach the data; greater than 0 if it does. |
 
-## 4. Verificación
+## 4. Verification
 
-| Observar | Aprobado si |
+| Observe | Passed if |
 |---|---|
-| `done.accurate` | `true` cuando todas las pistas coinciden con AccurateRip. |
-| `done.status` | Contiene `rip accurate` y el estado de CTDB. |
-| Log | Sección "AccurateRip summary" con confianza por pista. |
-| Tags del FLAC | `ACCURATERIPRESULT` y `CTDBTRACKCONFIDENCE` presentes (usar un lector de tags). |
+| `done.accurate` | `true` when all tracks match AccurateRip. |
+| `done.status` | Contains `rip accurate` and the CTDB status. |
+| Log | "AccurateRip summary" section with per-track confidence. |
+| FLAC tags | `ACCURATERIPRESULT` and `CTDBTRACKCONFIDENCE` present (use a tag reader). |
 
-## 5. Reparación
+## 5. Repair
 
-Solo aplica si el paso 3 dejó `failedSectors` mayor que 0 y `canRepair: true`.
+Only applies if step 3 left `failedSectors` greater than 0 and `canRepair: true`.
 
-| Observar | Aprobado si |
+| Observe | Passed if |
 |---|---|
-| Evento `repair-entry` | `confidence` mayor que 0. |
-| Carpeta | Aparece `original (con errores)` con los archivos previos; los nuevos FLAC están en la raíz del álbum. |
+| `repair-entry` event | `confidence` greater than 0. |
+| Folder | `original (con errores)` (original (with errors)) appears with the previous files; the new FLAC files are in the album root. |
 | `done.repaired` | `true`. |
-| `done.tracks[].arConfidence` | Mayor que 0 en las pistas reparadas. |
-| Escucha | La zona reparada se reproduce sin cortes ni chasquidos. |
+| `done.tracks[].arConfidence` | Greater than 0 on the repaired tracks. |
+| Listening | The repaired area plays without dropouts or clicks. |
 
-## 6. Detener y pausar
+## 6. Stop and pause
 
-| Acción | Aprobado si |
+| Action | Passed if |
 |---|---|
-| Pausar durante el rip | Evento `progress` con "Paused"; la unidad deja de leer; reanuda al pulsar de nuevo. |
-| Detener | Evento `stopped`; el proceso del motor termina; la unidad queda libre para `lookup`. |
+| Pause during the rip | `progress` event with "Paused"; the drive stops reading; it resumes when pressed again. |
+| Stop | `stopped` event; the engine process ends; the drive is free for `lookup`. |
 
-## 6b. Verificación y re-etiquetado de un rip existente
+## 6b. Verification and re-tagging of an existing rip
 
-Comando: `RayaoEngine.exe verify --cue "<ruta al .cue>" --retag`.
+Command: `RayaoEngine.exe verify --cue "<path to the .cue>" --retag`.
 
-| Observar | Aprobado si |
+| Observe | Passed if |
 |---|---|
-| Eventos `progress` con `phase: "verify"` | Avanzan hasta 100 sin tocar la lectora. |
-| `done.accurate` o `done.ctdbAccurate` | `true` para un rip que ya verificó bien. |
-| `done.untaggedFiles` | Lista vacía; si no, los archivos listados siguen bloqueados por otro programa. |
-| Tags | Las 13 pistas con título, artista, álbum, carátula, `LOG`, `CTDBTRACKCONFIDENCE` y `ACCURATERIPCOUNT`. |
+| `progress` events with `phase: "verify"` | Advance up to 100 without touching the drive. |
+| `done.accurate` or `done.ctdbAccurate` | `true` for a rip that already verified correctly. |
+| `done.untaggedFiles` | Empty list; otherwise the listed files are still locked by another program. |
+| Tags | All 13 tracks with title, artist, album, cover, `LOG`, `CTDBTRACKCONFIDENCE` and `ACCURATERIPCOUNT`. |
 
-## 6c. Separar una imagen en pistas (ADR-0014)
+## 6c. Splitting an image into tracks (ADR-0014)
 
-Siempre sobre una copia en `%TEMP%`, copiando también los archivos ocultos (`folder.jpg` y
-`AlbumArtSmall.jpg` lo son en el disco de R.E.M.; en PowerShell, `Copy-Item -Recurse -Force`).
-Comando: `RayaoEngine.exe split --cue "<ruta al .cue>"`.
+Always on a copy in `%TEMP%`, also copying the hidden files (`folder.jpg` and
+`AlbumArtSmall.jpg` are hidden on the R.E.M. disc; in PowerShell, `Copy-Item -Recurse -Force`).
+Command: `RayaoEngine.exe split --cue "<path to the .cue>"`.
 
-| Caso | Aprobado si |
+| Case | Passed if |
 |---|---|
-| Imagen completa (R.E.M., disco 1) | `split-done` con `tracks: 21`, `pcmVerified: true` y `pcmMd5` igual a `streamInfoMd5` (`ff029caf6f0d215c8269cd185e944e63`). |
-| Originales | La imagen, el `.cue` y el `.accurip` están en `original (imagen completa)` y son idénticos byte a byte a los de Música. `.log`, `folder.jpg` y `AlbumArtSmall.jpg` no se movieron. |
-| Sin red | `Get-NetTCPConnection -OwningProcess <pid>` no muestra conexiones durante `split`. |
-| Después | `verify --cue` abre el `.cue` nuevo y AccurateRip responde `rip accurate`. `repair --cue X --out <carpeta nueva>` abre el `.cue` sin error de apertura. |
-| `stop` a mitad de la codificación | Evento `stopped`, código de salida 0, carpeta idéntica y sin `_rayao_separando`. |
-| Imagen truncada (The Strokes) | Evento `error`, código de salida 1 y carpeta idéntica, sin pistas ni carpetas nuevas. |
+| Full image (R.E.M., disc 1) | `split-done` with `tracks: 21`, `pcmVerified: true` and `pcmMd5` equal to `streamInfoMd5` (`ff029caf6f0d215c8269cd185e944e63`). |
+| Originals | The image, the `.cue` and the `.accurip` are in `original (imagen completa)` (original (full image)) and are byte-for-byte identical to those in Music. `.log`, `folder.jpg` and `AlbumArtSmall.jpg` were not moved. |
+| No network | `Get-NetTCPConnection -OwningProcess <pid>` shows no connections during `split`. |
+| Afterwards | `verify --cue` opens the new `.cue` and AccurateRip answers `rip accurate`. `repair --cue X --out <new folder>` opens the `.cue` without an open error. |
+| `stop` halfway through encoding | `stopped` event, exit code 0, identical folder and no `_rayao_separando`. |
+| Truncated image (The Strokes) | `error` event, exit code 1 and identical folder, with no new tracks or folders. |
 
-## 7. Casos negativos
+## 7. Negative cases
 
-| Caso | Aprobado si |
+| Case | Passed if |
 |---|---|
-| Sin disco | `drives` devuelve `hasDisc: false` sin error fatal; la UI muestra "sin disco". |
-| Disco de datos | `lookup` responde error "no tiene pistas de audio". |
-| Sin red | `lookup` responde con `accurateRip.found: false` y `ctdb.found: false`, y el rip sigue siendo posible. |
-| Defender bloqueando | La UI muestra la pantalla de guía con el comando exacto. |
+| No disc | `drives` returns `hasDisc: false` without a fatal error; the UI shows "sin disco" (no disc). |
+| Data disc | `lookup` answers the error "no tiene pistas de audio" (it has no audio tracks). |
+| No network | `lookup` answers with `accurateRip.found: false` and `ctdb.found: false`, and the rip is still possible. |
+| Defender blocking | The UI shows the guide screen with the exact command. |
 
-## 8. Disco dañado: errores duros de lectura (ADR-0007)
+## 8. Damaged disc: hard read errors (ADR-0007)
 
-Disco: First Impressions of Earth (The Strokes), esquina saltada. Primer intento
-(2026-09-29 02:41, app Tauri, seguro a 8x, destino Música): 11 de 14 pistas escritas y
-abortó en la pista 12 con `medium error: UNRECOVERED READ ERROR`; la lectora USB quedó
-desconectada del sistema tras el fallo. Con el ripper parcheado se espera:
+Disc: First Impressions of Earth (The Strokes), chipped corner. First attempt
+(2026-09-29 02:41, Tauri app, secure at 8x, destination Music): 11 of 14 tracks written and
+it aborted on track 12 with `medium error: UNRECOVERED READ ERROR`; the USB drive was left
+disconnected from the system after the failure. With the patched ripper the following is
+expected:
 
-| Paso | Qué observar | Aprobado si |
+| Step | What to observe | Passed if |
 |---|---|---|
-| Reconectar la lectora, `drives` | Aparece I: con 14 pistas | `hasAudio: true` |
-| `rip` en modo seguro a 4x | Al llegar a la zona dañada el log de estado muestra sectores perdidos, pero el ripeo continúa | No hay evento `error`; llega `done` |
-| Resultado | `failedSectors` mayor que 0 concentrado en las pistas 12 a 14; `canRepair` según CTDB | Las pistas 1 a 11 con AccurateRip correcto |
-| Reparación automática | Si CTDB tiene una entrada recuperable, `repair-start` y `repaired: true` | AccurateRip coincide tras reparar |
-| Tiempo | La zona dañada no debe costar más de unos minutos (límite de dos rechazos por sector) | Ripeo completo en menos de 1 hora |
+| Reconnect the drive, `drives` | I: appears with 14 tracks | `hasAudio: true` |
+| `rip` in secure mode at 4x | On reaching the damaged area the status log shows lost sectors, but the rip continues | No `error` event; `done` arrives |
+| Result | `failedSectors` greater than 0 concentrated in tracks 12 to 14; `canRepair` according to CTDB | Tracks 1 to 11 with correct AccurateRip |
+| Automatic repair | If CTDB has a recoverable entry, `repair-start` and `repaired: true` | AccurateRip matches after repair |
+| Time | The damaged area must not cost more than a few minutes (limit of two rejections per sector) | Complete rip in less than 1 hour |
 
-Si `failedSectors` es muy alto y CTDB no puede reparar, el resultado se informa como "con
-errores" y los archivos se conservan igual: nunca se descarta audio leído.
+If `failedSectors` is very high and CTDB cannot repair, the result is reported as "con
+errores" (with errors) and the files are kept anyway: audio that was read is never discarded.
 
-## 9. Corrida en pantalla del 2026-09-29 (build de release e instalador)
+## 9. On-screen run of 2026-09-29 (release build and installer)
 
-| Hora | Qué pasó | Causa | Estado |
+| Time | What happened | Cause | Status |
 |---|---|---|---|
-| 15:11 | `pnpm tauri build` e instalación; al entrar en Escuchar la ventana quedó vacía ("murió") | El CSP de producción no permitía `data:` en `connect-src`; Webamp carga su skin por defecto con `fetch` de una URL `data:` y el fallo desmontó la interfaz | Corregido (commit dd4df84); la app corrió 20 s en Escuchar sin errores |
-| 15:11 | Al abrir la app aparecía una consola cmd | `main.rs` sin `windows_subsystem = "windows"` (se había omitido por un bloqueo del clasificador de seguridad) | Corregido (dd4df84) |
-| 15:25 | Instalador regenerado con ambas correcciones, motor y ripper parcheado incluidos | | Entregado |
-| Después | "La app tiene scroll cuando no debería", "no puedo saltar en la letra con clic", "extraño el reproductor", "quiero cambiar el volumen" | Webamp dibuja sus ventanas en un portal `.webamp-desktop` colgado de `document.body`, no en el escenario; la letra larga y el escritorio empujan la página; no había salto por clic ni volumen propio | Fase 6, pista A |
-| Después | "Las skins: la carpeta no tiene ninguna; quiero un selector in app" | Solo existía el diálogo de archivo | Fase 6, pista B (ADR-0008) |
-| Después | "Una réplica de Peace para aplicar configs por disco" | No existía | Fase 6, pista C (ADR-0009) |
+| 15:11 | `pnpm tauri build` and installation; on entering Listen mode ("Escuchar") the window was left empty ("died") | The production CSP did not allow `data:` in `connect-src`; Webamp loads its default skin with `fetch` of a `data:` URL and the failure unmounted the interface | Fixed (commit dd4df84); the app ran 20 s in Listen mode without errors |
+| 15:11 | A cmd console appeared when opening the app | `main.rs` without `windows_subsystem = "windows"` (it had been omitted because of a security classifier block) | Fixed (dd4df84) |
+| 15:25 | Installer regenerated with both fixes, engine and patched ripper included | | Delivered |
+| Afterwards | "The app has scroll when it should not", "I can't jump in the lyrics by clicking", "I miss the player", "I want to change the volume" | Webamp draws its windows in a `.webamp-desktop` portal hanging from `document.body`, not in the stage; the long lyrics and the desktop push the page; there was no jump by click or own volume | Phase 6, track A |
+| Afterwards | "Skins: the folder has none; I want an in-app selector" | Only the file dialog existed | Phase 6, track B (ADR-0008) |
+| Afterwards | "A replica of Peace to apply configs per disc" | It did not exist | Phase 6, track C (ADR-0009) |
 
-Nota: a partir de este build, todo error no capturado, promesa rechazada y bloqueo del CSP
-queda en `AppData\Local\com.kakas.rayao\frontend.log`, y una sección que falla muestra el
-error con un botón para volver en vez de dejar la ventana vacía.
+Note: starting with this build, every uncaught error, rejected promise and CSP block
+is left in `AppData\Local\com.kakas.rayao\frontend.log`, and a section that fails shows the
+error with a button to go back instead of leaving the window empty.
 
-## 10. Botones en la miniatura de la barra de tareas (ADR-0015)
+## 10. Buttons on the taskbar thumbnail (ADR-0015)
 
-Sin ejecutar todavía. Requiere el build de Rayao con la interfaz conectada a `rayao://taskbar`
-y a `taskbar_set_playing`. Sin esa conexión solo aplican los pasos 1, 2, 3 y 8.
+Not executed yet. It requires the Rayao build with the interface connected to
+`rayao://taskbar` and to `taskbar_set_playing`. Without that connection only steps 1, 2, 3
+and 8 apply.
 
-Hazlo sin ningún ripeo en curso: el paso 7 reinicia Explorer. Ten abierto
-`AppData\Local\com.kakas.rayao\frontend.log` y busca líneas con `[barra de tareas]`.
+Do it with no rip in progress: step 7 restarts Explorer. Keep
+`AppData\Local\com.kakas.rayao\frontend.log` open and look for lines with `[barra de tareas]`
+(taskbar).
 
-| Paso | Acción | Aprobado si |
+| Step | Action | Passed if |
 |---|---|---|
-| 1 | Abre Rayao y pasa el puntero por su icono en la barra de tareas | Bajo la miniatura aparecen tres botones, en orden: anterior, reproducir, siguiente |
-| 2 | Deja el puntero sobre cada botón | Ayudas "Anterior", "Reproducir" y "Siguiente" |
-| 3 | Mira los glifos de cerca, con la escala de pantalla al 100 % y luego al 150 % (reinicia Rayao al cambiarla) | Blancos, nítidos, sin fondo ni borde negro y del tamaño de otros botones de la barra. Si se ven borrosos o pequeños, anótalo: ADR-0015 explica la diferencia entre `SM_CXSMICON` y `SM_CXICON` |
-| 4 | Con una pista cargada, pulsa el botón central | Empieza a sonar; el botón pasa a pausa, con la ayuda "Pausar". Otro clic pausa y vuelve a "Reproducir" |
-| 5 | Pulsa siguiente y anterior | Cambia la pista en el sentido correcto, y la miniatura sigue abierta tras el clic |
-| 6 | Pausa y reanuda desde la propia ventana de Rayao | El botón central de la miniatura sigue el estado sin tocarlo |
-| 7 | Con música sonando, reinicia Explorer: `Stop-Process -Name explorer` (Windows lo vuelve a abrir; si no, ejecuta `explorer.exe`) | La música no se corta, Rayao sigue abierta y, al volver la barra, los tres botones reaparecen con el central en pausa |
-| 8 | Minimiza Rayao y usa los botones desde la miniatura | Los tres responden sin restaurar la ventana, y el botón central cambia de estado |
-| 9 | Cierra Rayao | Se cierra sin error; el proceso desaparece del Administrador de tareas |
-| 10 | Revisa `frontend.log` | Sin líneas `[barra de tareas]` de error. Una línea "botones pendientes de TaskbarButtonCreated" al arrancar es aceptable si los botones aparecen |
+| 1 | Open Rayao and hover the pointer over its icon in the taskbar | Under the thumbnail three buttons appear, in order: previous, play, next |
+| 2 | Leave the pointer over each button | Tooltips "Anterior" (Previous), "Reproducir" (Play) and "Siguiente" (Next) |
+| 3 | Look at the glyphs up close, with the screen scale at 100 % and then at 150 % (restart Rayao when changing it) | White, sharp, with no black background or border and the size of other taskbar buttons. If they look blurry or small, note it: ADR-0015 explains the difference between `SM_CXSMICON` and `SM_CXICON` |
+| 4 | With a track loaded, press the center button | It starts playing; the button changes to pause, with the tooltip "Pausar" (Pause). Another click pauses and goes back to "Reproducir" |
+| 5 | Press next and previous | The track changes in the correct direction, and the thumbnail stays open after the click |
+| 6 | Pause and resume from Rayao's own window | The thumbnail's center button follows the state without touching it |
+| 7 | With music playing, restart Explorer: `Stop-Process -Name explorer` (Windows reopens it; if not, run `explorer.exe`) | The music does not cut out, Rayao stays open and, when the taskbar returns, the three buttons reappear with the center one on pause |
+| 8 | Minimize Rayao and use the buttons from the thumbnail | All three respond without restoring the window, and the center button changes state |
+| 9 | Close Rayao | It closes without error; the process disappears from Task Manager |
+| 10 | Check `frontend.log` | No error `[barra de tareas]` lines. A line "botones pendientes de TaskbarButtonCreated" (buttons pending TaskbarButtonCreated) at startup is acceptable if the buttons appear |
 
-Un `S_OK` de COM no prueba que los botones existan (ADR-0015): el resultado de esta sección es
-lo que se ve en pantalla, no la ausencia de errores en el registro.
+A COM `S_OK` does not prove that the buttons exist (ADR-0015): the result of this section is
+what is seen on screen, not the absence of errors in the log.
