@@ -236,6 +236,7 @@ namespace Rayao.Engine
             RunCueFileChecks();
             RunCoverFetchChecks();
             RunNetworkChecks();
+            RunOutputChecks();
             RunVerdictChecks();
             RunSplitChecks();
             RunFinalChecks();
@@ -824,6 +825,140 @@ namespace Rayao.Engine
                         return refused && clock.ElapsedMilliseconds < 5000;
                     }
                 });
+        }
+
+        // ------------------------------------------- rip output confinement (N-01)
+
+        private static bool Unsafe(Action action)
+        {
+            try { action(); return false; }
+            catch (UnsafeOutputException) { return true; }
+        }
+
+        /// <summary>A sheet like the one Rip builds, with the metadata the UI would send.</summary>
+        private static CUESheet NewRipSheet(string cue, string trackTemplate, ReleaseDto meta)
+        {
+            var config = Session.NewConfig();
+            config.trackFilenameFormat = trackTemplate;
+            var sheet = new CUESheet(config);
+            sheet.Open(cue);
+            sheet.Action = CUEAction.Encode;
+            sheet.OutputStyle = CUEStyle.GapsAppended;
+            Session.ApplyMetadata(sheet, meta);
+            return sheet;
+        }
+
+        private static ReleaseDto Meta(string artist, string album, string title)
+        {
+            var m = new ReleaseDto { artist = artist, album = album, year = "1999", genre = "g" };
+            for (int i = 0; i < 3; i++) m.tracks.Add(new MetaTrackDto { title = title ?? ("Pista " + (i + 1)), artist = artist });
+            return m;
+        }
+
+        private static void RunOutputChecks()
+        {
+            Check("N-01: una plantilla de carpeta que sale de outDir (.., absoluta, unidad, UNC, ':') se rechaza",
+                () =>
+                {
+                    var bad = new[]
+                    {
+                        @"..\escape", @"..\..\Users\x\Desktop\y", "../escape", @"%artist%\..\..\x", @"C:\Users\x\Desktop\y", @"C:y",
+                        @"\Users\x", "/x", @"\\server\share\x", @"%artist%:ads", @"%artist%\%album%:$DATA", @"a\\b",
+                    };
+                    foreach (var t in bad)
+                        if (!Unsafe(() => OutputPaths.SafeFolderTemplate(t))) return Fail("aceptó " + t);
+                    return true;
+                });
+
+            Check("N-01: las plantillas normales de carpeta siguen siendo validas",
+                () =>
+                {
+                    foreach (var t in new[] { RipRequest.DefaultFolderTemplate, @"%artist%\%album%\%artist% - %album%", @"Musica\%artist%\[%year% - ]%album%", "%artist% - %album%" })
+                        if (OutputPaths.SafeFolderTemplate(t) != t.Trim().TrimEnd('\\', '/')) return Fail("cambió " + t);
+                    return OutputPaths.SafeFolderTemplate(null) == RipRequest.DefaultFolderTemplate && OutputPaths.SafeFolderTemplate("  ") == RipRequest.DefaultFolderTemplate;
+                });
+
+            Check("N-01: la plantilla de pistas tambien se normaliza en rip (sin carpetas, '..' ni ':')",
+                () =>
+                {
+                    foreach (var t in new[] { @"..\%title%", @"sub\%title%", "a/%title%", @"C:%title%", "%title%:ads", "%tracknumber%..%title%" })
+                        if (!Unsafe(() => OutputPaths.SafeTrackTemplate(t))) return Fail("aceptó " + t);
+                    return OutputPaths.SafeTrackTemplate(null) == "%tracknumber%. %title%"
+                        && OutputPaths.SafeTrackTemplate("%tracknumber% - %title%") == "%tracknumber% - %title%";
+                });
+
+            Check("N-01: rip con una plantilla hostil se niega antes de crear nada, ni siquiera outDir",
+                () => WithTempDir(root =>
+                {
+                    string outDir = Path.Combine(root, "salida");
+                    foreach (var req in new[]
+                    {
+                        new RipRequest { drive = "I", outDir = outDir, folderTemplate = @"..\escape", meta = Meta("A", "B", null) },
+                        new RipRequest { drive = "I", outDir = outDir, folderTemplate = @"C:\Users\x\y", meta = Meta("A", "B", null) },
+                        new RipRequest { drive = "I", outDir = outDir, trackTemplate = @"..\%title%", meta = Meta("A", "B", null) },
+                    })
+                    {
+                        if (!Unsafe(() => Commands.Rip(req))) return Fail("rip no se negó: " + req.folderTemplate + " / " + req.trackTemplate);
+                    }
+                    return !Directory.Exists(outDir) && !Directory.Exists(Path.Combine(root, "escape")) && Directory.GetFileSystemEntries(root).Length == 0;
+                }));
+
+            Check("N-01: los metadatos no pueden sacar la ruta expandida de outDir (artista '..', con '\\', con unidad)",
+                () => WithAlbum((cue, dir, pcm) =>
+                {
+                    string outDir = Path.Combine(dir, "salida");
+                    var metas = new[]
+                    {
+                        Meta("..", "..", null), Meta(@"..\..\evil", "x", null), Meta(@"C:\evil", "x", null), Meta("x", @"..\..\evil", null),
+                        Meta("a", "b", @"..\..\pista"), Meta("a", "b", @"C:\pista"), Meta("a", "b", @"\\srv\share\p"), Meta("a", "b", "p:ads"),
+                    };
+                    foreach (var meta in metas)
+                    {
+                        var sheet = NewRipSheet(cue, "%tracknumber%. %title%", meta);
+                        try
+                        {
+                            string path;
+                            try { path = OutputPaths.Plan(sheet, outDir, @"%artist%\%album%\%artist% - %album%", false); }
+                            catch (UnsafeOutputException) { continue; }
+                            var all = new List<string> { path, sheet.OutputDir };
+                            all.AddRange(sheet.TrackFilenames.Select(n => Path.Combine(sheet.OutputDir, n)));
+                            foreach (var p in all)
+                                if (!CueFiles.IsInside(Path.GetFullPath(outDir), Path.GetFullPath(p)))
+                                    return Fail("salió de outDir: " + p + " con " + meta.artist + " / " + meta.album + " / " + meta.tracks[0].title);
+                        }
+                        finally { try { sheet.Close(); } catch { } }
+                    }
+                    return !Directory.Exists(outDir);
+                }));
+
+            Check("N-01: titulos reales con '/', ':' o '?' se limpian y no se rechazan",
+                () => WithAlbum((cue, dir, pcm) =>
+                {
+                    string outDir = Path.Combine(dir, "salida");
+                    var sheet = NewRipSheet(cue, "%tracknumber%. %title%", Meta("AC/DC", "Back In Black: Live?", "Who Made Who?"));
+                    try
+                    {
+                        string path = OutputPaths.Plan(sheet, outDir, @"%artist%\%album%\%artist% - %album%", false);
+                        return CueFiles.IsInside(Path.GetFullPath(outDir), Path.GetFullPath(path)) ? true : Fail(path);
+                    }
+                    finally { try { sheet.Close(); } catch { } }
+                }));
+
+            Check("N-01: una plantilla normal produce las rutas esperadas dentro de outDir",
+                () => WithAlbum((cue, dir, pcm) =>
+                {
+                    string outDir = Path.Combine(dir, "salida");
+                    var sheet = NewRipSheet(cue, "%tracknumber%. %title%", Meta("Artista", "Disco", "Canción"));
+                    try
+                    {
+                        string path = OutputPaths.Plan(sheet, outDir, @"%artist%\%album%\%artist% - %album%", false);
+                        string expected = Path.Combine(outDir, "Artista", "Disco", "Artista - Disco.cue");
+                        return string.Equals(path, expected, StringComparison.OrdinalIgnoreCase)
+                            && sheet.TrackFilenames.Count == 3 && sheet.TrackFilenames[0] == "01. Canción.flac"
+                            ? true : Fail(path + " | " + string.Join(",", sheet.TrackFilenames));
+                    }
+                    finally { try { sheet.Close(); } catch { } }
+                }));
         }
 
         private static bool MakeJunction(string link, string target)
