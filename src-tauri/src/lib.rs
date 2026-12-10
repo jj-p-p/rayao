@@ -10,11 +10,13 @@ pub mod album;
 pub mod eq_profiles;
 pub mod flac;
 pub mod library;
+pub mod md5;
 pub mod lyrics_cache;
 pub mod playlists;
 pub mod skins;
 pub mod taskbar;
 pub mod window_state;
+pub mod zipcheck;
 
 use library::{EmbeddedLyrics, LibraryIndex, ScanProgress};
 use lyrics_cache::LyricsCache;

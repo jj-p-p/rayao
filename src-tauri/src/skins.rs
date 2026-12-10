@@ -270,9 +270,21 @@ impl SkinStore {
         out
     }
 
-    /// Validates and stores bytes received from the UI (museum download).
+    /// Validates and stores bytes received from the UI (museum download). When `md5`
+    /// is given (the museum names every skin by the MD5 of its bytes) the bytes must
+    /// hash to it, so a corrupt or swapped download is never stored.
     pub fn save_bytes(&self, name: &str, md5: Option<&str>, bytes: &[u8]) -> Result<SkinInfo> {
         validate_bytes(bytes)?;
+        if let Some(expected) = md5 {
+            if !is_md5(expected) {
+                return Err(SkinError::Invalid("La huella de la skin no es válida.".into()));
+            }
+            if !crate::md5::md5_hex(bytes).eq_ignore_ascii_case(expected) {
+                return Err(SkinError::Invalid(
+                    "La descarga no coincide con la huella de la skin; no se guardó.".into(),
+                ));
+            }
+        }
         std::fs::create_dir_all(&self.dir)?;
         let wanted = match md5 {
             Some(h) if is_md5(h) => format!("{}.wsz", h.to_ascii_lowercase()),
@@ -331,7 +343,10 @@ impl SkinStore {
                 "La skin supera el máximo de 20 MB.".into(),
             ));
         }
-        Ok(std::fs::read(path)?)
+        let bytes = std::fs::read(path)?;
+        // Skins installed by an older version were not inspected on the way in.
+        validate_bytes(&bytes)?;
+        Ok(bytes)
     }
 
     /// Moves a skin to the bin. Never deletes.
@@ -437,7 +452,7 @@ fn validate_bytes(bytes: &[u8]) -> Result<()> {
             "El archivo no es una skin de Winamp (no es un ZIP).".into(),
         ));
     }
-    Ok(())
+    crate::zipcheck::validate(bytes).map_err(SkinError::Invalid)
 }
 
 fn is_md5(s: &str) -> bool {
@@ -473,9 +488,7 @@ mod tests {
     }
 
     fn zip() -> Vec<u8> {
-        let mut v = b"PK\x03\x04".to_vec();
-        v.extend_from_slice(&[0u8; 40]);
-        v
+        crate::zipcheck::fixtures::small_skin()
     }
 
     #[test]
@@ -529,19 +542,48 @@ mod tests {
             store.save_bytes("x", None, b""),
             Err(SkinError::Invalid(_))
         ));
+        let hash = crate::md5::md5_hex(&zip());
         let m = store
-            .save_bytes(
-                "From Museum",
-                Some("0123456789ABCDEF0123456789abcdef"),
-                &zip(),
-            )
+            .save_bytes("From Museum", Some(&hash.to_ascii_uppercase()), &zip())
             .unwrap();
-        assert_eq!(m.file, "0123456789abcdef0123456789abcdef.wsz");
+        assert_eq!(m.file, format!("{hash}.wsz"));
         assert_eq!(m.source, "museum");
         assert_eq!(m.name, "From Museum");
-        let bad_md5 = store.save_bytes("Odd", Some("nothex"), &zip()).unwrap();
-        assert_eq!(bad_md5.file, "Odd.wsz");
-        assert_eq!(bad_md5.md5, None);
+        assert_eq!(m.md5.as_deref(), Some(hash.as_str()));
+    }
+
+    #[test]
+    fn a_download_that_does_not_match_its_md5_is_not_stored() {
+        let store = temp_store();
+        let wrong = "0123456789abcdef0123456789abcdef";
+        let err = store.save_bytes("Museum", Some(wrong), &zip()).unwrap_err();
+        assert!(err.to_string().contains("no coincide"), "{err}");
+        // A malformed hash is refused too instead of being treated as "no hash".
+        let err = store.save_bytes("Odd", Some("nothex"), &zip()).unwrap_err();
+        assert!(err.to_string().contains("huella"), "{err}");
+        assert!(store.list().is_empty());
+        let stored: Vec<_> = std::fs::read_dir(store.dir())
+            .map(|d| d.flatten().map(|e| e.file_name()).collect())
+            .unwrap_or_default();
+        assert!(stored.is_empty(), "nothing may be written: {stored:?}");
+    }
+
+    #[test]
+    fn a_zip_bomb_is_neither_stored_nor_readable() {
+        use crate::zipcheck::fixtures::{build, deflated_zeros};
+        let store = temp_store();
+        let bomb = build(&[deflated_zeros("big.bmp", 1 + 258 * 284_000)]);
+        assert!(bomb.len() < 1024 * 1024);
+        assert!(store.save_bytes("Bomb", None, &bomb).is_err());
+        assert!(store.list().is_empty());
+        // One that is already in the store (installed by an older version) is not served.
+        std::fs::create_dir_all(store.dir()).unwrap();
+        std::fs::write(store.dir().join("old.wsz"), &bomb).unwrap();
+        assert!(store.read("old.wsz").is_err());
+        // The import path goes through the same validation.
+        let src = store.dir().join("src.zip");
+        std::fs::write(&src, &bomb).unwrap();
+        assert!(store.import(&src).is_err());
     }
 
     #[test]
