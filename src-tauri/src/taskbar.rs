@@ -114,7 +114,7 @@ const GLYPH_BOTTOM: f32 = 0.85;
 const SUBSAMPLES: u32 = 4;
 
 fn in_bar(x: f32, y: f32, left: f32, right: f32) -> bool {
-    x >= left && x <= right && y >= GLYPH_TOP && y <= GLYPH_BOTTOM
+    (left..=right).contains(&x) && (GLYPH_TOP..=GLYPH_BOTTOM).contains(&y)
 }
 
 /// Triangle pointing right, with a vertical base and its apex at mid height.
@@ -185,7 +185,7 @@ fn icon_size(metric: i32) -> u32 {
 /// Bytes of a 1-bit `CreateBitmap` buffer: its rows are aligned to 16 bits.
 #[cfg_attr(not(windows), allow(dead_code))]
 fn mask_len(size: u32) -> usize {
-    (((size + 15) / 16) * 2 * size) as usize
+    (size.div_ceil(16) * 2 * size) as usize
 }
 
 // ---------------------------------------------------------------- state

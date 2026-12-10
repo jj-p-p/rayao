@@ -335,7 +335,7 @@ pub fn looks_synced(text: &str) -> bool {
             if rest.first() == Some(&b']') {
                 return true;
             }
-            if rest.first() == Some(&b'.') && rest.get(1).map_or(false, |c| c.is_ascii_digit()) {
+            if rest.first() == Some(&b'.') && rest.get(1).is_some_and(|c| c.is_ascii_digit()) {
                 return true;
             }
         }
@@ -988,10 +988,13 @@ fn verify_meta(
 }
 
 /// Test seams of the writer. Production uses `WriteOptions::default()`.
+/// Hook that runs on the finished temporary file, before verification.
+type BeforeVerify<'a> = &'a dyn Fn(&Path) -> io::Result<()>;
+
 struct WriteOptions<'a> {
     retry: &'a [Duration],
     /// Runs on the finished temporary file, before verification.
-    before_verify: Option<&'a dyn Fn(&Path) -> io::Result<()>>,
+    before_verify: Option<BeforeVerify<'a>>,
 }
 
 impl Default for WriteOptions<'_> {
@@ -1353,7 +1356,7 @@ pub(crate) mod test_support {
             ((n >> 7) & 0x7f) as u8,
             (n & 0x7f) as u8,
         ]);
-        b.extend(std::iter::repeat(0u8).take(body_len));
+        b.extend(std::iter::repeat_n(0u8, body_len));
         if footer {
             b.extend_from_slice(b"3DI");
             b.extend_from_slice(&[3, 0, 0x10, 0, 0, 0, 0]);
@@ -1595,7 +1598,7 @@ mod tests {
         assert_eq!(full.tag("TITLE"), Some("a long enough title"));
         assert_eq!(full.pictures.len(), 1);
         // And they are below what a 24-bit length field can express.
-        assert!(MAX_COMMENT_BYTES < (1 << 24) && MAX_PICTURE_BYTES < (1 << 24));
+        const { assert!(MAX_COMMENT_BYTES < (1 << 24) && MAX_PICTURE_BYTES < (1 << 24)) };
     }
 
     #[test]
@@ -2479,7 +2482,7 @@ mod writer_tests {
         let sb = Sandbox::new();
         let si = streaminfo_blocks(44100, 2, 16, 4096, 4096);
         let mut audio = fixed_frame(0, 4096, 100);
-        audio.extend(std::iter::repeat(0u8).take(AUDIO_TAIL_BYTES as usize));
+        audio.extend(std::iter::repeat_n(0u8, AUDIO_TAIL_BYTES as usize));
         let path = sb.put("a.flac", &file_with_audio(&[(BLOCK_STREAMINFO, si.clone())], &audio));
         assert_eq!(probe_audio(&path).unwrap().audio_end_seconds, None);
         // One byte less and the frame is inside the window (zeros after it are garbage).

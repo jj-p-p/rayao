@@ -186,7 +186,7 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>, depth: usize) {
         } else if kind.is_file()
             && path
                 .extension()
-                .map_or(false, |e| e.eq_ignore_ascii_case("flac"))
+                .is_some_and(|e| e.eq_ignore_ascii_case("flac"))
         {
             out.push(path);
         }

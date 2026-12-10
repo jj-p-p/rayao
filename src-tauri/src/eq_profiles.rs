@@ -157,7 +157,7 @@ mod tests {
 
     #[test]
     fn normalized_clamps_pads_and_names() {
-        let p = EqProfile { name: "  ".into(), preamp: 40.0, bands: vec![f64::NAN, -30.0, 3.14159], source: Some("weird".into()) }
+        let p = EqProfile { name: "  ".into(), preamp: 40.0, bands: vec![f64::NAN, -30.0, 3.14321], source: Some("weird".into()) }
             .normalized("Fallback");
         assert_eq!(p.name, "Fallback");
         assert_eq!(p.preamp, MAX_DB);
