@@ -6,6 +6,8 @@
 //! ones (rip, repair) as Tauri events, forwards stop/pause over stdin, and
 //! persists user settings.
 
+#![warn(clippy::undocumented_unsafe_blocks)]
+
 pub mod album;
 pub mod dialogs;
 pub mod eq_profiles;

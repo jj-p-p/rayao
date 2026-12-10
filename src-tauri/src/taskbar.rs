@@ -864,6 +864,10 @@ mod win {
 
     /// Whatever happens in here, the message goes on to the original procedure,
     /// and a panic must not unwind across this `extern "system"` boundary.
+    ///
+    /// # Safety
+    /// Only Windows calls it, through the subclass chain installed by `install`, with the
+    /// arguments of a message sent to the subclassed window on its own thread.
     unsafe extern "system" fn subclass_proc(
         hwnd: Hwnd,
         msg: u32,
@@ -1676,6 +1680,8 @@ mod win_tests {
         updated: Vec<(u32, u32)>,
     }
 
+    // The `fake_*` functions stand in for COM methods: the vtable below points at them and
+    // the wrapper under test is the only caller, always with a pointer to a live `FakeCom`.
     unsafe extern "system" fn fake_release(this: *mut c_void) -> u32 {
         // SAFETY: `this` is the FakeCom the test passed in.
         let fake = unsafe { &mut *(this as *mut FakeCom) };
