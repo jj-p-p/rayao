@@ -573,6 +573,36 @@ namespace Rayao.Engine
                     return System.Net.ServicePointManager.ServerCertificateValidationCallback == null;
                 });
 
+            Check("N-03: las consultas reales de CUETools.AccurateRip.dll pasan por el creador https (sin internet)",
+                () => WithAlbum((cue, dir, pcm) =>
+                {
+                    using (var srv = new FakeServer((ctx, s) => { ctx.Response.StatusCode = 404; }))
+                    {
+                        lock (NetSecurity.Upgraded) NetSecurity.Upgraded.Clear();
+                        NetSecurity.TestRequestFactory = up => System.Net.WebRequest.Create(srv.Root + up.AbsolutePath.TrimStart('/'));
+                        try
+                        {
+                            // The two code paths the engine uses: the drive offset table and the disc lookup.
+                            int offset;
+                            CUETools.AccurateRip.AccurateRipVerify.FindDriveReadOffset("ASUS - DRW-24D5MT", out offset);
+                            int afterOffsets;
+                            lock (NetSecurity.Upgraded) afterOffsets = NetSecurity.Upgraded.Count;
+                            if (afterOffsets < 1) return Fail("FindDriveReadOffset no pasó por el creador");
+
+                            var check = Commands.CheckAccurateRip(cue);
+                            Uri[] seen;
+                            lock (NetSecurity.Upgraded) seen = NetSecurity.Upgraded.ToArray();
+                            if (seen.Length <= afterOffsets) return Fail("la consulta del disco no pasó por el creador");
+                            if (srv.Requests < seen.Length) return Fail("la respuesta no vino del servidor local");
+                            foreach (var u in seen)
+                                if (u.Scheme != "https" || u.Host != "www.accuraterip.com" || u.Port != 443) return Fail("no se mejoró a https: " + u);
+                            return seen.Any(u => u.AbsolutePath.EndsWith("DriveOffsets.bin")) && seen.Any(u => u.AbsolutePath.Contains("dBAR-"))
+                                && check.state == ArState.NoEntry ? true : Fail("estado " + check.state + ": " + string.Join(" ", seen.Select(u => u.AbsolutePath)));
+                        }
+                        finally { NetSecurity.TestRequestFactory = null; }
+                    }
+                }));
+
             Check("F-01: ningun DLL de CUETools distribuido ni el motor tocan la validacion de certificados",
                 () =>
                 {

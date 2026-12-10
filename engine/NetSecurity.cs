@@ -51,12 +51,22 @@ namespace Rayao.Engine
             return new UriBuilder(uri) { Scheme = Uri.UriSchemeHttps, Port = 443 }.Uri;
         }
 
+        /// <summary>Every URI the creator handed out, after the upgrade (the self-test reads it).</summary>
+        internal static readonly System.Collections.Generic.List<Uri> Upgraded = new System.Collections.Generic.List<Uri>();
+
+        /// <summary>Test seam: answers the upgraded request instead of the network. Null in production.</summary>
+        internal static Func<Uri, WebRequest> TestRequestFactory;
+
         private sealed class AccurateRipHttps : IWebRequestCreate
         {
             public WebRequest Create(Uri uri)
             {
+                var upgraded = UpgradeAccurateRip(uri);
+                lock (Upgraded) Upgraded.Add(upgraded);
+                var factory = TestRequestFactory;
+                if (factory != null) return factory(upgraded);
                 // The https prefix is the framework's own HttpWebRequest, which validates the certificate.
-                return WebRequest.Create(UpgradeAccurateRip(uri));
+                return WebRequest.Create(upgraded);
             }
         }
     }
