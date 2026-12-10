@@ -1,121 +1,122 @@
-# Vetado: Museo de Skins de Winamp como fuente de una galería de skins en la app (2026-09-29)
+# Vetting: Winamp Skin Museum as the source of an in-app skin gallery (2026-09-29)
 
-Alcance: usar la API pública del Winamp Skin Museum (skins.webamp.org, del mismo autor que
-Webamp) para ofrecer dentro de Rayao una galería de skins clásicas con búsqueda, vista previa
-y descarga bajo demanda. Revisión de solo lectura: código fuente del museo en el repositorio de
-Webamp, consultas reales a la API y al CDN desde un origen `http://tauri.localhost`, y registro
-npm/crates.io. No se instaló ni descargó nada al repositorio. Complementa
+Scope: use the public API of the Winamp Skin Museum (skins.webamp.org, by the same author as
+Webamp) to offer inside Rayao a gallery of classic skins with search, preview and on-demand
+download. Read-only review: the museum's source code in the Webamp repository, real queries
+to the API and the CDN from an `http://tauri.localhost` origin, and the npm/crates.io
+registries. Nothing was installed or downloaded into the repository. It complements
 `vetado-reproductor-2026-09-28.md` (ADR-0005).
 
-## 1. Resumen y veredicto
+## 1. Summary and verdict
 
-| Ítem | Veredicto | Motivo corto |
+| Item | Verdict | Short reason |
 |---|---|---|
-| API GraphQL del museo (`https://api.webamp.org/graphql`) | **Aceptar con condiciones** | Pública, sin clave, CORS abierto a cualquier origen (verificado con `Origin: http://tauri.localhost`), esquema estable y documentado en el repo. Sin términos de uso ni límites publicados: usar con moderación (paginación de 20 a 50, sin consultas por tecla sin espera). |
-| CDN de archivos y capturas (`https://r2.webampskins.org`) | **Aceptar** | Cloudflare R2 del proyecto. `GET` responde `Access-Control-Allow-Origin: *`, así que el webview puede descargar el `.wsz` con `fetch` sin ningún cliente HTTP en Rust. Las capturas PNG se muestran con `<img>`. |
-| Skins como contenido | **Aceptar con condiciones** | Son obras de terceros recopiladas desde la colección `winampskins` de Internet Archive, sin licencia declarada. Rayao no las redistribuye: descarga una copia a petición del usuario y la guarda en su equipo. Filtro `nsfw` disponible y se aplica por defecto. |
-| `tauri-plugin-http` o `reqwest` en Rust | **Innecesario** | El CDN permite CORS en `GET`, por lo que no hace falta un cliente HTTP nativo; no se agrega ningún crate. Se reconsideraría solo si el CDN cerrara CORS. |
+| Museum GraphQL API (`https://api.webamp.org/graphql`) | **Accept with conditions** | Public, no key, CORS open to any origin (verified with `Origin: http://tauri.localhost`), stable schema documented in the repo. No published terms of use or limits: use with moderation (pagination of 20 to 50, no per-keystroke queries without a wait). |
+| File and screenshot CDN (`https://r2.webampskins.org`) | **Accept** | The project's Cloudflare R2. `GET` answers `Access-Control-Allow-Origin: *`, so the webview can download the `.wsz` with `fetch` without any HTTP client in Rust. The PNG screenshots are shown with `<img>`. |
+| Skins as content | **Accept with conditions** | They are third-party works collected from Internet Archive's `winampskins` collection, with no declared license. Rayao does not redistribute them: it downloads a copy on the user's request and saves it on their machine. `nsfw` filter available and applied by default. |
+| `tauri-plugin-http` or `reqwest` in Rust | **Unnecessary** | The CDN allows CORS on `GET`, so a native HTTP client is not needed; no crate is added. It would be reconsidered only if the CDN closed CORS. |
 
-Nada de esto toca la red hasta que el usuario abre la galería (ADR-0008).
+None of this touches the network until the user opens the gallery (ADR-0008).
 
-## 2. La API, verificada
+## 2. The API, verified
 
-Fuente: `packages/skin-database/` del repositorio `captbaritone/webamp` (archivos
-`api/graphql/schema.graphql`, `app/graphql/yoga.ts`, `app/graphql/route.ts`) y consultas reales.
+Source: `packages/skin-database/` of the `captbaritone/webamp` repository (files
+`api/graphql/schema.graphql`, `app/graphql/yoga.ts`, `app/graphql/route.ts`) and real queries.
 
-- **Endpoint:** `https://api.webamp.org/graphql`. Acepta `GET`, `POST` y `OPTIONS`
-  (`route.ts` exporta los tres). Sin autenticación para lectura; `me` y las mutaciones de
-  revisión requieren sesión de Discord, que no se usa.
-- **CORS:** `yoga.ts` configura `cors: { origin: "*" }`. Respuesta real a un `POST` con
+- **Endpoint:** `https://api.webamp.org/graphql`. It accepts `GET`, `POST` and `OPTIONS`
+  (`route.ts` exports all three). No authentication for reading; `me` and the review
+  mutations require a Discord session, which is not used.
+- **CORS:** `yoga.ts` configures `cors: { origin: "*" }`. Real response to a `POST` with
   `Origin: http://tauri.localhost`: `access-control-allow-origin: http://tauri.localhost`,
   `access-control-allow-methods: GET, POST, OPTIONS`, `access-control-allow-headers:
-  content-type`. El preflight `OPTIONS` devuelve 204 con las mismas cabeceras.
-- **Consultas útiles** (del esquema):
-  - `search_skins(first: Int = 10, offset: Int = 0, query: String!): [Skin]`: búsqueda
-    con el índice Algolia del museo. Probada con `query: "metallica"`.
-  - `search_classic_skins(first, offset, query)`: búsqueda con el índice FTS de SQLite.
+  content-type`. The `OPTIONS` preflight returns 204 with the same headers.
+- **Useful queries** (from the schema):
+  - `search_skins(first: Int = 10, offset: Int = 0, query: String!): [Skin]`: search with the
+    museum's Algolia index. Tested with `query: "metallica"`.
+  - `search_classic_skins(first, offset, query)`: search with the SQLite FTS index.
   - `skins(filter: SkinsFilterOption, first, offset, sort: SkinsSortOption): SkinsConnection
-    { count, nodes }`: listado completo; `sort: MUSEUM` da el orden del museo (las mejores
-    primero); `filter` admite `APPROVED`, `NSFW`, `REJECTED`, `TWEETED`; el esquema advierte
-    que no combina orden y filtro. Probada: `count: 93603`, primer nodo `base-2.91.wsz`.
+    { count, nodes }`: full listing; `sort: MUSEUM` gives the museum's order (the best ones
+    first); `filter` accepts `APPROVED`, `NSFW`, `REJECTED`, `TWEETED`; the schema warns that
+    sort and filter cannot be combined. Tested: `count: 93603`, first node `base-2.91.wsz`.
   - `fetch_skin_by_md5(md5: String!): Skin`.
   - `statistics { unique_classic_skins_count tweeted_skins_count approved_skins_count }`:
-    hoy 102 831 skins únicas, 13 475 publicadas por el bot, 12 699 aprobadas.
-- **Campos de `Skin`:** `md5`, `filename(normalize_extension: true)`, `screenshot_url`,
+    today 102,831 unique skins, 13,475 posted by the bot, 12,699 approved.
+- **`Skin` fields:** `md5`, `filename(normalize_extension: true)`, `screenshot_url`,
   `download_url`, `museum_url`, `nsfw`, `tweeted`, `average_color`, `readme_text`,
-  `archive_files`, `internet_archive_item`. `ClassicSkin` agrega `has_media_library`.
-- **URLs reales devueltas:**
-  - descarga: `https://r2.webampskins.org/skins/<md5>.wsz`
-  - captura: `https://r2.webampskins.org/screenshots/<md5>.png`
-  - página: `https://skins.webamp.org/skin/<md5>`
-- **Paginación:** `first` y `offset` clásicos. Sin cursores.
-- **Límites y términos:** no publicados. El servidor va detrás de Cloudflare
-  (`Server: cloudflare` en el CDN). Comportamiento prudente: máximo 50 resultados por
-  consulta, búsqueda con espera de 400 ms tras la última tecla, una sola petición en vuelo,
-  `User-Agent` propio no es posible desde el webview, pero el `Origin` identifica la app.
+  `archive_files`, `internet_archive_item`. `ClassicSkin` adds `has_media_library`.
+- **Real URLs returned:**
+  - download: `https://r2.webampskins.org/skins/<md5>.wsz`
+  - screenshot: `https://r2.webampskins.org/screenshots/<md5>.png`
+  - page: `https://skins.webamp.org/skin/<md5>`
+- **Pagination:** classic `first` and `offset`. No cursors.
+- **Limits and terms:** not published. The server is behind Cloudflare (`Server: cloudflare`
+  on the CDN). Prudent behavior: maximum 50 results per query, search with a 400 ms wait
+  after the last keystroke, a single request in flight; a custom `User-Agent` is not possible
+  from the webview, but the `Origin` identifies the app.
 
-## 3. El CDN, verificado
+## 3. The CDN, verified
 
-`r2.webampskins.org` es Cloudflare R2. Comprobado con `GET` parcial (`Range: bytes=0-99`) y
+`r2.webampskins.org` is Cloudflare R2. Checked with a partial `GET` (`Range: bytes=0-99`) and
 `Origin: http://tauri.localhost`:
 
-| Recurso | Respuesta | CORS |
+| Resource | Response | CORS |
 |---|---|---|
-| `/skins/<md5>.wsz` | `206 Partial Content`, `Content-Type: binary/octet-stream`, `Accept-Ranges: bytes`, 363 283 bytes para la skin de prueba | `Access-Control-Allow-Origin: *` |
-| `/screenshots/<md5>.png` | `206`, `application/octet-stream`, 92 207 bytes | `Access-Control-Allow-Origin: *` |
+| `/skins/<md5>.wsz` | `206 Partial Content`, `Content-Type: binary/octet-stream`, `Accept-Ranges: bytes`, 363,283 bytes for the test skin | `Access-Control-Allow-Origin: *` |
+| `/screenshots/<md5>.png` | `206`, `application/octet-stream`, 92,207 bytes | `Access-Control-Allow-Origin: *` |
 
-Nota: la respuesta a `HEAD` no trae la cabecera CORS; la de `GET` sí. La galería usa `GET`.
-Las capturas se cargan con `<img>`, que no requiere CORS; el `.wsz` se descarga con `fetch`
-y se pasa al shell como bytes para guardarlo en `<app local data>/skins/`.
+Note: the response to `HEAD` does not carry the CORS header; the one to `GET` does. The
+gallery uses `GET`. The screenshots are loaded with `<img>`, which does not require CORS; the
+`.wsz` is downloaded with `fetch` and passed to the shell as bytes to save it in
+`<app local data>/skins/`.
 
-Tamaños típicos: una skin clásica pesa entre 100 KB y 2 MB; el límite de 20 MB de
-`read_skin_file` se mantiene para las importaciones locales y se aplica también a las descargas.
+Typical sizes: a classic skin weighs between 100 KB and 2 MB; the 20 MB limit of
+`read_skin_file` is kept for local imports and is also applied to downloads.
 
-## 4. Licencia y contenido
+## 4. License and content
 
-- Las skins provienen de la colección `winampskins` de Internet Archive
-  (`https://archive.org/details/winampskins`) y de subidas de usuarios; el museo es "una
-  interfaz rápida, con búsqueda y compartible" sobre esa colección. No hay licencia declarada
-  ni en el museo ni en la colección: son obras de sus autores originales, en su mayoría de
-  1997 a 2007.
-- Consecuencias para Rayao: la app no empaqueta ni redistribuye skins; descarga una copia
-  privada cuando el usuario lo pide, la guarda en su equipo y muestra el enlace a la página
-  del museo (`museum_url`) con el nombre del archivo. No se sube nada al museo.
-- `nsfw`: el museo marca skins no aptas; la galería las excluye por defecto y ofrece un
-  interruptor explícito para mostrarlas.
-- Atribución: no exigida. Aun así, la galería indica "Winamp Skin Museum" con enlace, por
-  cortesía y porque el usuario debe saber de dónde viene lo que descarga.
+- The skins come from Internet Archive's `winampskins` collection
+  (`https://archive.org/details/winampskins`) and from user uploads; the museum is "a fast,
+  searchable, shareable interface" (translated from Spanish) over that collection. There is
+  no declared license either in the museum or in the collection: they are works of their
+  original authors, mostly from 1997 to 2007.
+- Consequences for Rayao: the app does not bundle or redistribute skins; it downloads a
+  private copy when the user asks, saves it on their machine and shows the link to the
+  museum page (`museum_url`) with the file name. Nothing is uploaded to the museum.
+- `nsfw`: the museum flags unsuitable skins; the gallery excludes them by default and offers
+  an explicit switch to show them.
+- Attribution: not required. Even so, the gallery indicates "Winamp Skin Museum" with a link,
+  as a courtesy and because the user should know where what they download comes from.
 
-## 5. Orígenes que abre la galería
+## 5. Origins that the gallery opens
 
-En `tauri.conf.json` (`csp` y `devCsp`):
+In `tauri.conf.json` (`csp` and `devCsp`):
 
-- `connect-src`: agregar `https://api.webamp.org` (GraphQL) y `https://r2.webampskins.org`
-  (descarga del `.wsz`).
-- `img-src`: agregar `https://r2.webampskins.org` (capturas).
+- `connect-src`: add `https://api.webamp.org` (GraphQL) and `https://r2.webampskins.org`
+  (`.wsz` download).
+- `img-src`: add `https://r2.webampskins.org` (screenshots).
 
-No se requiere `script-src` nuevo ni cambios en el scope del protocolo `asset:`; los `.wsz`
-guardados se leen con `read_skin_file`, que ya existe. No hay scope de red de Tauri que
-configurar porque las peticiones salen del webview.
+No new `script-src` or changes to the scope of the `asset:` protocol are required; the saved
+`.wsz` files are read with `read_skin_file`, which already exists. There is no Tauri network
+scope to configure because the requests leave from the webview.
 
-## 6. Riesgos
+## 6. Risks
 
-| Riesgo | Mitigación |
+| Risk | Mitigation |
 |---|---|
-| El museo cambia o retira la API (proyecto de una persona, sin SLA) | La galería es opcional; las skins ya descargadas siguen en local. Errores de red se muestran, no se cachean como "no existe". |
-| Cuota o bloqueo por Cloudflare ante uso intensivo | Búsqueda con espera, paginación pequeña, caché en memoria de resultados y de capturas durante la sesión. |
-| Archivo malicioso disfrazado de skin | Webamp lo abre como ZIP en el webview (JSZip) y solo lee imágenes y textos; el shell solo guarda bytes y verifica extensión y tamaño. No se ejecuta nada del contenido. |
-| Contenido no apto | Filtro `nsfw` activado por defecto. |
-| Privacidad | Solo se envía la búsqueda escrita por el usuario y el hash de la skin pedida; nada de la biblioteca. Ninguna petición hasta abrir la galería. |
+| The museum changes or withdraws the API (one person's project, no SLA) | The gallery is optional; already downloaded skins stay local. Network errors are shown, not cached as "does not exist". |
+| Quota or block by Cloudflare under heavy use | Search with a wait, small pagination, in-memory cache of results and screenshots during the session. |
+| Malicious file disguised as a skin | Webamp opens it as a ZIP in the webview (JSZip) and only reads images and texts; the shell only saves bytes and verifies extension and size. Nothing from the content is executed. |
+| Unsuitable content | `nsfw` filter on by default. |
+| Privacy | Only the search typed by the user and the hash of the requested skin are sent; nothing from the library. No request until the gallery is opened. |
 
-## 7. Método y fuentes
+## 7. Method and sources
 
-- Esquema: `https://raw.githubusercontent.com/captbaritone/webamp/master/packages/skin-database/api/graphql/schema.graphql`
-- Servidor: `.../packages/skin-database/app/graphql/yoga.ts` (CORS `origin: "*"`) y
-  `.../app/graphql/route.ts` (métodos).
-- Consultas reales (2026-09-29): `POST https://api.webamp.org/graphql` con
-  `search_skins`, `skins(sort: MUSEUM)` y `statistics`; `OPTIONS` de preflight; `GET`
-  parciales a `r2.webampskins.org` con `Origin: http://tauri.localhost`.
-- Contexto público: `https://skins.webamp.org/about`, `https://jordaneldredge.com/winamp-sqlite/`
+- Schema: `https://raw.githubusercontent.com/captbaritone/webamp/master/packages/skin-database/api/graphql/schema.graphql`
+- Server: `.../packages/skin-database/app/graphql/yoga.ts` (CORS `origin: "*"`) and
+  `.../app/graphql/route.ts` (methods).
+- Real queries (2026-09-29): `POST https://api.webamp.org/graphql` with
+  `search_skins`, `skins(sort: MUSEUM)` and `statistics`; preflight `OPTIONS`; partial `GET`s
+  to `r2.webampskins.org` with `Origin: http://tauri.localhost`.
+- Public context: `https://skins.webamp.org/about`, `https://jordaneldredge.com/winamp-sqlite/`
   ("The data is all exposed in a GraphQL endpoint at https://api.webamp.org/graphql").
-- crates.io, `tauri-plugin-http` (2.8.0, 2026-09-26): consultado solo para descartarlo.
+- crates.io, `tauri-plugin-http` (2.8.0, 2026-09-26): consulted only to rule it out.
